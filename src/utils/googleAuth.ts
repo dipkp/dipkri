@@ -1,21 +1,118 @@
 import firebase from "firebase/compat/app";
 import "firebase/compat/auth";
+import { isNativeAndroidShell } from "./utils";
 
 export interface GoogleAuthResult {
   user: firebase.User | null;
   error?: string;
 }
 
+interface NativeGoogleBridge {
+  startNativeGoogleSignIn?: () => void;
+}
+
+declare global {
+  interface Window {
+    dipkriAndroid?: NativeGoogleBridge & { isNative?: boolean };
+    onNativeGoogleToken?: (idToken: string) => void;
+    onNativeGoogleError?: (message: string) => void;
+  }
+}
+
+/** True when the APK shell exposes its native sign-in hook. */
+export function hasNativeGoogleSignIn(): boolean {
+  const win = window as any;
+  return Boolean(win?.dipkriAndroid?.startNativeGoogleSignIn);
+}
+
+let activeNativeSignIn: Promise<firebase.User> | null = null;
+
+/**
+ * Native path: Android Credential Manager shows the system account sheet and
+ * pushes the Google ID token back through `window.onNativeGoogleToken`, which we
+ * exchange for a Firebase session. No WebView popup, no website auth page.
+ */
+async function signInWithNativeShell(): Promise<firebase.User> {
+  if (activeNativeSignIn) {
+    return activeNativeSignIn;
+  }
+
+  activeNativeSignIn = (async () => {
+    const startFn = window.dipkriAndroid?.startNativeGoogleSignIn;
+    if (typeof startFn !== "function") {
+      throw new Error("Native Google Sign-In bridge is unavailable in this Android build.");
+    }
+
+    const idToken = await new Promise<string>((resolve, reject) => {
+      let settled = false;
+
+      const cleanup = () => {
+        delete window.onNativeGoogleToken;
+        delete window.onNativeGoogleError;
+      };
+
+      window.onNativeGoogleToken = (token: string) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (!token) {
+          reject(new Error("Google Sign-In returned no ID token."));
+          return;
+        }
+        resolve(token);
+      };
+
+      window.onNativeGoogleError = (message: string) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(message || "Google Sign-In failed."));
+      };
+
+      try {
+        window.dipkriAndroid!.startNativeGoogleSignIn!();
+      } catch (err: any) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(err?.message || "Google Sign-In could not start."));
+      }
+    });
+
+    const credential = firebase.auth.GoogleAuthProvider.credential(idToken);
+    const userCredential = await firebase.auth().signInWithCredential(credential);
+    if (!userCredential.user) {
+      throw new Error("Firebase authentication succeeded without a user record.");
+    }
+    return userCredential.user;
+  })();
+
+  try {
+    return await activeNativeSignIn;
+  } finally {
+    activeNativeSignIn = null;
+  }
+}
+
 /**
  * Universal Google Sign-In handler supporting:
- * 1. Capacitor native platforms (via @capacitor-firebase/authentication or @codetrix-studio/capacitor-google-auth)
- * 2. Native dipkri Android WebView bridge (window.dipkriAndroid)
+ * 1. Native dipkri Android WebView bridge (Credential Manager)
+ * 2. Capacitor native platforms (@capacitor-firebase/authentication or @codetrix-studio/capacitor-google-auth)
  * 3. Standard Web browsers (signInWithPopup with graceful fallback to signInWithRedirect)
  */
 export async function performGoogleSignIn(): Promise<firebase.User | null> {
   const win = window as any;
 
-  // 1. Check for Capacitor native environment
+  // 1. Native APK shell — sole Google Sign-In path on Android.
+  if (hasNativeGoogleSignIn()) {
+    return signInWithNativeShell();
+  }
+
+  if (isNativeAndroidShell) {
+    throw new Error("Native Google Sign-In bridge is unavailable in this Android build.");
+  }
+
+  // 2. Capacitor native environment
   if (win?.Capacitor?.isNativePlatform?.()) {
     try {
       let idToken: string | null = null;
@@ -45,36 +142,7 @@ export async function performGoogleSignIn(): Promise<firebase.User | null> {
     }
   }
 
-  // 2. Check for dipkri native Android bridge (MainActivity.kt)
-  if (win?.dipkriAndroid?.signInWithGoogle) {
-    try {
-      const idToken = await new Promise<string>((resolve, reject) => {
-        // Register a one-time callback for native Android
-        win._onDipkriGoogleAuthSuccess = (token: string) => {
-          delete win._onDipkriGoogleAuthSuccess;
-          delete win._onDipkriGoogleAuthFailure;
-          resolve(token);
-        };
-        win._onDipkriGoogleAuthFailure = (err: string) => {
-          delete win._onDipkriGoogleAuthSuccess;
-          delete win._onDipkriGoogleAuthFailure;
-          reject(new Error(err || "Google Sign-In was cancelled or failed."));
-        };
-        win.dipkriAndroid.signInWithGoogle();
-      });
-
-      if (idToken) {
-        const credential = firebase.auth.GoogleAuthProvider.credential(idToken);
-        const userCredential = await firebase.auth().signInWithCredential(credential);
-        return userCredential.user;
-      }
-    } catch (nativeErr: any) {
-      console.warn("dipkriAndroid native sign-in failed:", nativeErr);
-      throw nativeErr;
-    }
-  }
-
-  // 3. Web Browser standard flow (signInWithPopup)
+  // 3. Web browser standard flow (signInWithPopup)
   const provider = new firebase.auth.GoogleAuthProvider();
   provider.addScope("profile");
   provider.addScope("email");
@@ -83,7 +151,7 @@ export async function performGoogleSignIn(): Promise<firebase.User | null> {
     const result = await firebase.auth().signInWithPopup(provider);
     return result.user;
   } catch (popupErr: any) {
-    // If popup is blocked by browser/WebView, try redirect fallback
+    // If popup is blocked by browser, try redirect fallback
     if (popupErr?.code === "auth/popup-blocked" || popupErr?.code === "auth/cancelled-popup-request") {
       console.log("Popup blocked; attempting signInWithRedirect...");
       await firebase.auth().signInWithRedirect(provider);

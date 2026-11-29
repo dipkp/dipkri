@@ -8,6 +8,7 @@ import {
   type MovieDirectStream,
   createMovieProtocolUrl,
   buildMovieEmbedUrl,
+  serverPath,
 } from "../../utils/utils";
 import { Loader } from "@mantine/core";
 import firebase from "firebase/compat/app";
@@ -20,12 +21,30 @@ import {
   tmdbFallbackAvailable,
 } from "../../utils/tmdbClient";
 
+interface MovieNavSnapshot {
+  searchQuery: string;
+  filterType: "trending" | "movie" | "tv";
+  items: MovieSearchResult[];
+  scrollTop: number;
+}
+
 interface MovieModalProps {
   isOpen: boolean;
   onClose: () => void;
   onPlay: (movieUrl: string) => void;
   onQueue: (movieUrl: string) => void;
   onOpenVBrowser?: (url: string) => void;
+  onAddToRoulette?: (title: string, url: string) => void;
+  roulettePool?: Array<{
+    id: string;
+    clientId: string;
+    userName: string;
+    title: string;
+    url: string;
+  }>;
+  canSpinRoulette?: boolean;
+  onSpinRoulette?: () => void;
+  onClearRoulette?: () => void;
 }
 
 const SERVER_OPTIONS: Array<{ id: MovieServer; name: string; tag: string }> = [
@@ -80,6 +99,11 @@ export const MovieModal: React.FC<MovieModalProps> = ({
   onClose,
   onPlay,
   onQueue,
+  onAddToRoulette,
+  roulettePool = [],
+  canSpinRoulette = false,
+  onSpinRoulette,
+  onClearRoulette,
   onOpenVBrowser,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
@@ -90,7 +114,8 @@ export const MovieModal: React.FC<MovieModalProps> = ({
   // Detail View State
   const [selectedMedia, setSelectedMedia] = useState<MovieDetails | null>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
-  const [playbackMode, setPlaybackMode] = useState<"direct" | "web_mirror">("direct");
+  const [listError, setListError] = useState("");
+  const [streamNotice, setStreamNotice] = useState("");
   const [directStreams, setDirectStreams] = useState<MovieDirectStream[]>([]);
   const [loadingStreams, setLoadingStreams] = useState(false);
   const [selectedStreamIndex, setSelectedStreamIndex] = useState(0);
@@ -112,6 +137,40 @@ export const MovieModal: React.FC<MovieModalProps> = ({
 
   const searchDebounceRef = useRef<any>(null);
   const prewarmedRef = useRef<Set<string>>(new Set());
+  const modalBodyRef = useRef<HTMLDivElement | null>(null);
+  const navHistoryRef = useRef<MovieNavSnapshot[]>([]);
+  const restoredScrollRef = useRef<number | null>(null);
+
+  const pushNavSnapshot = () => {
+    const snap: MovieNavSnapshot = {
+      searchQuery,
+      filterType,
+      items,
+      scrollTop: modalBodyRef.current?.scrollTop || 0,
+    };
+    const stack = navHistoryRef.current;
+    const top = stack[stack.length - 1];
+    if (
+      top &&
+      top.searchQuery === snap.searchQuery &&
+      top.filterType === snap.filterType &&
+      top.items === snap.items
+    ) {
+      return;
+    }
+    stack.push(snap);
+    if (stack.length > 20) stack.shift();
+  };
+
+  const restoreScrollLater = (top: number) => {
+    restoredScrollRef.current = top;
+    requestAnimationFrame(() => {
+      if (modalBodyRef.current && restoredScrollRef.current !== null) {
+        modalBodyRef.current.scrollTop = restoredScrollRef.current;
+        restoredScrollRef.current = null;
+      }
+    });
+  };
 
   // Start fetching torrent metadata the moment a stream is highlighted, so the
   // player does not spend its first minute waiting for peers.
@@ -119,9 +178,9 @@ export const MovieModal: React.FC<MovieModalProps> = ({
     if (!magnet || prewarmedRef.current.has(magnet)) return;
     if (!canStreamTorrents(firebase.auth().currentUser?.email)) return;
     prewarmedRef.current.add(magnet);
-    const url = `/stream?torrent=${encodeURIComponent(magnet)}`;
+    const url = `${serverPath}/stream?torrent=${encodeURIComponent(magnet)}&raw=1`;
     // Metadata
-    fetch(`/data?torrent=${encodeURIComponent(magnet)}`).catch(() => {});
+    fetch(`${serverPath}/data?torrent=${encodeURIComponent(magnet)}`).catch(() => {});
     // Head: first megabyte for the container + first frames.
     fetch(url, { headers: { Range: "bytes=0-1048575" } })
       .then((r) => r.arrayBuffer())
@@ -180,32 +239,88 @@ export const MovieModal: React.FC<MovieModalProps> = ({
     prewarmStream(candidates[0].s.magnet);
   };
 
-  useEffect(() => {
-    if (isOpen) {
-      if (items.length === 0 && !searchQuery) {
-        fetchTrending();
-      }
-      const handleKeyDown = (e: KeyboardEvent) => {
-        if (e.key === "Escape") {
-          if (selectedMedia) {
-            setSelectedMedia(null);
-            setIsPreviewing(false);
-          } else {
-            onClose();
-          }
+  const goBackStep = () => {
+    if (selectedMedia || loadingDetails || detailsError) {
+      setSelectedMedia(null);
+      setLoadingDetails(false);
+      setDetailsError("");
+      setIsPreviewing(false);
+      setDirectStreams([]);
+      const snap = navHistoryRef.current.pop();
+      if (snap) {
+        setSearchQuery(snap.searchQuery);
+        setFilterType(snap.filterType);
+        if (snap.items.length > 0) {
+          setItems(snap.items);
+        } else {
+          fetchTrending(snap.filterType);
         }
-      };
-      window.addEventListener("keydown", handleKeyDown);
-      return () => window.removeEventListener("keydown", handleKeyDown);
+        restoreScrollLater(snap.scrollTop);
+      }
+      return;
     }
-  }, [isOpen, selectedMedia]);
+
+    if (navHistoryRef.current.length > 0) {
+      const snap = navHistoryRef.current.pop()!;
+      if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+      setSearchQuery(snap.searchQuery);
+      setFilterType(snap.filterType);
+      if (snap.items.length > 0) {
+        setItems(snap.items);
+      } else if (snap.searchQuery.trim()) {
+        executeSearch(snap.searchQuery.trim(), snap.filterType === "trending" ? "all" : snap.filterType);
+      } else {
+        fetchTrending(snap.filterType);
+      }
+      restoreScrollLater(snap.scrollTop);
+      return;
+    }
+
+    if (searchQuery.trim() !== "") {
+      handleSearchChange("");
+      return;
+    }
+
+    if (filterType !== "trending") {
+      setFilterType("trending");
+      fetchTrending("trending");
+      return;
+    }
+
+    onClose();
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (items.length === 0 && !searchQuery) {
+      fetchTrending();
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        goBackStep();
+      }
+    };
+    const handleHardwareBack = (e: Event) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      goBackStep();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("dipkri-back", handleHardwareBack);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("dipkri-back", handleHardwareBack);
+    };
+  }, [isOpen, selectedMedia, loadingDetails, detailsError, searchQuery, filterType, items]);
 
   const fetchTrending = async (type: "trending" | "movie" | "tv" = "trending") => {
     setLoading(true);
+    setListError("");
     const scope: "all" | "movie" | "tv" = type === "trending" ? "all" : type;
 
     try {
-      const res = await fetch(`/api/movies/trending?type=${scope}`);
+      const res = await fetch(`${serverPath}/api/movies/trending?type=${scope}`);
       if (res.ok) {
         const data = await res.json();
         setItems(data.results || []);
@@ -220,6 +335,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
     try {
       if (!tmdbFallbackAvailable) {
         setItems([]);
+        setListError("Couldn't load movies right now. Check your connection and retry.");
         return;
       }
       const data = await tmdbTrending(scope);
@@ -227,23 +343,25 @@ export const MovieModal: React.FC<MovieModalProps> = ({
     } catch (e) {
       console.error("Failed to load trending:", e);
       setItems([]);
+      setListError("Couldn't load movies right now. Check your connection and retry.");
     } finally {
       setLoading(false);
     }
   };
 
   const handleSearchChange = (val: string) => {
+    const wasEmpty = !searchQuery.trim();
+    const isNowNonEmpty = Boolean(val.trim());
+    if (wasEmpty && isNowNonEmpty) {
+      pushNavSnapshot();
+    }
     setSearchQuery(val);
     if (searchDebounceRef.current) {
       clearTimeout(searchDebounceRef.current);
     }
 
     if (!val.trim()) {
-      if (filterType === "trending") {
-        fetchTrending();
-      } else {
-        setItems([]);
-      }
+      fetchTrending(filterType);
       return;
     }
 
@@ -254,8 +372,10 @@ export const MovieModal: React.FC<MovieModalProps> = ({
 
   const executeSearch = async (query: string, type: "all" | "movie" | "tv") => {
     setLoading(true);
+    setListError("");
     try {
       const variants = buildSearchVariants(query);
+      let anyRequestSucceeded = false;
       const batches = await Promise.all(
         variants.map(async (variant) => {
           try {
@@ -263,6 +383,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
               `/api/movies/search?q=${encodeURIComponent(variant)}&type=${type}`,
             );
             if (!res.ok) return [] as MovieSearchResult[];
+            anyRequestSucceeded = true;
             const data = await res.json();
             return (data.results || []) as MovieSearchResult[];
           } catch {
@@ -286,16 +407,24 @@ export const MovieModal: React.FC<MovieModalProps> = ({
         .map(({ item }) => item);
 
       if (ranked.length === 0 && tmdbFallbackAvailable) {
+        let anyTmdbSucceeded = false;
         const fallbacks = await Promise.all(
           variants.map(async (variant) => {
             try {
               const data = await tmdbSearch(variant, type);
+              anyTmdbSucceeded = true;
               return data.results || [];
             } catch {
               return [] as MovieSearchResult[];
             }
           }),
         );
+
+        if (!anyRequestSucceeded && !anyTmdbSucceeded) {
+          setItems([]);
+          setListError("Search failed. Check your connection and retry.");
+          return;
+        }
 
         const fb = new Map<string, MovieSearchResult>();
         fallbacks.flat().forEach((item) => {
@@ -315,15 +444,25 @@ export const MovieModal: React.FC<MovieModalProps> = ({
         return;
       }
 
+      if (ranked.length === 0 && !anyRequestSucceeded) {
+        setItems([]);
+        setListError("Search failed. Check your connection and retry.");
+        return;
+      }
+
       setItems(ranked);
     } catch (e) {
       console.error("Search failed:", e);
+      setListError("Search failed. Check your connection and retry.");
     } finally {
       setLoading(false);
     }
   };
 
   const handleFilterChange = (type: "trending" | "movie" | "tv") => {
+    if (type !== filterType) {
+      pushNavSnapshot();
+    }
     setFilterType(type);
     if (type === "trending") {
       setSearchQuery("");
@@ -362,7 +501,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
           params.set("episode", String(episode));
         }
 
-        const res = await fetch(`/api/movies/streams?${params}`);
+        const res = await fetch(`${serverPath}/api/movies/streams?${params}`);
 
         if (res.ok) {
           const data = await res.json();
@@ -458,19 +597,26 @@ export const MovieModal: React.FC<MovieModalProps> = ({
         console.info("Browser Torrentio streams:", streams.length);
       }
 
+      // Remove HEVC / x265 / H.265 streams so only universally playable streams are shown
+      streams = streams.filter(
+        (s) =>
+          (s.codec || "").toUpperCase() !== "HEVC" &&
+          !/\b(x265|hevc|h\.?265)\b/i.test(`${s.cleanTitle || ""} ${s.label || ""}`),
+      );
+
       setDirectStreams(streams);
 
       if (streams.length > 0) {
-        const playable = streams.filter(
-          (s) => (s.codec || "").toUpperCase() !== "HEVC",
-        );
-        const pool = playable.length > 0 ? playable : streams;
         const preferred =
-          pool.find((s) => s.quality === "1080P" && s.seeders > 10) || pool[0];
+          streams.find((s) => {
+            const q = (s.quality || "").toUpperCase();
+            return (q === "1080P" || q === "4K" || q === "2160P") && s.seeders > 10;
+          }) ||
+          streams[0];
 
         const bestIdx = streams.indexOf(preferred);
         setSelectedStreamIndex(bestIdx !== -1 ? bestIdx : 0);
-        setPlaybackMode("direct");
+        setStreamNotice("");
       } else {
         console.warn("No direct streams found:", media.title);
       }
@@ -483,6 +629,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
   };
 
   const selectMediaItem = async (item: MovieSearchResult) => {
+    pushNavSnapshot();
     setLoadingDetails(true);
     setDetailsError("");
     lastSelectedRef.current = item;
@@ -540,7 +687,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
   const fetchSeasonEpisodes = async (id: number, seasonNum: number) => {
     setLoadingEpisodes(true);
     try {
-      const res = await fetch(`/api/movies/season?id=${id}&season=${seasonNum}`);
+      const res = await fetch(`${serverPath}/api/movies/season?id=${id}&season=${seasonNum}`);
       if (res.ok) {
         const data = await res.json();
         setEpisodes(data.episodes || []);
@@ -588,45 +735,29 @@ export const MovieModal: React.FC<MovieModalProps> = ({
     }
   };
 
-  const handlePlayMedia = (season = selectedSeason, episode = selectedEpisode) => {
+  const handlePlayMedia = (_season = selectedSeason, _episode = selectedEpisode) => {
     if (!selectedMedia) return;
 
-    if (playbackMode === "direct") {
-      if (directStreams.length > 0) {
-        const stream = directStreams[selectedStreamIndex] || directStreams[0];
-        if (stream && stream.magnet) {
-          onPlay(stream.magnet);
-          onClose();
-          return;
-        }
+    if (directStreams.length > 0) {
+      const stream = directStreams[selectedStreamIndex] || directStreams[0];
+      if (stream && stream.magnet) {
+        setStreamNotice("");
+        onPlay(stream.magnet);
+        onClose();
+        return;
       }
-      alert("No direct streams available right now for this title.");
-      return;
     }
-
-    // Web embed mirror fallback - ONLY when explicitly in web_mirror mode!
-    const protocolUrl = createMovieProtocolUrl({
-      tmdbId: String(selectedMedia.id),
-      type: selectedMedia.type,
-      title: selectedMedia.title,
-      season: selectedMedia.type === "tv" ? season : undefined,
-      episode: selectedMedia.type === "tv" ? episode : undefined,
-      server: selectedServer,
-    });
-    onPlay(protocolUrl);
-    onClose();
+    setStreamNotice("No direct streams available right now for this title.");
   };
 
   const handleQueueMedia = (season = selectedSeason, episode = selectedEpisode) => {
     if (!selectedMedia) return;
 
-    if (playbackMode === "direct") {
-      if (directStreams.length > 0) {
-        const stream = directStreams[selectedStreamIndex] || directStreams[0];
-        if (stream && stream.magnet) {
-          onQueue(stream.magnet);
-          return;
-        }
+    if (directStreams.length > 0) {
+      const stream = directStreams[selectedStreamIndex] || directStreams[0];
+      if (stream && stream.magnet) {
+        onQueue(stream.magnet);
+        return;
       }
     }
 
@@ -641,59 +772,80 @@ export const MovieModal: React.FC<MovieModalProps> = ({
     onQueue(protocolUrl);
   };
 
+  const handleAddToRoulette = (season = selectedSeason, episode = selectedEpisode) => {
+    if (!selectedMedia || !onAddToRoulette) return;
+    if (directStreams.length > 0) {
+      const stream = directStreams[selectedStreamIndex] || directStreams[0];
+      if (stream && stream.magnet) {
+        onAddToRoulette(selectedMedia.title, stream.magnet);
+        return;
+      }
+    }
+    const protocolUrl = createMovieProtocolUrl({
+      tmdbId: String(selectedMedia.id),
+      type: selectedMedia.type,
+      title: selectedMedia.title,
+      season: selectedMedia.type === "tv" ? season : undefined,
+      episode: selectedMedia.type === "tv" ? episode : undefined,
+      server: selectedServer,
+    });
+    const label =
+      selectedMedia.type === "tv"
+        ? `${selectedMedia.title} S${season}E${episode}`
+        : selectedMedia.title;
+    onAddToRoulette(label, protocolUrl);
+  };
+
   const handlePlayEpisode = async (seasonNum: number, episodeNum: number) => {
     if (!selectedMedia) return;
     setSelectedSeason(seasonNum);
     setSelectedEpisode(episodeNum);
+    setStreamNotice("");
 
-    if (playbackMode === "direct") {
-      // If directStreams are already loaded for this episode:
-      if (seasonNum === selectedSeason && episodeNum === selectedEpisode && directStreams.length > 0) {
-        const stream = directStreams[selectedStreamIndex] || directStreams[0];
-        if (stream && stream.magnet) {
-          onPlay(stream.magnet);
+    // If directStreams are already loaded for this episode:
+    if (seasonNum === selectedSeason && episodeNum === selectedEpisode && directStreams.length > 0) {
+      const stream = directStreams[selectedStreamIndex] || directStreams[0];
+      if (stream && stream.magnet) {
+        onPlay(stream.magnet);
+        onClose();
+        return;
+      }
+    }
+
+    setLoadingStreams(true);
+    try {
+      const params = new URLSearchParams({
+        tmdbId: String(selectedMedia.id),
+        type: "tv",
+        season: String(seasonNum),
+        episode: String(episodeNum),
+        title: selectedMedia.title,
+      });
+      if (selectedMedia.imdbId) {
+        params.set("imdbId", selectedMedia.imdbId);
+      }
+
+      const res = await fetch(`${serverPath}/api/movies/streams?${params.toString()}`);
+      if (res.ok) {
+        const data = await res.json();
+        const streams: MovieDirectStream[] = data.streams || [];
+        setDirectStreams(streams);
+        if (streams.length > 0) {
+          setSelectedStreamIndex(0);
+          onPlay(streams[0].magnet);
           onClose();
           return;
         }
-      }
-
-      setLoadingStreams(true);
-      try {
-        const imdbParam = selectedMedia.imdbId ? `&imdbId=${selectedMedia.imdbId}` : "";
-        const tmdbParam = `&tmdbId=${selectedMedia.id}`;
-        const typeParam = `&type=tv`;
-        const seasonParam = `&season=${seasonNum}&episode=${episodeNum}`;
-        const titleParam = `&title=${encodeURIComponent(selectedMedia.title)}`;
-
-        const res = await fetch(
-          `/api/movies/streams?${imdbParam}${tmdbParam}${typeParam}${seasonParam}${titleParam}`
-        );
-        if (res.ok) {
-          const data = await res.json();
-          const streams: MovieDirectStream[] = data.streams || [];
-          setDirectStreams(streams);
-          if (streams.length > 0) {
-            setSelectedStreamIndex(0);
-            onPlay(streams[0].magnet);
-            onClose();
-            return;
-          } else {
-            alert(`No direct streams found for Season ${seasonNum} Episode ${episodeNum}.`);
-            return;
-          }
-        }
-      } catch (e) {
-        console.warn("Direct episode stream error:", e);
-        alert("Failed to load direct stream. Please try again.");
+        setStreamNotice(`No direct streams found for Season ${seasonNum} Episode ${episodeNum}.`);
         return;
-      } finally {
-        setLoadingStreams(false);
       }
-      return;
+      setStreamNotice("Failed to load direct stream. Please try again.");
+    } catch (e) {
+      console.warn("Direct episode stream error:", e);
+      setStreamNotice("Failed to load direct stream. Please try again.");
+    } finally {
+      setLoadingStreams(false);
     }
-
-    // ONLY when user is in web_mirror mode:
-    handlePlayMedia(seasonNum, episodeNum);
   };
 
   if (!isOpen) return null;
@@ -704,7 +856,19 @@ export const MovieModal: React.FC<MovieModalProps> = ({
         {/* Header */}
         <div className={styles.modalHeader}>
           <div className={styles.headerTitleGroup}>
-            <div className={styles.headerLogoIcon}>🎬</div>
+            {(Boolean(selectedMedia || detailsError || searchQuery.trim() || filterType !== "trending" || navHistoryRef.current.length > 0)) ? (
+              <button
+                type="button"
+                className={styles.closeButton}
+                onClick={goBackStep}
+                title="Back"
+                style={{ marginRight: 4 }}
+              >
+                ←
+              </button>
+            ) : (
+              <div className={styles.headerLogoIcon}>🎬</div>
+            )}
             <div>
               <h2 className={styles.modalTitle}>Movies & Web Series</h2>
               <p className={styles.modalSubtitle}>
@@ -732,7 +896,12 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                 placeholder="Search any movie, TV series, anime by title..."
                 value={searchQuery}
                 onChange={(e) => handleSearchChange(e.target.value)}
-                autoFocus
+                // In the APK the sheet is full screen: auto-focusing the search box
+                // pops the keyboard over the catalogue the moment it opens.
+                autoFocus={
+                  typeof document === "undefined" ||
+                  !document.body.classList.contains("native-android")
+                }
               />
               {searchQuery && (
                 <button
@@ -772,7 +941,52 @@ export const MovieModal: React.FC<MovieModalProps> = ({
         )}
 
         {/* Body */}
-        <div className={styles.modalBody}>
+        <div ref={modalBodyRef} className={styles.modalBody}>
+          {(listError || streamNotice) && (
+            <div
+              role="alert"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                padding: "10px 14px",
+                marginBottom: 12,
+                borderRadius: 10,
+                background: "rgba(239, 68, 68, 0.12)",
+                border: "1px solid rgba(239, 68, 68, 0.35)",
+                color: "#fecaca",
+                fontSize: 13,
+              }}
+            >
+              <span>{streamNotice || listError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (streamNotice) {
+                    setStreamNotice("");
+                  } else if (searchQuery.trim()) {
+                    executeSearch(searchQuery.trim(), filterType === "trending" ? "all" : filterType);
+                  } else {
+                    fetchTrending(filterType);
+                  }
+                }}
+                style={{
+                  background: "#525DF1",
+                  color: "#ffffff",
+                  border: "none",
+                  borderRadius: 6,
+                  padding: "5px 10px",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  flexShrink: 0,
+                }}
+              >
+                {streamNotice ? "Dismiss" : "Retry"}
+              </button>
+            </div>
+          )}
           {loading || loadingDetails ? (
             <div className={styles.loadingSpinner}>
               <Loader size="md" color="indigo" />
@@ -784,13 +998,9 @@ export const MovieModal: React.FC<MovieModalProps> = ({
               <button
                 type="button"
                 className={styles.backBtn}
-                onClick={() => {
-                  setSelectedMedia(null);
-                  setIsPreviewing(false);
-                  setDirectStreams([]);
-                }}
+                onClick={goBackStep}
               >
-                ← Back to catalog
+                ← Back
               </button>
 
               <div className={styles.detailHero}>
@@ -940,18 +1150,10 @@ export const MovieModal: React.FC<MovieModalProps> = ({
               )}
 
               {/* DIRECT NATIVE PLAYER MODE */}
-              {playbackMode === "direct" && (
+              {true && (
                 <div className={styles.serverSection}>
                   {availableQualities.length > 0 && (
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 6,
-                        margin: "4px 0 8px",
-                        flexWrap: "wrap",
-                      }}
-                    >
+                    <div className={styles.compactFilterStrip}>
                       {[
                         { tier: "auto", count: directStreams.length },
                         ...availableQualities,
@@ -962,85 +1164,59 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                             key={tier}
                             type="button"
                             onClick={() => applyQualityFilter(tier)}
-                            style={{
-                              minHeight: 32,
-                              minWidth: 44,
-                              padding: "4px 12px",
-                              borderRadius: 999,
-                              fontSize: 12,
-                              fontWeight: 600,
-                              cursor: "pointer",
-                              border: active
-                                ? "1px solid #06b6d4"
-                                : "1px solid rgba(255,255,255,0.12)",
-                              background: active
-                                ? "rgba(6,182,212,0.25)"
-                                : "rgba(255,255,255,0.04)",
-                              color: active ? "#fff" : "#94a3b8",
-                            }}
+                            className={`${styles.compactChip} ${active ? styles.compactChipCyan : ""}`}
                             title={
                               tier === "auto"
                                 ? "Let dipkri pick the best stream"
                                 : `Show only ${tier} streams`
                             }
                           >
-                            {tier === "auto" ? "Auto" : tier} ({count})
+                            {tier === "auto" ? "Auto" : tier} <span>({count})</span>
                           </button>
                         );
                       })}
                     </div>
                   )}
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      margin: "4px 0 8px",
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    {(["sub", "dub", "dual", "hindi"] as const).map((mode) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => setAudioFilter(mode)}
-                        style={{
-                          padding: "5px 12px",
-                          borderRadius: 999,
-                          fontSize: 12,
-                          fontWeight: 600,
-                          cursor: "pointer",
-                          border:
-                            audioFilter === mode
-                              ? "1px solid #6366f1"
-                              : "1px solid rgba(255,255,255,0.12)",
-                          background:
-                            audioFilter === mode
-                              ? "rgba(99,102,241,0.25)"
-                              : "rgba(255,255,255,0.04)",
-                          color: audioFilter === mode ? "#fff" : "#94a3b8",
-                        }}
-                      >
-                        {mode === "sub"
-                          ? "Subbed"
-                          : mode === "dub"
-                            ? "Dubbed"
-                            : mode === "hindi"
-                              ? "Hindi"
-                              : "Dual Audio"}
-                      </button>
-                    ))}
+                  <div className={styles.compactFilterStrip}>
+                    {(["sub", "dub", "dual", "hindi"] as const).map((mode) => {
+                      const count = directStreams.filter((s) => {
+                        if (qualityFilter !== "auto" && qualityTier(s.quality) !== qualityFilter) return false;
+                        const t = (s.cleanTitle || "").toLowerCase();
+                        if (mode === "sub") return true;
+                        if (mode === "hindi") return /\bhindi\b|\bhin\b|hindi[\s._-]*dubbed/.test(t);
+                        const dual = /dual[\s._-]*audio|multi[\s._-]*audio/.test(t);
+                        const dub = /\bdub(bed)?\b|english[\s._-]*audio/.test(t);
+                        return mode === "dual" ? dual : dub || dual;
+                      }).length;
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => setAudioFilter(mode)}
+                          className={`${styles.compactChip} ${audioFilter === mode ? styles.compactChipIndigo : ""}`}
+                        >
+                          {mode === "sub"
+                            ? "Subbed"
+                            : mode === "dub"
+                              ? "Dubbed"
+                              : mode === "hindi"
+                                ? "Hindi"
+                                : "Dual Audio"}{" "}
+                          <span>({count})</span>
+                        </button>
+                      );
+                    })}
                   </div>
 
-                  <h4 className={styles.sectionHeading}>
-                    <span>
-                      ⚡ Available HD Streams ({visibleStreamCount})
-                      {selectedMedia.type === "tv" ? ` — Season ${selectedSeason} Episode ${selectedEpisode}` : ""}
+                  <div className={styles.streamHeaderBar}>
+                    <span className={styles.streamHeaderTitle}>
+                      ⚡ Streams ({visibleStreamCount})
+                      {selectedMedia.type === "tv" ? ` · S${selectedSeason}E${selectedEpisode}` : ""}
                     </span>
-                  </h4>
+                  </div>
 
                   {loadingStreams ? (
-                    <div className={styles.loadingSpinner} style={{ padding: "30px 0" }}>
+                    <div className={styles.loadingSpinner} style={{ padding: "24px 0" }}>
                       <Loader size="sm" color="indigo" />
                       <span>Loading streams…</span>
                     </div>
@@ -1055,6 +1231,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                           .sort((a, b) => (b.s.seeders || 0) - (a.s.seeders || 0))
                           .map(({ s, idx }) => {
                           const isSelected = selectedStreamIndex === idx;
+                          const maybeSilent = /\b(ddp|dd\+|ac3|eac3|dts)\b/i.test(s.cleanTitle || "");
                           return (
                             <div
                               key={s.id}
@@ -1072,22 +1249,36 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                               }}
                             >
                               <div className={styles.streamQualityRow}>
-                                <span className={styles.streamQualityBadge}>
-                                  {isSelected ? "✓ " : ""}
-                                  {s.quality}
-                                </span>
-                                {s.codec && (
-                                  <span
-                                    className={styles.streamCodecBadge}
-                                    style={{
-                                      background: s.codec === "x264" ? "rgba(16, 185, 129, 0.2)" : undefined,
-                                      borderColor: s.codec === "x264" ? "#10b981" : undefined,
-                                      color: s.codec === "x264" ? "#6ee7b7" : undefined,
-                                    }}
-                                  >
-                                    {s.codec === "x264" ? "x264 (Universal)" : s.codec}
+                                <div className={styles.streamBadgesLeft}>
+                                  <span className={styles.streamQualityBadge}>
+                                    {isSelected ? "✓ " : ""}
+                                    {s.quality}
                                   </span>
-                                )}
+                                  {s.codec && (
+                                    <span
+                                      className={styles.streamCodecBadge}
+                                      style={{
+                                        background: s.codec === "x264" ? "rgba(16, 185, 129, 0.16)" : undefined,
+                                        borderColor: s.codec === "x264" ? "rgba(16, 185, 129, 0.5)" : undefined,
+                                        color: s.codec === "x264" ? "#6ee7b7" : undefined,
+                                      }}
+                                    >
+                                      {s.codec === "x264" ? "x264" : s.codec}
+                                    </span>
+                                  )}
+                                  <span className={styles.streamInlineStat}>{s.size || "Stream"}</span>
+                                  <span className={s.seeders > 50 ? styles.streamSeedersGood : styles.streamSeedersOk}>
+                                    ● {s.seeders}
+                                  </span>
+                                  {maybeSilent && (
+                                    <span
+                                      className={styles.streamWarnBadge}
+                                      title="DTS/AC3 audio cannot be decoded by browsers — video may play silent"
+                                    >
+                                      ⚠ No Audio
+                                    </span>
+                                  )}
+                                </div>
                                 <button
                                   type="button"
                                   className={styles.cardPlayBtn}
@@ -1097,30 +1288,8 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                                   }}
                                   title="Play this stream immediately in room"
                                 >
-                                  ▶ Play
+                                  ▶
                                 </button>
-                              </div>
-                              <div className={styles.streamMetaRow}>
-                                <span>💾 {s.size || "Direct Stream"}</span>
-                                <span className={s.seeders > 50 ? styles.streamSeedersGood : styles.streamSeedersOk}>
-                                  👤 {s.seeders} seeders
-                                </span>
-                                {(s.codec || "").toUpperCase() === "HEVC" && (
-                                  <span
-                                    style={{ color: "#f87171", fontWeight: 700 }}
-                                    title="Chrome/Edge cannot decode HEVC — expect a black screen"
-                                  >
-                                    ⚠ HEVC not playable
-                                  </span>
-                                )}
-                                {/\b(ddp|dd\+|ac3|eac3|dts)\b/i.test(s.cleanTitle || "") && (
-                                  <span
-                                    style={{ color: "#fbbf24", fontWeight: 700 }}
-                                    title="DTS/AC3 audio cannot be decoded by browsers — video may play silent"
-                                  >
-                                    ⚠ audio may be silent
-                                  </span>
-                                )}
                               </div>
                               <span className={styles.streamReleaseTitle} title={s.cleanTitle}>
                                 {s.cleanTitle}
@@ -1135,7 +1304,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                           style={{
                             fontSize: 12,
                             color: "#94a3b8",
-                            margin: "10px 0 0",
+                            margin: "6px 0 0",
                           }}
                         >
                           No streams match this quality/audio filter. Pick
@@ -1143,22 +1312,32 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                         </p>
                       )}
 
-                      {/* Primary Action Row for Selected Direct Stream */}
+                      {/* Compact Single-Row Bottom Action Dock */}
                       <div className={styles.stickyBottomActionRow}>
                         <button
                           type="button"
                           className={styles.playRoomBtn}
                           onClick={() => handlePlaySelectedStream()}
                         >
-                          ▶ Play Selected Stream in Room
+                          ▶ Play in Room
                         </button>
                         <button
                           type="button"
                           className={styles.queueBtn}
                           onClick={() => handleQueueMedia(selectedSeason, selectedEpisode)}
                         >
-                          + Add to Queue
+                          + Queue
                         </button>
+                        {onAddToRoulette && (
+                          <button
+                            type="button"
+                            className={styles.queueBtn}
+                            style={{ borderColor: "rgba(99, 102, 241, 0.55)", color: "#e0e7ff" }}
+                            onClick={() => handleAddToRoulette(selectedSeason, selectedEpisode)}
+                          >
+                            🎲 Roulette
+                          </button>
+                        )}
                       </div>
                     </>
                   ) : (
@@ -1256,6 +1435,83 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+          {roulettePool.length > 0 && (
+            <div
+              style={{
+                marginTop: 12,
+                padding: "10px 12px",
+                background: "#121217",
+                border: "1px solid #202026",
+                borderRadius: 10,
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ fontSize: 12.5, fontWeight: 700, color: "#FAFAFA" }}>
+                  🎲 Watch Roulette Pool ({roulettePool.length})
+                </span>
+                <div style={{ display: "flex", gap: 6 }}>
+                  {canSpinRoulette && onSpinRoulette && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSpinRoulette();
+                        onClose();
+                      }}
+                      style={{
+                        background: "#525DF1",
+                        color: "#FAFAFA",
+                        border: "none",
+                        borderRadius: 6,
+                        padding: "5px 12px",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Spin
+                    </button>
+                  )}
+                  {canSpinRoulette && onClearRoulette && (
+                    <button
+                      type="button"
+                      onClick={onClearRoulette}
+                      style={{
+                        background: "#202026",
+                        color: "#A1A1AA",
+                        border: "none",
+                        borderRadius: 6,
+                        padding: "5px 10px",
+                        fontSize: 12,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {roulettePool.map((entry) => (
+                  <span
+                    key={entry.id}
+                    style={{
+                      background: "#09090B",
+                      border: "1px solid #202026",
+                      color: "#FAFAFA",
+                      borderRadius: 999,
+                      padding: "3px 10px",
+                      fontSize: 11.5,
+                    }}
+                  >
+                    <strong style={{ color: "#525DF1" }}>{entry.userName}:</strong> {entry.title}
+                  </span>
+                ))}
+              </div>
             </div>
           )}
         </div>

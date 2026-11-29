@@ -18,9 +18,19 @@ export function resolveMediaUrl(rawUrl: string): string {
   if (!rawUrl || typeof rawUrl !== "string") return rawUrl;
   let trimmed = rawUrl.trim();
 
-  // Decode common HTML entities like &amp; into &
-  if (trimmed.includes("&amp;")) {
-    trimmed = trimmed.replace(/&amp;/g, "&");
+  // Decode common HTML entities like & into &
+  if (trimmed.includes("&")) {
+    trimmed = trimmed.replace(/&/g, "&");
+  }
+
+  // Reject dangerous protocols that could lead to XSS
+  const dangerousProtocols = ["javascript:", "data:", "vbscript:", "file:", "about:"];
+  const lowerTrimmed = trimmed.toLowerCase();
+  for (const proto of dangerousProtocols) {
+    if (lowerTrimmed.startsWith(proto)) {
+      console.warn("[resolveMediaUrl] Rejected dangerous protocol:", proto);
+      return "";
+    }
   }
 
   // If already magnet, youtube, or local relative stream, return as is
@@ -62,8 +72,8 @@ export function resolveMediaUrl(rawUrl: string): string {
       const val = parsed.searchParams.get(key);
       if (val) {
         let candidate = val.trim();
-        if (candidate.includes("&amp;")) {
-          candidate = candidate.replace(/&amp;/g, "&");
+        if (candidate.includes("&")) {
+          candidate = candidate.replace(/&/g, "&");
         }
         if (candidate.startsWith("http://") || candidate.startsWith("https://")) {
           // If custom headers exist or if it came from a proxy like valhallastream:

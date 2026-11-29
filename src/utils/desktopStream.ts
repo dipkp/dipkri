@@ -12,6 +12,14 @@ export interface DesktopBridge {
 }
 
 export function getDesktopBridge(): DesktopBridge | undefined {
+  // Mobile Android APK always streams torrents via server (never local device sidecar)
+  if (
+    typeof window !== "undefined" &&
+    (Boolean((window as any).dipkriAndroid) ||
+      /dipkriNative/i.test(navigator?.userAgent || ""))
+  ) {
+    return undefined;
+  }
   const candidate = (globalThis as any)?.dipkriDesktop;
   return candidate && typeof candidate.getSidecar === "function" ? candidate : undefined;
 }

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
+import { createPortal } from "react-dom";
 import styles from "./MobileEnhancements.module.css";
-import { getOrCreateClientId } from "../../utils/utils";
 import {
   WPIconChat,
   WPIconPeople,
@@ -16,9 +16,11 @@ interface FlyingEmoji {
   size: number;
   delayMs: number;
   duration: number;
-  drift1: number;
-  drift2: number;
+  sway: number;
+  swayDuration: number;
+  riseVh: number;
   rotation: number;
+  expiresAt: number;
 }
 
 const REACTION_EMOJIS = ["🔥", "❤️", "🤣", "🚀", "👏", "🍿"];
@@ -29,103 +31,170 @@ export const MobileFloatingReactions = ({
   isBehind,
   onSync,
   hide,
+  hideReactions,
+  isScreenLocked,
 }: {
   onSendReaction: (emoji: string) => void;
   incomingReaction?: { emoji: string; ts: number; senderId?: string } | null;
   isBehind?: boolean;
   onSync?: () => void;
   hide?: boolean;
+  hideReactions?: boolean;
+  isScreenLocked?: boolean;
 }) => {
   const [flyingEmojis, setFlyingEmojis] = useState<FlyingEmoji[]>([]);
-  const [activeBtn, setActiveBtn] = useState<string | null>(null);
+  const [pulsingBtn, setPulsingBtn] = useState<{ emoji: string; seq: number } | null>(null);
+  const [isLandscapeViewport, setIsLandscapeViewport] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth > window.innerHeight : false,
+  );
   const lastLocalClickTsRef = useRef<number>(0);
   const lastIncomingTsRef = useRef<number>(0);
+  const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // High-energy multi-emoji burst fountain ("lot of likes" animation)
+  useEffect(() => {
+    const updateOrientation = () => {
+      if (typeof window === "undefined") return;
+      const screenType = window.screen?.orientation?.type;
+      if (screenType) {
+        setIsLandscapeViewport(screenType.startsWith("landscape"));
+        return;
+      }
+      const activeTag = document.activeElement?.tagName;
+      const isTyping = activeTag === "INPUT" || activeTag === "TEXTAREA";
+      if (!isTyping) {
+        setIsLandscapeViewport(window.innerWidth > window.innerHeight);
+      }
+    };
+    updateOrientation();
+    window.addEventListener("resize", updateOrientation);
+    window.addEventListener("orientationchange", updateOrientation);
+    return () => {
+      window.removeEventListener("resize", updateOrientation);
+      window.removeEventListener("orientationchange", updateOrientation);
+    };
+  }, []);
+
+  // Continuous 60fps two-axis GPU wave (smooth upward glide + gentle harmonic sway)
   const spawnFountain = useCallback((emoji: string) => {
-    const burstCount = 28;
+    const burstCount = 16;
     const newBatch: FlyingEmoji[] = [];
-    const baseTime = Date.now();
+    const now = Date.now();
+    const vpWidth = typeof window !== "undefined" ? window.innerWidth : 640;
 
     for (let i = 0; i < burstCount; i++) {
-      const rot = (Math.random() - 0.5) * 36;
-      const drift = (Math.random() - 0.5) * 80;
+      const delayMs = Math.round(i * 45 + Math.random() * 25);
+      const duration = +(2.15 + Math.random() * 0.75).toFixed(2);
+      const swayDir = i % 2 === 0 ? 1 : -1;
       newBatch.push({
-        id: baseTime + Math.random() + i,
+        id: now + Math.random() + i,
         emoji,
-        right: Math.min(
-          15 + Math.random() * 95,
-          typeof window !== "undefined" ? Math.max(10, window.innerWidth - 48) : 260,
-        ),
-        size: 24 + Math.random() * 26,
-        delayMs: Math.round(i * 26 + Math.random() * 22),
-        duration: +(1.9 + Math.random() * 0.7).toFixed(2),
-        drift1: +(drift * 0.7).toFixed(1),
-        drift2: +(-drift * 0.9).toFixed(1),
-        rotation: +rot.toFixed(1),
+        right: Math.round(16 + Math.random() * Math.max(80, vpWidth - 64)),
+        size: Math.round(24 + Math.random() * 18),
+        delayMs,
+        duration,
+        sway: Math.round((10 + Math.random() * 16) * swayDir),
+        swayDuration: +(1.1 + Math.random() * 0.7).toFixed(2),
+        riseVh: Math.round(70 + Math.random() * 18),
+        rotation: +(swayDir * (6 + Math.random() * 9)).toFixed(1),
+        expiresAt: now + delayMs + Math.round(duration * 1000) + 120,
       });
     }
 
-    setFlyingEmojis((prev) => [...prev.slice(-60), ...newBatch]);
+    setFlyingEmojis((prev) => {
+      const alive = prev.filter((item) => item.expiresAt > now);
+      return [...alive.slice(-40), ...newBatch];
+    });
   }, []);
 
-  // Trigger reaction locally for immediate feedback
+  // Trigger reaction locally with smooth spring halo feedback
   const triggerReaction = (emoji: string) => {
     lastLocalClickTsRef.current = Date.now();
     onSendReaction(emoji);
-    setActiveBtn(emoji);
-    setTimeout(() => setActiveBtn(null), 350);
+    setPulsingBtn({ emoji, seq: Date.now() });
+    if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
+    pulseTimerRef.current = setTimeout(() => setPulsingBtn(null), 420);
     spawnFountain(emoji);
   };
 
-  // Synchronize reaction bursts across ALL users in the room
+  // Synchronize reaction waves across ALL users in the room
   useEffect(() => {
     if (incomingReaction && incomingReaction.emoji && incomingReaction.ts !== lastIncomingTsRef.current) {
       lastIncomingTsRef.current = incomingReaction.ts;
-      // If we just clicked locally within 280ms, we already spawned it locally
       if (Date.now() - lastLocalClickTsRef.current > 280) {
         spawnFountain(incomingReaction.emoji);
       }
     }
   }, [incomingReaction, spawnFountain]);
 
-  // Clean up expired floating emojis
+  // Prune only expired emojis so overlapping clicks never cut mid-flight animations
   useEffect(() => {
     if (flyingEmojis.length === 0) return;
-    const timer = setTimeout(() => {
-      setFlyingEmojis([]);
-    }, 3200);
-    return () => clearTimeout(timer);
-  }, [flyingEmojis]);
+    const interval = setInterval(() => {
+      const now = Date.now();
+      setFlyingEmojis((prev) => {
+        const next = prev.filter((item) => item.expiresAt > now);
+        return next.length === prev.length ? prev : next;
+      });
+    }, 500);
+    return () => clearInterval(interval);
+  }, [flyingEmojis.length]);
 
-  return (
-    <>
-      {/* Floating flying emoji fountain burst on screen */}
+  useEffect(() => {
+    return () => {
+      if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
+    };
+  }, []);
+
+  const shouldRenderReactions = !hide && !hideReactions && !isScreenLocked && isLandscapeViewport;
+
+  const portalTarget =
+    typeof document !== "undefined"
+      ? (document.fullscreenElement ||
+          (document as any).webkitFullscreenElement ||
+          document.body)
+      : null;
+
+  const burstLayer =
+    flyingEmojis.length > 0 ? (
       <div className={styles.emojiBurstContainer}>
         {flyingEmojis.map((item) => (
           <div
             key={item.id}
-            className={styles.floatingEmoji}
+            className={styles.floatingEmojiTrack}
             style={
               {
                 right: `${item.right}px`,
-                fontSize: `${item.size}px`,
                 animationDelay: `${item.delayMs}ms`,
                 animationDuration: `${item.duration}s`,
-                "--drift1": `${item.drift1}px`,
-                "--drift2": `${item.drift2}px`,
-                "--rot": `${item.rotation}deg`,
+                "--rise": `${item.riseVh}vh`,
               } as React.CSSProperties
             }
           >
-            {item.emoji}
+            <span
+              className={styles.floatingEmojiSway}
+              style={
+                {
+                  fontSize: `${item.size}px`,
+                  animationDuration: `${item.swayDuration}s`,
+                  "--sway": `${item.sway}px`,
+                  "--rot": `${item.rotation}deg`,
+                } as React.CSSProperties
+              }
+            >
+              {item.emoji}
+            </span>
           </div>
         ))}
       </div>
+    ) : null;
 
-      {/* Top-Right Container for Sync Pill and Reactions */}
-      <div className={styles.topRightControlsContainer}>
-        {/* Floating Quick Resync Pill when behind */}
+  return (
+    <>
+      {/* Continuous smooth 60fps floating emoji wave (portaled above fullscreen video) */}
+      {portalTarget ? createPortal(burstLayer, portalTarget) : burstLayer}
+
+      {/* Top-Right Container: Sync Pill + Landscape-Only Reaction Capsule */}
+      <div className={`${styles.topRightControlsContainer} ${isScreenLocked ? styles.topRightLocked : ""}`}>
         {isBehind && onSync && (
           <button
             type="button"
@@ -141,35 +210,33 @@ export const MobileFloatingReactions = ({
           </button>
         )}
 
-        {/* Quick Reaction Bar */}
-        {!hide && (
+        {shouldRenderReactions && (
           <div
             className={styles.floatingReactionsBar}
             onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
           >
-            {REACTION_EMOJIS.map((emoji) => (
-              <button
-                key={emoji}
-                type="button"
-                className={`${styles.reactionBtn} ${activeBtn === emoji ? styles.activeReactionBtn : ""}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  triggerReaction(emoji);
-                }}
-                onTouchStart={(e) => {
-                  e.stopPropagation();
-                }}
-                onTouchEnd={(e) => {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  triggerReaction(emoji);
-                }}
-                aria-label={`React with ${emoji}`}
-              >
-                {emoji}
-              </button>
-            ))}
+            {REACTION_EMOJIS.map((emoji) => {
+              const isPulsing = pulsingBtn?.emoji === emoji;
+              return (
+                <button
+                  key={emoji}
+                  type="button"
+                  className={`${styles.reactionBtn} ${isPulsing ? styles.activeReactionBtn : ""}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    triggerReaction(emoji);
+                  }}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                  }}
+                  aria-label={`React with ${emoji}`}
+                >
+                  <span className={styles.reactionEmojiGlyph}>{emoji}</span>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>

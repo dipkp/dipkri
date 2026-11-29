@@ -24,11 +24,12 @@
 }
 
 :global(.mantine-Modal-body) {
-  overflow: hidden !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
   padding: 10px 14px 14px 14px !important;
   display: flex !important;
   flex-direction: column !important;
-  max-height: 82vh !important;
+  max-height: calc(100dvh - 60px) !important;
   box-sizing: border-box !important;
 }
 
@@ -149,9 +150,28 @@
 
 .searchActions {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   flex-shrink: 0;
+}
+
+.seInputGroup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.seInput {
+  width: 68px;
+}
+
+.sePrefix {
+  font-size: 11px;
+  font-weight: 700;
+  color: #818cf8;
+  user-select: none;
 }
 
 /* Language Filter Chips */

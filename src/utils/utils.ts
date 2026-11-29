@@ -461,39 +461,31 @@ export const iceServers = (): RTCIceServer[] => {
     return (window as any).dipkri_iceServers;
   }
   return [
-    // STUN servers (fast peer discovery behind normal NAT)
+    // Verified fast STUN servers (removed timed-out openrelay.metered.ca entries that stalled ICE gathering)
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
     { urls: "stun:stun2.l.google.com:19302" },
     { urls: "stun:stun.cloudflare.com:3478" },
     { urls: "stun:global.stun.twilio.com:3478" },
-    // Free public TURN servers — relay when STUN fails (strict NAT / symmetric NAT)
-    {
-      urls: "turn:openrelay.metered.ca:80",
-      username: "openrelayproject",
-      credential: "openrelayproject",
-    },
-    {
-      urls: "turn:openrelay.metered.ca:443",
-      username: "openrelayproject",
-      credential: "openrelayproject",
-    },
-    {
-      urls: "turn:openrelay.metered.ca:443?transport=tcp",
-      username: "openrelayproject",
-      credential: "openrelayproject",
-    },
-    {
-      urls: "turn:openrelay.metered.ca:80?transport=tcp",
-      username: "openrelayproject",
-      credential: "openrelayproject",
-    },
+    { urls: "stun:relay1.expressturn.com:3478" },
   ];
 };
 
 
+/** Production backend used by the Android APK shell. */
+export const NATIVE_SERVER_HOST = "https://dipkri.duckdns.org";
+
+/**
+ * True inside the Android APK shell. The shell adds its own user-agent token and
+ * exposes the `dipkriAndroid` bridge, so detection never depends on load order.
+ */
+export const isNativeAndroidShell: boolean =
+  typeof window !== "undefined" &&
+  (Boolean((window as any).dipkriAndroid) ||
+    /dipkriNative/i.test(navigator.userAgent || ""));
+
 export const serverPath =
-  config.VITE_SERVER_HOST ||
+  (isNativeAndroidShell ? NATIVE_SERVER_HOST : config.VITE_SERVER_HOST) ||
   `${window.location.protocol}//${
     config.NODE_ENV === "development"
       ? `${window.location.hostname}:8080`
@@ -563,25 +555,59 @@ export async function getYouTubeResults(
 }
 
 export async function openFileSelector(accept?: string) {
-  return new Promise<FileList | null>((resolve) => {
-    // Create an input element
+  return new Promise<File[] | null>((resolve) => {
     const inputElement = document.createElement("input");
-
-    // Set its type to file
     inputElement.type = "file";
-
-    // Set accept to the file types you want the user to select.
-    // Include both the file extension and the mime type
     if (accept) {
       inputElement.accept = accept;
     }
 
-    // set onchange event to call callback when user has selected file
-    inputElement.addEventListener("change", () => {
-      resolve(inputElement.files);
-    });
+    let settled = false;
+    let focusTimer: ReturnType<typeof setTimeout> | null = null;
 
-    // dispatch a click event to open the file dialog
+    const cleanup = () => {
+      inputElement.removeEventListener("change", onChange);
+      inputElement.removeEventListener("cancel", onCancel);
+      window.removeEventListener("focus", onWindowFocus);
+      if (focusTimer) {
+        clearTimeout(focusTimer);
+        focusTimer = null;
+      }
+    };
+
+    const finish = (files: FileList | null) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      const picked = files && files.length > 0 ? Array.from(files) : null;
+      try {
+        inputElement.value = "";
+      } catch {}
+      resolve(picked);
+    };
+
+    const onChange = () => {
+      const selected = inputElement.files && inputElement.files.length > 0 ? inputElement.files : null;
+      finish(selected);
+    };
+
+    const onCancel = () => {
+      finish(null);
+    };
+
+    const onWindowFocus = () => {
+      if (focusTimer) clearTimeout(focusTimer);
+      focusTimer = setTimeout(() => {
+        if (!settled) {
+          finish(inputElement.files && inputElement.files.length > 0 ? inputElement.files : null);
+        }
+      }, 400);
+    };
+
+    inputElement.addEventListener("change", onChange);
+    inputElement.addEventListener("cancel", onCancel);
+    window.addEventListener("focus", onWindowFocus);
+
     inputElement.dispatchEvent(new MouseEvent("click"));
   });
 }

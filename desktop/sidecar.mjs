@@ -104,10 +104,11 @@ process.on("unhandledRejection", (err) => {
 
 // --- helpers ----------------------------------------------------------------
 
-function freeDiskGB() {
+function freeDiskGB(targetDir) {
+  const dir = targetDir || CACHE_ROOT;
   try {
     if (typeof fs.statfsSync === "function") {
-      const s = fs.statfsSync(CACHE_ROOT);
+      const s = fs.statfsSync(dir);
       return (Number(s.bavail) * Number(s.bsize)) / 1e9;
     }
   } catch (e) {}
@@ -136,7 +137,17 @@ function mimeFor(name) {
 
 function corsHeaders(req) {
   const origin = String(req.headers.origin || "").toLowerCase();
-  if (!origin || !ALLOWED_ORIGINS.has(origin)) return {};
+  if (!origin) {
+    // No origin header (e.g., <video> tag, curl) — allow all for media endpoints
+    return {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Headers": "x-dipkri-token, content-type, range",
+      "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+      "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
+      Vary: "Origin",
+    };
+  }
+  if (!ALLOWED_ORIGINS.has(origin)) return {};
   return {
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Headers": "x-dipkri-token, content-type, range",
@@ -420,7 +431,7 @@ async function handleStream(req, res, url) {
     }
   }
 
-  if (freeDiskGB() < MIN_FREE_GB) {
+  if (freeDiskGB(CACHE_ROOT) < MIN_FREE_GB) {
     return json(req, res, 507, {
       ok: false,
       error: "Not enough free disk space on this device",

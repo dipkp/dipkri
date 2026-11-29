@@ -33,6 +33,7 @@ import {
   WPIconVolumeOff,
   WPIconMonitor,
   WPIconSearch,
+  WPIconIntermission,
   WPIconVideo,
   WPIconVideoOff,
   WPIconMicrophone,
@@ -174,11 +175,17 @@ interface ControlsProps {
   total?: number;
   speed?: number;
   connections?: number;
+  downloadPercent?: number;
+  bufferedSeconds?: number;
+  serverPercent?: number;
   convertProgress?: number;
   isMovie?: boolean;
   movieServer?: MovieServer;
   onSelectMovieServer?: (server: MovieServer) => void;
   onOpenMovieModal?: () => void;
+  onScreenLockChange?: (locked: boolean) => void;
+  hotMoments?: Array<{ timestamp: number; topEmoji: string; count: number }>;
+  onStartIntermission?: (durationSec: number) => void;
 }
 
 export const Controls = (props: ControlsProps) => {
@@ -201,6 +208,7 @@ export const Controls = (props: ControlsProps) => {
   const [isVideoDrawerOpen, setIsVideoDrawerOpen] = useState(false);
   const [activeStripMsg, setActiveStripMsg] = useState<ChatMessage | null>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [showIntermissionMenu, setShowIntermissionMenu] = useState(false);
   const [webcamState, setWebcamState] = useState(() => getWebcamSettings());
 
   const videoUsersCount = (props.participants || []).filter((p) => p.isVideoChat).length;
@@ -234,7 +242,20 @@ export const Controls = (props: ControlsProps) => {
   const [subtitleOffset, setSubtitleOffset] = useState<number>(0);
   const [isScreenLocked, setIsScreenLocked] = useState<boolean>(false);
   const [showLockOnly, setShowLockOnly] = useState<boolean>(false);
+  const [brightness, setBrightness] = useState<number>(1);
+  const [gestureHud, setGestureHud] = useState<{ type: "brightness" | "volume"; value: number } | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number; zone: "left" | "right"; startVal: number; moved: boolean } | null>(null);
+  const gestureHudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [upNextDismissedUrl, setUpNextDismissedUrl] = useState<string>("");
+  const [upNextCountdown, setUpNextCountdown] = useState<number>(10);
   const lockTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const onScreenLockChangeRef = useRef(props.onScreenLockChange);
+  onScreenLockChangeRef.current = props.onScreenLockChange;
+  useEffect(() => {
+    return () => {
+      onScreenLockChangeRef.current?.(false);
+    };
+  }, []);
   const [isPlayerSettingsOpen, setIsPlayerSettingsOpen] = useState<boolean>(false);
   const [audioBoost, setAudioBoost] = useState<number>(1);
   const [selectedQuality, setSelectedQuality] = useState<string>("auto");
@@ -414,22 +435,30 @@ export const Controls = (props: ControlsProps) => {
       }
     }
 
-    // Include embedded MKV / MP4 subtitle streams detected by audioEnhancer
-    const embeddedSubs = audioEnhancer.getAvailableSubtitleTracks();
+    // Include text-based embedded MKV / MP4 subtitle streams detected by audioEnhancer
+    const embeddedSubs = audioEnhancer
+      .getAvailableSubtitleTracks()
+      .filter((s: any) => !/(pgs|dvd|dvb|vobsub|xsub)/i.test(s?.codec || ""));
     if (embeddedSubs && embeddedSubs.length > 0 && props.video) {
       let fileParam = "";
-      const fIdx = props.video.match(/[?&]fileIndex=(\d+)/i) || props.video.match(/%26fileIndex%3D(\d+)/i);
-      if (fIdx) {
-        fileParam = `&fileIndex=${fIdx[1]}`;
-      }
-      let cleanTorrent = props.video.replace(/^.*\/stream\?torrent=/, "");
-      const cutIdx = cleanTorrent.indexOf("&fileIndex=");
-      if (cutIdx !== -1) {
-        cleanTorrent = cleanTorrent.slice(0, cutIdx);
-      }
+      let cleanTorrent = props.video;
       try {
-        cleanTorrent = decodeURIComponent(cleanTorrent);
-      } catch {}
+        const u = new URL(props.video, window.location.origin);
+        cleanTorrent = u.searchParams.get("torrent") || cleanTorrent;
+        const fIdx = u.searchParams.get("fileIndex");
+        if (fIdx !== null && fIdx !== "") {
+          fileParam = `&fileIndex=${encodeURIComponent(fIdx)}`;
+        }
+      } catch {
+        const fIdx = props.video.match(/[?&]fileIndex=(\d+)/i) || props.video.match(/%26fileIndex%3D(\d+)/i);
+        if (fIdx) {
+          fileParam = `&fileIndex=${fIdx[1]}`;
+        }
+        cleanTorrent = props.video.replace(/^.*\/stream\?torrent=/, "").split("&")[0];
+        try {
+          cleanTorrent = decodeURIComponent(cleanTorrent);
+        } catch {}
+      }
 
       embeddedSubs.forEach((sub: any, i: number) => {
         const subUrl = `${serverPath}/streamSubtitle?torrent=${encodeURIComponent(cleanTorrent)}&streamIndex=${sub.streamIndex}${fileParam}`;
@@ -594,7 +623,8 @@ export const Controls = (props: ControlsProps) => {
       setIsPipActive(Boolean(document.pictureInPictureElement));
     };
 
-    if (document.pictureInPictureEnabled && !props.isYouTube) {
+    const hasNativePip = Boolean((window as any).dipkriAndroid?.enterPictureInPicture);
+    if ((document.pictureInPictureEnabled && !props.isYouTube) || hasNativePip) {
       setIsPipSupported(true);
     }
 
@@ -617,31 +647,59 @@ export const Controls = (props: ControlsProps) => {
     isLandscapeMobile
   );
 
-  // In-video floating chat button: available in full-bleed video OR on desktop when page chat column is collapsed
+  // In-video floating chat button: only in full-bleed (fullscreen/landscape) or desktop when chat column is collapsed
   const canShowInVideoChat = Boolean(props.chat) && (
-  // Show in fullscreen
+    isFullBleedVideo ||
+    (!props.isMobileView && !props.showChatColumn)
+  );
+
+// Chat message overlay (activeStripMsg) visibility - show whenever the chat panel is not open on screen (landscape, fullscreen, non-chat mobile tabs, collapsed desktop sidebar)
+const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
+  // Show in fullscreen or full-bleed mobile landscape (chat area is hidden by CSS in landscape)
+  isFullBleedVideo ||
   props.isFullScreen ||
+  isLandscapeMobile ||
   // Show on desktop when chat column is collapsed
   (!props.isMobileView && !props.showChatColumn) ||
-  // Show on mobile when NOT on chat tab (and not fullscreen)
-  (props.isMobileView && !props.isFullScreen && props.currentTab !== "chat")
+  // Show on mobile portrait when NOT on chat tab
+  (props.isMobileView && props.currentTab !== "chat")
 );
 
-// Chat message overlay (activeStripMsg) visibility - only show when chat is NOT visible on screen
-const shouldShowChatOverlay = Boolean(props.chat) && (
-  // Show in fullscreen
-  props.isFullScreen ||
-  // Show on desktop when chat column is collapsed
-  (!props.isMobileView && !props.showChatColumn) ||
-  // Show on mobile when NOT on chat tab (and not fullscreen)
-  (props.isMobileView && !props.isFullScreen && props.currentTab !== "chat")
-);
-
-  // Direct socket listener for instant 0-latency simultaneous display on video alongside chat box
+  // Clear unread badge and mark messages seen immediately while reading inside the landscape/fullscreen chat drawer
   useEffect(() => {
-    if (!props.socket) return;
-    const handleIncomingChat = (data: ChatMessage) => {
-      if (!data || data.cmd || data.system || !data.msg) return;
+    if (isChatDrawerOpen && props.unreadCount && props.unreadCount > 0) {
+      props.onClearUnread?.();
+      props.socket?.emit("CMD:chatSeen");
+    }
+  }, [isChatDrawerOpen, props.unreadCount, props.onClearUnread, props.socket]);
+
+  // Dismiss open player settings or fullscreen drawers on mobile hardware Back press
+  useEffect(() => {
+    if (!isPlayerSettingsOpen && !isChatDrawerOpen && !isVideoDrawerOpen) return;
+    const onBack = (e: Event) => {
+      if (e.defaultPrevented) return;
+      if (isPlayerSettingsOpen) {
+        e.preventDefault();
+        setIsPlayerSettingsOpen(false);
+        return;
+      }
+      if (isChatDrawerOpen) {
+        e.preventDefault();
+        setIsChatDrawerOpen(false);
+        return;
+      }
+      if (isVideoDrawerOpen) {
+        e.preventDefault();
+        setIsVideoDrawerOpen(false);
+      }
+    };
+    window.addEventListener("dipkri-back", onBack);
+    return () => window.removeEventListener("dipkri-back", onBack);
+  }, [isPlayerSettingsOpen, isChatDrawerOpen, isVideoDrawerOpen]);
+
+  // Unified chat strip listener (prefers direct socket for 0-latency, falls back to props.chat)
+  useEffect(() => {
+    const showStripMessage = (data: ChatMessage) => {
       setActiveStripMsg(data);
       if (stripTimerRef.current) {
         clearTimeout(stripTimerRef.current);
@@ -651,33 +709,38 @@ const shouldShowChatOverlay = Boolean(props.chat) && (
       }, 8000);
     };
 
+    if (!props.socket) return;
+    const handleIncomingChat = (data: ChatMessage) => {
+      if (!data || data.cmd || data.system || !data.msg) return;
+      showStripMessage(data);
+    };
     props.socket.on("REC:chat", handleIncomingChat);
     return () => {
-      props.socket.off("REC:chat", handleIncomingChat);
+      props.socket?.off("REC:chat", handleIncomingChat);
+      if (stripTimerRef.current) {
+        clearTimeout(stripTimerRef.current);
+      }
     };
   }, [props.socket]);
 
-  // Fallback listener on props.chat updates
   useEffect(() => {
-    if (!props.chat || props.chat.length === 0) return;
+    if (props.socket || !props.chat || props.chat.length === 0) return;
     const validMsgs = props.chat.filter((m) => !m.cmd && !m.system && m.msg);
     if (validMsgs.length === 0) return;
 
-    const latest = validMsgs[validMsgs.length - 1];
     const currentLen = props.chat.length;
-
-    // Trigger immediately when any new message arrives
     if (currentLen > lastChatLenRef.current) {
-      setActiveStripMsg(latest);
+      const msg = validMsgs[validMsgs.length - 1];
+      setActiveStripMsg(msg);
       if (stripTimerRef.current) {
         clearTimeout(stripTimerRef.current);
       }
       stripTimerRef.current = setTimeout(() => {
         setActiveStripMsg(null);
-      }, 8000);
+      }, 6500);
     }
     lastChatLenRef.current = currentLen;
-  }, [props.chat]);
+  }, [props.socket, props.chat]);
 
   const getEnd = () => props.duration;
   // Duration stays 0/NaN until the media metadata arrives (or forever if the
@@ -689,8 +752,51 @@ const shouldShowChatOverlay = Boolean(props.chat) && (
   const getPercent = () => Math.min(Math.max((getCurrent() - getStart()) / getLength(), 0), 1);
   const zeroTime = useMemo(
     () => Math.floor(Date.now() / 1000) - props.duration,
-    [props.video, Boolean(props.duration)],
+    [props.video, props.duration],
   );
+
+  // V5: Next Episode Countdown when duration - currentTime <= 15s
+  const nextPlaylistItem = (props.playlist && props.playlist.length > 0) ? props.playlist[0] : null;
+  const remainingSec = hasDuration ? Math.max(0, getEnd() - currentTime) : Infinity;
+  const showUpNextCard = Boolean(
+    !isScreenLocked &&
+    nextPlaylistItem &&
+    nextPlaylistItem.url &&
+    nextPlaylistItem.url !== upNextDismissedUrl &&
+    !paused &&
+    hasDuration &&
+    remainingSec <= 15 &&
+    remainingSec > 0.2,
+  );
+
+  useEffect(() => {
+    setUpNextDismissedUrl("");
+    setUpNextCountdown(10);
+  }, [props.video]);
+
+  useEffect(() => {
+    if (!showUpNextCard || !nextPlaylistItem) {
+      setUpNextCountdown(10);
+      return;
+    }
+    const timer = setInterval(() => {
+      setUpNextCountdown((prev) => {
+        if (prev <= 1) {
+          clearInterval(timer);
+          if (!props.disabled) {
+            if (props.socket) {
+              props.socket.emit("CMD:playlistNext", props.video);
+            } else {
+              props.roomPlaylistPlay(0);
+            }
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [showUpNextCard, nextPlaylistItem?.url, props.disabled]);
 
   const onMouseOver = () => {
     setShowTimestamp(true);
@@ -873,8 +979,17 @@ const shouldShowChatOverlay = Boolean(props.chat) && (
     }
   };
 
-  // Picture in Picture toggle
+  // Picture in Picture toggle (Native Android PiP or Web PiP)
   const togglePictureInPicture = async () => {
+    const androidBridge = (window as any).dipkriAndroid;
+    if (androidBridge?.enterPictureInPicture) {
+      try {
+        androidBridge.enterPictureInPicture();
+      } catch (err) {
+        console.warn("Android Picture-in-Picture error:", err);
+      }
+      return;
+    }
     const videoEl = document.getElementById("leftVideo") as HTMLVideoElement | null;
     if (!videoEl) return;
     try {
@@ -920,13 +1035,225 @@ const shouldShowChatOverlay = Boolean(props.chat) && (
 
   const isControlsVisible = visible;
 
+  const handleSwipeTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (isScreenLocked || isMenuOpenRef.current || isDrawerOpenRef.current || isPlayerSettingsOpenRef.current) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const targetEl = e.target as HTMLElement | null;
+    if (
+      targetEl &&
+      (targetEl.closest(`.${styles.controlsContainer}`) ||
+        targetEl.closest(`.${styles.seekbarWrapper}`) ||
+        targetEl.closest(`.${styles.screenLockBtn}`) ||
+        targetEl.closest("[class*='webcamBubble']") ||
+        targetEl.closest("[class*='topRightControlsContainer']"))
+    ) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const touch = e.touches?.[0];
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!touch || !rect || rect.width <= 10) return;
+    const relX = (touch.clientX - rect.left) / rect.width;
+    if (relX < 0.35) {
+      swipeStartRef.current = { x: touch.clientX, y: touch.clientY, zone: "left", startVal: brightness, moved: false };
+    } else if (relX > 0.65) {
+      const videoEl = typeof document !== "undefined" ? (document.getElementById("leftVideo") as HTMLVideoElement | null) : null;
+      const curVol = videoEl ? videoEl.volume : 1;
+      swipeStartRef.current = { x: touch.clientX, y: touch.clientY, zone: "right", startVal: curVol, moved: false };
+    } else {
+      swipeStartRef.current = null;
+    }
+  };
+
+  const handleSwipeTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    if (!start || isScreenLocked) return;
+    const touch = e.touches?.[0];
+    if (!touch) return;
+    const dy = start.y - touch.clientY;
+    const dx = Math.abs(touch.clientX - start.x);
+    if (!start.moved && Math.abs(dy) < 14) return;
+    if (!start.moved && dx > Math.abs(dy)) {
+      swipeStartRef.current = null;
+      return;
+    }
+    start.moved = true;
+    const deltaRatio = dy / 220;
+    if (start.zone === "left") {
+      const nextB = Math.max(0.2, Math.min(1.0, Number((start.startVal + deltaRatio).toFixed(2))));
+      setBrightness(nextB);
+      setGestureHud({ type: "brightness", value: nextB });
+    } else {
+      const nextV = Math.max(0, Math.min(1, Number((start.startVal + deltaRatio).toFixed(2))));
+      props.localSetVolume(nextV);
+      setGestureHud({ type: "volume", value: nextV });
+    }
+    if (gestureHudTimerRef.current) clearTimeout(gestureHudTimerRef.current);
+    gestureHudTimerRef.current = setTimeout(() => setGestureHud(null), 900);
+  };
+
+  const handleSwipeTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (swipeStartRef.current?.moved) {
+      swipeStartRef.current = null;
+      lastTouchTimeRef.current = Date.now();
+      return;
+    }
+    swipeStartRef.current = null;
+    handleVideoGesture(e);
+  };
+
   return (
     <div
-      className={`${styles.playerOverlayWrapper} ${isControlsVisible ? styles.controlsVisible : styles.controlsHidden}`}
+      className={`${styles.playerOverlayWrapper} ${isControlsVisible ? styles.controlsVisible : styles.controlsHidden} ${isScreenLocked ? styles.screenLocked : ""}`}
+      data-dipkri-fs-drawer={isChatDrawerOpen || isVideoDrawerOpen ? "open" : "closed"}
       onClick={handleVideoGesture}
-      onTouchEnd={handleVideoGesture}
+      onTouchStart={handleSwipeTouchStart}
+      onTouchMove={handleSwipeTouchMove}
+      onTouchEnd={handleSwipeTouchEnd}
       onMouseMove={resetHideTimer}
     >
+      {/* V1: Screen Brightness Dimming Overlay */}
+      {brightness < 0.99 && (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            backgroundColor: `rgba(0, 0, 0, ${(1 - brightness).toFixed(2)})`,
+            pointerEvents: "none",
+            zIndex: 1,
+          }}
+        />
+      )}
+
+      {/* V1: Vertical Brightness / Volume Swipe Pill Indicator */}
+      {gestureHud && (
+        <div
+          style={{
+            position: "absolute",
+            top: "50%",
+            left: gestureHud.type === "brightness" ? 22 : undefined,
+            right: gestureHud.type === "volume" ? 22 : undefined,
+            transform: "translateY(-50%)",
+            zIndex: 58,
+            background: "#121217",
+            border: "1px solid #202026",
+            borderRadius: 9999,
+            padding: "10px 8px",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 8,
+            pointerEvents: "none",
+          }}
+        >
+          <span style={{ fontSize: 11, color: "#FAFAFA", fontWeight: 600 }}>
+            {gestureHud.type === "brightness" ? "☀" : "🔊"}
+          </span>
+          <div
+            style={{
+              width: 4,
+              height: 84,
+              borderRadius: 9999,
+              background: "#202026",
+              position: "relative",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                position: "absolute",
+                bottom: 0,
+                left: 0,
+                right: 0,
+                height: `${Math.round(gestureHud.value * 100)}%`,
+                background: "#525DF1",
+                borderRadius: 9999,
+              }}
+            />
+          </div>
+          <span style={{ fontSize: 10, color: "#A1A1AA", fontWeight: 600 }}>
+            {Math.round(gestureHud.value * 100)}%
+          </span>
+        </div>
+      )}
+
+      {/* V5: Next Episode Countdown Card */}
+      {showUpNextCard && nextPlaylistItem && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          onTouchEnd={(e) => e.stopPropagation()}
+          style={{
+            position: "absolute",
+            bottom: 78,
+            right: "max(16px, env(safe-area-inset-right, 0px))",
+            zIndex: 62,
+            background: "#121217",
+            border: "1px solid #202026",
+            borderRadius: 12,
+            padding: "12px 14px",
+            maxWidth: 260,
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+            pointerEvents: "auto",
+          }}
+        >
+          <div style={{ fontSize: 11, color: "#A1A1AA", fontWeight: 600 }}>
+            Up Next in {upNextCountdown}s
+          </div>
+          <div
+            style={{
+              fontSize: 13,
+              color: "#FAFAFA",
+              fontWeight: 600,
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+            }}
+          >
+            {nextPlaylistItem.name}
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              type="button"
+              disabled={Boolean(props.disabled)}
+              onClick={() => props.roomPlaylistPlay(0)}
+              style={{
+                flex: 1,
+                background: "#525DF1",
+                color: "#FAFAFA",
+                border: "none",
+                borderRadius: 6,
+                padding: "6px 10px",
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: props.disabled ? "not-allowed" : "pointer",
+                opacity: props.disabled ? 0.5 : 1,
+              }}
+            >
+              Play Now
+            </button>
+            <button
+              type="button"
+              onClick={() => setUpNextDismissedUrl(nextPlaylistItem.url)}
+              style={{
+                background: "#09090B",
+                color: "#A1A1AA",
+                border: "1px solid #202026",
+                borderRadius: 6,
+                padding: "6px 10px",
+                fontSize: 12,
+                cursor: "pointer",
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Screen Lock Toggle Button (Available in Fullscreen & Mobile Landscape) */}
       {isFullBleedVideo && (
@@ -938,6 +1265,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && (
             e.stopPropagation();
             const nextLocked = !isScreenLocked;
             setIsScreenLocked(nextLocked);
+            props.onScreenLockChange?.(nextLocked);
             if (nextLocked) {
               // Clicked lock: briefly show locked feedback for 1.2s then fade out
               setShowLockOnly(true);
@@ -962,19 +1290,9 @@ const shouldShowChatOverlay = Boolean(props.chat) && (
         </button>
       )}
 
-      {/* Video Title Overlay (Top-Left Position in Fullscreen / Mobile Landscape, hidden on YouTube to avoid header clash) */}
-      {isFullBleedVideo && !isScreenLocked && isControlsVisible && !props.isYouTube && (
-        <div className={styles.videoTitleOverlay} onClick={(e) => e.stopPropagation()}>
-          <div className={styles.videoTitleMain}>
-            {cleanMovieTitle(currentMediaTitle).title || currentMediaTitle || "dipkri"}
-          </div>
-          {cleanMovieTitle(currentMediaTitle).meta && (
-            <div className={styles.videoTitleSub}>
-              {cleanMovieTitle(currentMediaTitle).meta}
-            </div>
-          )}
-        </div>
-      )}
+      {/* The movie title lives in App's top-left overlay stack (title + magnet
+          pill) so it is rendered exactly once. Rendering it here too made two
+          titles stack on top of each other in landscape/fullscreen. */}
 
       {/* Double tap ripple indicators (Left -10s, Right +10s, Center Play/Pause) */}
       {doubleTapRipple === "rewind" && (
@@ -1021,7 +1339,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && (
               {nameMap?.[activeStripMsg.id] || "Friend"}:
             </span>
             <span className={styles.fullscreenMsgBody}>
-              {activeStripMsg.msg}
+              {(activeStripMsg.msg || "").replace(/\|\|.+?\|\|/gs, "[spoiler]")}
             </span>
           </div>
         </div>
@@ -1210,6 +1528,13 @@ const shouldShowChatOverlay = Boolean(props.chat) && (
                 const isSelf = p.id === props.clientId;
                 const displayName = props.nameMap?.[p.id] || (isSelf ? "You" : "User");
                 const avatar = props.pictureMap?.[p.id] || getDefaultPicture(displayName, getColorForStringHex(p.id));
+                const peerStream = isSelf
+                  ? window.dipkri?.ourStream
+                  : window.dipkri?.remoteStreams?.[p.id];
+                const hasLiveVideoTrack = Boolean(
+                  p.isVideoChat &&
+                  peerStream?.getVideoTracks()?.some((t) => t.enabled && t.readyState === "live"),
+                );
                 return (
                   <div
                     key={p.id}
@@ -1227,11 +1552,33 @@ const shouldShowChatOverlay = Boolean(props.chat) && (
                       position: "relative",
                     }}
                   >
-                    <img
-                      src={avatar}
-                      alt={displayName}
-                      style={{ width: "36px", height: "36px", borderRadius: "50%", objectFit: "cover" }}
-                    />
+                    {hasLiveVideoTrack && peerStream ? (
+                      <video
+                        ref={(el) => {
+                          if (el && el.srcObject !== peerStream) {
+                            el.srcObject = peerStream;
+                            el.play().catch(() => {});
+                          }
+                        }}
+                        autoPlay
+                        playsInline
+                        muted
+                        style={{
+                          width: "100%",
+                          aspectRatio: "4 / 3",
+                          borderRadius: "8px",
+                          objectFit: "cover",
+                          background: "#090a0f",
+                          transform: isSelf ? "scaleX(-1)" : undefined,
+                        }}
+                      />
+                    ) : (
+                      <img
+                        src={avatar}
+                        alt={displayName}
+                        style={{ width: "36px", height: "36px", borderRadius: "50%", objectFit: "cover" }}
+                      />
+                    )}
                     <div
                       style={{
                         fontSize: "11px",
@@ -1404,6 +1751,40 @@ const shouldShowChatOverlay = Boolean(props.chat) && (
               />
             )}
 
+            {/* U6: Live Hot Moments seekbar ticks */}
+            {props.hotMoments &&
+              props.hotMoments.length > 0 &&
+              getLength() > 0 &&
+              Number.isFinite(getLength()) &&
+              props.hotMoments.map((hm, idx) => {
+                const pct = Math.min(99, Math.max(1, (hm.timestamp / getLength()) * 100));
+                return (
+                  <div
+                    key={`${hm.timestamp}-${idx}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (!disabled) {
+                        roomSeek(hm.timestamp);
+                        resetHideTimer();
+                      }
+                    }}
+                    title={`Hot Moment ${hm.topEmoji} (${hm.count} reactions) at ${formatTimestamp(hm.timestamp)}`}
+                    style={{
+                      position: "absolute",
+                      left: `${pct}%`,
+                      top: -2,
+                      width: 3,
+                      height: 10,
+                      borderRadius: 2,
+                      background: "#525DF1",
+                      zIndex: 3,
+                      cursor: disabled ? "default" : "pointer",
+                      transform: "translateX(-50%)",
+                    }}
+                  />
+                );
+              })}
+
             <Progress.Root
               radius="xl"
               className={styles.progressBar}
@@ -1508,15 +1889,24 @@ const shouldShowChatOverlay = Boolean(props.chat) && (
 
             {/* Single Timestamp Pill (only place showing current/total) */}
             <div className={styles.timestampPill}>
-              <span className={styles.timestampCurrent}>
-                {hasDuration
-                  ? formatTimestamp(getCurrent(), isLiveStream ? zeroTime : undefined) || "00:00"
-                  : "--:--"}
-              </span>
-              <span className={styles.timestampSeparator}>/</span>
-              <span className={styles.timestampDuration}>
-                {hasDuration ? formatTimestamp(getEnd()) || "00:00" : "--:--"}
-              </span>
+              {hasDuration ? (
+                <>
+                  <span className={styles.timestampCurrent}>
+                    {formatTimestamp(getCurrent(), isLiveStream ? zeroTime : undefined) || "00:00"}
+                  </span>
+                  <span className={styles.timestampSeparator}>/</span>
+                  <span className={styles.timestampDuration}>
+                    {formatTimestamp(getEnd()) || "00:00"}
+                  </span>
+                </>
+              ) : (
+                // A magnet can take a while to hand over the first frame; a blank
+                // "--:-- / --:--" looks like the app has hung.
+                <span className={styles.timestampConnecting}>
+                  <span className={styles.timestampDot} />
+                  Connecting…
+                </span>
+              )}
             </div>
           </div>
 
@@ -1556,6 +1946,84 @@ const shouldShowChatOverlay = Boolean(props.chat) && (
               <WPIconSync size={18} />
             </button>
 
+            {/* U2: Snack / Intermission Break Button */}
+            {props.onStartIntermission && !disabled && (
+              <div style={{ position: "relative", display: "inline-flex" }}>
+                <button
+                  type="button"
+                  className={`${styles.action} ${showIntermissionMenu ? styles.activeFeature : ""}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowIntermissionMenu((prev) => !prev);
+                    resetHideTimer();
+                  }}
+                  title="Snack / Intermission Break"
+                >
+                  <WPIconIntermission size={18} />
+                </button>
+                {showIntermissionMenu && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                      position: "absolute",
+                      bottom: "120%",
+                      right: 0,
+                      background: "#121217",
+                      border: "1px solid #202026",
+                      borderRadius: 10,
+                      padding: 6,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 4,
+                      minWidth: 110,
+                      zIndex: 80,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowIntermissionMenu(false);
+                        props.onStartIntermission?.(120);
+                      }}
+                      style={{
+                        background: "#202026",
+                        color: "#FAFAFA",
+                        border: "none",
+                        borderRadius: 6,
+                        padding: "6px 10px",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        textAlign: "left",
+                      }}
+                    >
+                      2 min Break
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowIntermissionMenu(false);
+                        props.onStartIntermission?.(300);
+                      }}
+                      style={{
+                        background: "#202026",
+                        color: "#FAFAFA",
+                        border: "none",
+                        borderRadius: 6,
+                        padding: "6px 10px",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        textAlign: "left",
+                      }}
+                    >
+                      5 min Break
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Playback Speed / Settings Gear */}
             <button
               type="button"
@@ -1570,8 +2038,8 @@ const shouldShowChatOverlay = Boolean(props.chat) && (
               <WPIconSettings size={20} />
             </button>
 
-            {/* Picture-in-Picture (Desktop only) */}
-            {isPipSupported && !isFullscreen && !isLandscapeMobile && !props.isMobileView && (
+            {/* Picture-in-Picture (Web + Android) */}
+            {isPipSupported && (
               <button
                 type="button"
                 className={`${styles.action} ${isPipActive ? styles.activeFeature : ""}`}
@@ -1756,6 +2224,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && (
               audioBoost={audioBoost}
               onSetAudioBoost={(boost) => {
                 setAudioBoost(boost);
+                setPlayerSettings({ audioBoost: boost * 100 });
                 const videoEl = document.getElementById("leftVideo") as HTMLMediaElement | null;
                 audioEnhancer.setBoost(boost * 100, videoEl || undefined);
                 resetHideTimer();
@@ -1783,6 +2252,9 @@ const shouldShowChatOverlay = Boolean(props.chat) && (
               total={props.total}
               speed={props.speed}
               connections={props.connections}
+              downloadPercent={props.downloadPercent}
+              bufferedSeconds={props.bufferedSeconds}
+              serverPercent={props.serverPercent}
               convertProgress={props.convertProgress}
               showStatsOverlay={playerSettingsState.showStatsOverlay}
               onToggleStatsOverlay={() => {

@@ -252,23 +252,25 @@ export const WPIconForward10 = React.forwardRef<SVGSVGElement, WPIconProps>(
 );
 WPIconForward10.displayName = "WPIconForward10";
 
-// 7. WPIconSync - Circular dual-arc refresh with orbital glowing node
+// 7. WPIconSync - Bespoke Dipkri dual-orbit sync ring with live center pulse
 export const WPIconSync = React.forwardRef<SVGSVGElement, WPIconProps>(
   (props, ref) => (
     <WPIconBase ref={ref} fill="none" stroke="currentColor" {...props}>
       <path
-        d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4"
-        strokeWidth="1.9"
+        d="M19.5 10.5A7.8 7.8 0 0 0 5.3 7.8L4 9.2"
+        strokeWidth="1.8"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
+      <path d="M4 4.8v4.4h4.4" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
       <path
-        d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"
-        strokeWidth="1.9"
+        d="M4.5 13.5a7.8 7.8 0 0 0 14.2 2.7l1.3-1.4"
+        strokeWidth="1.8"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
+      <path d="M20 19.2v-4.4h-4.4" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <rect x="10.4" y="10.4" width="3.2" height="3.2" rx="1" fill="currentColor" stroke="none" />
     </WPIconBase>
   )
 );
@@ -308,18 +310,18 @@ export const WPIconCaptions = React.forwardRef<SVGSVGElement, WPIconProps>(
             fill="currentColor"
             stroke="none"
           />
-          {/* First 'C' cut out in dark */}
+          {/* First 'C' centered symmetrically around x=9.1 */}
           <path
-            d="M10.2 9.8a2.2 2.2 0 0 0-2 0 2 2 0 0 0 0 4.4 2.2 2.2 0 0 0 2 0"
-            stroke="#090A0F"
+            d="M10.8 9.8a2.3 2.3 0 1 0 0 4.4"
+            stroke="#09090B"
             strokeWidth="2"
             strokeLinecap="round"
             fill="none"
           />
-          {/* Second 'C' cut out in dark */}
+          {/* Second 'C' centered symmetrically around x=14.9 */}
           <path
-            d="M15.8 9.8a2.2 2.2 0 0 0-2 0 2 2 0 0 0 0 4.4 2.2 2.2 0 0 0 2 0"
-            stroke="#090A0F"
+            d="M16.6 9.8a2.3 2.3 0 1 0 0 4.4"
+            stroke="#09090B"
             strokeWidth="2"
             strokeLinecap="round"
             fill="none"
@@ -335,15 +337,15 @@ export const WPIconCaptions = React.forwardRef<SVGSVGElement, WPIconProps>(
             rx="3.5"
             strokeWidth="1.8"
           />
-          {/* First 'C' */}
+          {/* First 'C' centered symmetrically */}
           <path
-            d="M10.2 9.8a2.2 2.2 0 0 0-2 0 2 2 0 0 0 0 4.4 2.2 2.2 0 0 0 2 0"
+            d="M10.8 9.8a2.3 2.3 0 1 0 0 4.4"
             strokeWidth="1.8"
             strokeLinecap="round"
           />
-          {/* Second 'C' */}
+          {/* Second 'C' centered symmetrically */}
           <path
-            d="M15.8 9.8a2.2 2.2 0 0 0-2 0 2 2 0 0 0 0 4.4 2.2 2.2 0 0 0 2 0"
+            d="M16.6 9.8a2.3 2.3 0 1 0 0 4.4"
             strokeWidth="1.8"
             strokeLinecap="round"
           />
@@ -422,30 +424,15 @@ export const WPIconTheater = React.forwardRef<SVGSVGElement, WPIconProps>(
 );
 WPIconTheater.displayName = "WPIconTheater";
 
-// 13. WPIconFullscreen - 4 corner brackets expanding outward
+// 13. WPIconFullscreen - Bespoke Dipkri notched cinema frame expand
 export const WPIconFullscreen = React.forwardRef<SVGSVGElement, WPIconProps>(
   (props, ref) => (
     <WPIconBase ref={ref} fill="none" stroke="currentColor" {...props}>
-      <path
-        d="M4 9V5a1 1 0 0 1 1-1h4"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-      <path
-        d="M20 9V5a1 1 0 0 0-1-1h-4"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-      <path
-        d="M4 15v4a1 1 0 0 0 1 1h4"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-      <path
-        d="M20 15v4a1 1 0 0 1-1 1h-4"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
+      <path d="M4 9V6.2A2.2 2.2 0 0 1 6.2 4H9" strokeWidth="1.9" strokeLinecap="round" />
+      <path d="M20 9V6.2A2.2 2.2 0 0 0 17.8 4H15" strokeWidth="1.9" strokeLinecap="round" />
+      <path d="M4 15v2.8A2.2 2.2 0 0 0 6.2 20H9" strokeWidth="1.9" strokeLinecap="round" />
+      <path d="M20 15v2.8A2.2 2.2 0 0 1 17.8 20H15" strokeWidth="1.9" strokeLinecap="round" />
+      <rect x="8.5" y="9" width="7" height="6" rx="1.2" strokeWidth="1.4" strokeOpacity="0.45" />
     </WPIconBase>
   )
 );
@@ -554,31 +541,29 @@ export const WPIconVolumeOff = React.forwardRef<SVGSVGElement, WPIconProps>(
 );
 WPIconVolumeOff.displayName = "WPIconVolumeOff";
 
-// 18. WPIconChat - Modern speech bubble with 3 subtle rounded message dots (empty vs filled)
+// 18. WPIconChat - Bespoke Dipkri squircle chat bubble with twin signal bars
 export const WPIconChat = React.forwardRef<SVGSVGElement, WPIconProps>(
   ({ filled = false, ...props }, ref) => (
     <WPIconBase ref={ref} fill="none" stroke="currentColor" {...props}>
       {filled ? (
         <>
           <path
-            d="M20.5 12a8.5 8.5 0 0 1-12.8 7.3L3.5 20.5l1.2-4.2A8.5 8.5 0 1 1 20.5 12z"
+            d="M4 7.5A3.5 3.5 0 0 1 7.5 4h9A3.5 3.5 0 0 1 20 7.5v6a3.5 3.5 0 0 1-3.5 3.5H10l-4.2 3.2A.7.7 0 0 1 4.6 19.6V16.8A3.5 3.5 0 0 1 4 13.5v-6z"
             fill="currentColor"
             stroke="none"
           />
-          <circle cx="8.5" cy="12" r="1.2" fill="#090A0F" stroke="none" />
-          <circle cx="12" cy="12" r="1.2" fill="#090A0F" stroke="none" />
-          <circle cx="15.5" cy="12" r="1.2" fill="#090A0F" stroke="none" />
+          <rect x="8" y="8.8" width="8" height="1.7" rx="0.85" fill="#09090B" stroke="none" />
+          <rect x="8" y="12" width="5.2" height="1.7" rx="0.85" fill="#09090B" stroke="none" />
         </>
       ) : (
         <>
           <path
-            d="M20.5 12a8.5 8.5 0 0 1-12.8 7.3L3.5 20.5l1.2-4.2A8.5 8.5 0 1 1 20.5 12z"
+            d="M4 7.5A3.5 3.5 0 0 1 7.5 4h9A3.5 3.5 0 0 1 20 7.5v6a3.5 3.5 0 0 1-3.5 3.5H10l-4.2 3.2A.7.7 0 0 1 4.6 19.6V16.8A3.5 3.5 0 0 1 4 13.5v-6z"
             strokeWidth="1.8"
             strokeLinejoin="round"
           />
-          <circle cx="8.5" cy="12" r="1" fill="currentColor" stroke="none" />
-          <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" />
-          <circle cx="15.5" cy="12" r="1" fill="currentColor" stroke="none" />
+          <line x1="8.2" y1="9.5" x2="15.8" y2="9.5" strokeWidth="1.7" strokeLinecap="round" />
+          <line x1="8.2" y1="12.7" x2="13" y2="12.7" strokeWidth="1.7" strokeLinecap="round" />
         </>
       )}
     </WPIconBase>
@@ -586,25 +571,22 @@ export const WPIconChat = React.forwardRef<SVGSVGElement, WPIconProps>(
 );
 WPIconChat.displayName = "WPIconChat";
 
-// 19. WPIconPeople - Two overlapping stylized silhouettes
+// 19. WPIconPeople - Bespoke Dipkri party crew duo
 export const WPIconPeople = React.forwardRef<SVGSVGElement, WPIconProps>(
   (props, ref) => (
     <WPIconBase ref={ref} fill="none" stroke="currentColor" {...props}>
-      <circle cx="9" cy="8" r="3.5" strokeWidth="1.8" />
+      <circle cx="9.2" cy="8.2" r="3.2" strokeWidth="1.8" />
       <path
-        d="M3 18.5a6 6 0 0 1 12 0"
+        d="M3.5 19c.6-2.9 2.9-4.5 5.7-4.5s5.1 1.6 5.7 4.5"
         strokeWidth="1.8"
         strokeLinecap="round"
       />
+      <circle cx="16.4" cy="9.2" r="2.3" strokeWidth="1.6" strokeOpacity="0.75" />
       <path
-        d="M16 5.5a3.2 3.2 0 0 1 0 6.4"
-        strokeWidth="1.8"
+        d="M16.8 14.8c2 .4 3.4 1.8 3.9 4.2"
+        strokeWidth="1.6"
         strokeLinecap="round"
-      />
-      <path
-        d="M17.5 14.5a5.5 5.5 0 0 1 3.5 4"
-        strokeWidth="1.8"
-        strokeLinecap="round"
+        strokeOpacity="0.75"
       />
     </WPIconBase>
   )
@@ -626,17 +608,17 @@ export const WPIconUser = React.forwardRef<SVGSVGElement, WPIconProps>(
 );
 WPIconUser.displayName = "WPIconUser";
 
-// 21. WPIconSettings - Sleek 6-cog mechanical gear
+// 21. WPIconSettings - Bespoke Dipkri precision dial & ring
 export const WPIconSettings = React.forwardRef<SVGSVGElement, WPIconProps>(
   (props, ref) => (
     <WPIconBase ref={ref} fill="none" stroke="currentColor" {...props}>
-      <circle cx="12" cy="12" r="3" strokeWidth="1.8" />
+      <circle cx="12" cy="12" r="3.1" strokeWidth="1.8" />
       <path
-        d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
-        strokeWidth="1.8"
+        d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"
+        strokeWidth="1.9"
         strokeLinecap="round"
-        strokeLinejoin="round"
       />
+      <circle cx="12" cy="12" r="6.8" strokeWidth="1.5" strokeOpacity="0.65" />
     </WPIconBase>
   )
 );
@@ -1138,19 +1120,19 @@ export const WPIconSend = React.forwardRef<SVGSVGElement, WPIconProps>(
 );
 WPIconSend.displayName = "WPIconSend";
 
-// 49. WPIconDoubleCheck - WhatsApp signature double tick checkmarks
+// 49. WPIconDoubleCheck - Crisp minimalist double checkmarks
 export const WPIconDoubleCheck = React.forwardRef<SVGSVGElement, WPIconProps>(
   (props, ref) => (
     <WPIconBase ref={ref} fill="none" stroke="currentColor" {...props}>
       <path
-        d="M1.5 12.5L5.5 16.5L14.5 7.5"
-        strokeWidth="2"
+        d="M2 12.5L6.5 17L16 7.5"
+        strokeWidth="1.85"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
       <path
-        d="M8.5 12.5L11.5 15.5L20.5 6.5"
-        strokeWidth="2"
+        d="M11.5 17L21.5 7.5"
+        strokeWidth="1.85"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -1582,5 +1564,46 @@ export const WPIconQuality = React.forwardRef<SVGSVGElement, WPIconProps>(
   )
 );
 WPIconQuality.displayName = "WPIconQuality";
+
+// 73. WPIconMovie - Bespoke Dipkri cinema film-frame & play mark
+export const WPIconMovie = React.forwardRef<SVGSVGElement, WPIconProps>(
+  (props, ref) => (
+    <WPIconBase ref={ref} fill="none" stroke="currentColor" {...props}>
+      <rect x="3" y="4.5" width="18" height="15" rx="3" strokeWidth="1.8" />
+      <line x1="7" y1="4.5" x2="7" y2="19.5" strokeWidth="1.5" strokeOpacity="0.55" />
+      <line x1="17" y1="4.5" x2="17" y2="19.5" strokeWidth="1.5" strokeOpacity="0.55" />
+      <path d="M10.5 9.5l4.2 2.5-4.2 2.5V9.5z" fill="currentColor" stroke="none" />
+    </WPIconBase>
+  )
+);
+WPIconMovie.displayName = "WPIconMovie";
+
+// 74. WPIconIntermission - Bespoke Dipkri snack/break cup with gentle steam
+export const WPIconIntermission = React.forwardRef<SVGSVGElement, WPIconProps>(
+  (props, ref) => (
+    <WPIconBase ref={ref} fill="none" stroke="currentColor" {...props}>
+      <path
+        d="M5 10h11v4.5A4.5 4.5 0 0 1 11.5 19h-2A4.5 4.5 0 0 1 5 14.5V10z"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <path d="M16 11h1.5a2 2 0 0 1 0 4H16" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M8.5 5.2c0 1-.8 1.4-.8 2.3M12.5 5.2c0 1-.8 1.4-.8 2.3" strokeWidth="1.6" strokeLinecap="round" />
+    </WPIconBase>
+  )
+);
+WPIconIntermission.displayName = "WPIconIntermission";
+
+// 75. WPIconPoll - Bespoke Dipkri 3-bar vote chart
+export const WPIconPoll = React.forwardRef<SVGSVGElement, WPIconProps>(
+  (props, ref) => (
+    <WPIconBase ref={ref} fill="none" stroke="currentColor" {...props}>
+      <rect x="4" y="11" width="3.5" height="8" rx="1.2" strokeWidth="1.7" />
+      <rect x="10.25" y="5" width="3.5" height="14" rx="1.2" fill="currentColor" stroke="none" />
+      <rect x="16.5" y="8.5" width="3.5" height="10.5" rx="1.2" strokeWidth="1.7" />
+    </WPIconBase>
+  )
+);
+WPIconPoll.displayName = "WPIconPoll";
 
 

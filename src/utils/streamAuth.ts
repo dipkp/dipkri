@@ -1,5 +1,6 @@
 import firebase from "firebase/compat/app";
 import { getDesktopBridge } from "./desktopStream";
+import { serverPath } from "./utils";
 import clientConfig from "../config";
 
 /**
@@ -12,7 +13,9 @@ import clientConfig from "../config";
  */
 
 let cached: { key: string; at: number } | null = null;
+let inFlightKeyPromise: Promise<string> | null = null;
 const CLIENT_TTL_MS = 6 * 60 * 60 * 1000;
+const NO_KEY_TTL_MS = 60 * 1000;
 
 function authReady(timeoutMs = 5000): Promise<firebase.User | null> {
   const auth = firebase.auth();
@@ -33,27 +36,39 @@ function authReady(timeoutMs = 5000): Promise<firebase.User | null> {
 }
 
 export async function getStreamKey(): Promise<string> {
-  if (cached && Date.now() - cached.at < CLIENT_TTL_MS) return cached.key;
-
-  const user = await authReady();
-  if (!user) return "";
-
-  try {
-    const idToken = await user.getIdToken();
-    const res = await fetch("/streamKey", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: idToken }),
-    });
-    if (!res.ok) return "";
-
-    const data = await res.json();
-    const key = typeof data?.key === "string" ? data.key : "";
-    if (key) cached = { key, at: Date.now() };
-    return key;
-  } catch {
-    return "";
+  if (cached) {
+    const ttl = cached.key ? CLIENT_TTL_MS : NO_KEY_TTL_MS;
+    if (Date.now() - cached.at < ttl) return cached.key;
   }
+  if (inFlightKeyPromise) return inFlightKeyPromise;
+
+  inFlightKeyPromise = (async () => {
+    const user = await authReady();
+    if (!user) return "";
+
+    try {
+      const idToken = await user.getIdToken();
+      const res = await fetch(`${serverPath}/streamKey`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: idToken }),
+      });
+      if (!res.ok) return "";
+
+      const data = await res.json();
+      const key = typeof data?.key === "string" ? data.key : "";
+      if (key || data?.required === false) {
+        cached = { key, at: Date.now() };
+      }
+      return key;
+    } catch {
+      return "";
+    } finally {
+      inFlightKeyPromise = null;
+    }
+  })();
+
+  return inFlightKeyPromise;
 }
 
 /** Appends `key=` when the server asked for one; a no-op otherwise. */

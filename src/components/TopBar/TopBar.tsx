@@ -1,4 +1,5 @@
-import React, { useCallback, useContext, useState } from "react";
+import React, { useCallback, useContext, useEffect, useState } from "react";
+import QRCode from "qrcode";
 import { serverPath, getUserImage } from "../../utils/utils";
 import { desktopRoomEnd } from "../../utils/desktopStream";
 import { Avatar, Tooltip, Modal } from "@mantine/core";
@@ -20,6 +21,7 @@ export async function createRoom(
   user: firebase.User | undefined,
   openNewTab: boolean | undefined,
   video: string = "",
+  isPrivate: boolean = false,
 ) {
   const uid = user?.uid;
   const token = await user?.getIdToken();
@@ -34,6 +36,7 @@ export async function createRoom(
         uid,
         token,
         video,
+        isPrivate,
       }),
     });
 
@@ -89,26 +92,49 @@ export const NewRoomButton = (props: {
   openNewTab?: boolean;
 }) => {
   const context = useContext(MetadataContext);
+  const [roomError, setRoomError] = useState<string>("");
   const onClick = useCallback(async () => {
     try {
+      setRoomError("");
       await createRoom(context.user, props.openNewTab);
     } catch (e: any) {
       console.error("New room failed:", e);
-      alert(
-        e?.message || "Could not create a room right now. Please try again.",
-      );
+      const msg = e?.message || "Could not create a room right now. Please try again.";
+      setRoomError(msg);
+      setTimeout(() => setRoomError(""), 4000);
     }
   }, [context.user, props.openNewTab]);
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={styles.newRoomBtn}
-      title="Create a new synced watch room"
-    >
-      <WPIconPlus size={14} />
-      <span>New Room</span>
-    </button>
+    <div style={{ position: "relative", display: "inline-flex" }}>
+      <button
+        type="button"
+        onClick={onClick}
+        className={styles.newRoomBtn}
+        title="Create a new synced watch room"
+      >
+        <WPIconPlus size={14} />
+        <span>New Room</span>
+      </button>
+      {roomError && (
+        <div
+          style={{
+            position: "absolute",
+            top: "110%",
+            right: 0,
+            zIndex: 300,
+            background: "#121217",
+            border: "1px solid #ef4444",
+            color: "#FAFAFA",
+            borderRadius: 8,
+            padding: "6px 10px",
+            fontSize: 11.5,
+            whiteSpace: "nowrap",
+          }}
+        >
+          {roomError}
+        </div>
+      )}
+    </div>
   );
 };
 
@@ -198,9 +224,25 @@ export const TopBar = (props: {
   participantsCount?: number;
   isBehind?: boolean;
   onSync?: () => void;
+  onBeforeEndParty?: () => void;
+  onEndParty?: () => void;
 }) => {
   const [copied, setCopied] = useState(false);
   const [isEndModalOpen, setIsEndModalOpen] = useState(false);
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [qrSvg, setQrSvg] = useState("");
+
+  useEffect(() => {
+    if (!isShareModalOpen || typeof window === "undefined") return;
+    QRCode.toString(window.location.href, {
+      type: "svg",
+      margin: 1,
+      width: 180,
+      color: { dark: "#09090B", light: "#FAFAFA" },
+    })
+      .then((svg) => setQrSvg(svg))
+      .catch(() => setQrSvg(""));
+  }, [isShareModalOpen]);
 
   const copyRoomLink = useCallback(() => {
     if (typeof window !== "undefined") {
@@ -212,9 +254,16 @@ export const TopBar = (props: {
 
   const handleConfirmEndParty = () => {
     setIsEndModalOpen(false);
+    if (props.onEndParty) {
+      props.onEndParty();
+      return;
+    }
+    try {
+      props.onBeforeEndParty?.();
+    } catch {}
     const cleanId = props.roomId?.replace(/^\//, "");
     try {
-      fetch("/terminateRoom", {
+      fetch(`${serverPath}/terminateRoom`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -237,7 +286,7 @@ export const TopBar = (props: {
       {/* Left: Brand Logo + Compact Room Pill */}
       <div className={styles.leftSection}>
         <a
-          href="/"
+          href="/?home=1"
           className={styles.brandLink}
           title="dipkri — Back to Home"
         >
@@ -246,7 +295,11 @@ export const TopBar = (props: {
             alt="dipkri"
             className={styles.topbarAppLogo}
           />
-          <span className={styles.brandName}>dipkri</span>
+          <img
+            src="/dipkri-wordmark.svg"
+            alt="dipkri"
+            className={styles.brandWordmark}
+          />
         </a>
 
         {displayRoomCode && (
@@ -302,8 +355,8 @@ export const TopBar = (props: {
           <button
             type="button"
             className={styles.shareBtn}
-            onClick={copyRoomLink}
-            title="Copy invite link to share with friends"
+            onClick={() => setIsShareModalOpen(true)}
+            title="Share invite link & QR code"
           >
             <span>{copied ? "Copied! ✓" : "Share"}</span>
           </button>
@@ -323,6 +376,148 @@ export const TopBar = (props: {
         {!props.hideSignin && <SignInButton />}
       </div>
 
+      <Modal
+        opened={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        title={
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#10b981" }} />
+            <span style={{ fontWeight: 700, fontSize: 15, color: "#f4f4f5", letterSpacing: "-0.01em" }}>
+              Invite to Watch Party
+            </span>
+          </div>
+        }
+        centered
+        size="sm"
+        styles={{
+          content: {
+            backgroundColor: "#111116",
+            color: "#f4f4f5",
+            border: "1px solid rgba(255, 255, 255, 0.08)",
+            borderRadius: 16,
+            boxShadow: "0 24px 48px rgba(0, 0, 0, 0.7)",
+          },
+          header: {
+            backgroundColor: "#111116",
+            borderBottom: "1px solid rgba(255, 255, 255, 0.06)",
+            paddingBottom: 12,
+          },
+        }}
+      >
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14, padding: "10px 2px 4px" }}>
+          {qrSvg && (
+            <div
+              style={{
+                background: "#ffffff",
+                padding: 12,
+                borderRadius: 14,
+                border: "1px solid rgba(255, 255, 255, 0.12)",
+                boxShadow: "0 8px 24px rgba(0, 0, 0, 0.35)",
+                lineHeight: 0,
+              }}
+              dangerouslySetInnerHTML={{ __html: qrSvg }}
+            />
+          )}
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
+            {displayRoomCode && (
+              <span
+                style={{
+                  background: "rgba(99, 102, 241, 0.16)",
+                  border: "1px solid rgba(99, 102, 241, 0.35)",
+                  borderRadius: 9999,
+                  padding: "3px 12px",
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  color: "#c7d2fe",
+                  letterSpacing: "0.04em",
+                }}
+              >
+                Room {displayRoomCode}
+              </span>
+            )}
+            <span style={{ fontSize: 12, color: "#71717a", textAlign: "center" }}>
+              Opens directly in the dipkri app on mobile
+            </span>
+          </div>
+
+          {typeof window !== "undefined" && (
+            <div
+              style={{
+                width: "100%",
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                background: "#09090b",
+                border: "1px solid rgba(255, 255, 255, 0.08)",
+                borderRadius: 10,
+                padding: "8px 10px",
+                boxSizing: "border-box",
+              }}
+            >
+              <span
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  fontSize: 12,
+                  color: "#a1a1aa",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {window.location.href}
+              </span>
+            </div>
+          )}
+
+          <div style={{ width: "100%", display: "flex", gap: 8 }}>
+            <button
+              type="button"
+              onClick={copyRoomLink}
+              style={{
+                flex: 1,
+                background: copied ? "#10b981" : "#6366f1",
+                color: "#ffffff",
+                border: "none",
+                borderRadius: 10,
+                padding: "10px 14px",
+                fontSize: 13,
+                fontWeight: 600,
+                cursor: "pointer",
+                transition: "background 0.15s ease",
+              }}
+            >
+              {copied ? "Copied! ✓" : "Copy Invite Link"}
+            </button>
+            {typeof navigator !== "undefined" && typeof navigator.share === "function" && (
+              <button
+                type="button"
+                onClick={() => {
+                  navigator
+                    .share({
+                      title: props.roomTitle || "Join my dipkri Watch Party",
+                      text: `Join my dipkri watch party ${displayRoomCode}`,
+                      url: window.location.href,
+                    })
+                    .catch(() => {});
+                }}
+                style={{
+                  background: "rgba(255, 255, 255, 0.06)",
+                  color: "#f4f4f5",
+                  border: "1px solid rgba(255, 255, 255, 0.1)",
+                  borderRadius: 10,
+                  padding: "10px 14px",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Share…
+              </button>
+            )}
+          </div>
+        </div>
+      </Modal>
       <Modal
         opened={isEndModalOpen}
         onClose={() => setIsEndModalOpen(false)}

@@ -18,7 +18,7 @@ import {
   isBlockedHost,
   hasPathTraversal,
 } from "./security.ts";
-import { destroyTorrentClient } from "./torrent.ts";
+import { destroyTorrentClient, removeTorrent } from "./torrent.ts";
 import https from "node:https";
 import http from "node:http";
 import { Server } from "socket.io";
@@ -83,7 +83,12 @@ process.on("unhandledRejection", (reason) => {
 
 server?.listen(config.PORT, config.HOST);
 
-const io = new Server(server, { cors: {}, transports: ["websocket"] });
+const io = new Server(server, {
+  cors: {},
+  transports: ["websocket"],
+  pingInterval: 25000,
+  pingTimeout: 60000,
+});
 io.engine.use(async (req: any, res: Response, next: () => void) => {
   const roomId = req._query.roomId;
   if (!roomId) {
@@ -107,9 +112,9 @@ io.engine.use(async (req: any, res: Response, next: () => void) => {
   } catch (e: any) {
     console.warn("[WARNING]: room preload query failed: %s", e?.message ?? e);
   }
-  // Ensure the room namespace is always initialized so clients never get "Invalid namespace"
-  if (isCorrectShard && !rooms.has(key)) {
-    const data = persistedRoom?.data
+  // Only recover rooms that actually exist in Postgres (prevents bypassing /createRoom & MAX_ROOMS)
+  if (isCorrectShard && !rooms.has(key) && persistedRoom) {
+    const data = persistedRoom.data
       ? JSON.stringify(persistedRoom.data)
       : undefined;
     const room = new Room(io, key, data);
@@ -150,6 +155,15 @@ if (process.env.NODE_ENV === "development") {
 app.set("trust proxy", "loopback"); // real client IP comes from our own nginx
 app.disable("x-powered-by");
 app.use(securityHeaders);
+app.use(
+  ["/stream", "/data", "/progress", "/streamInfo", "/streamAudio", "/streamSubtitle", "/stream-proxy"],
+  cors({
+    origin: "*",
+    methods: ["GET", "HEAD", "OPTIONS"],
+    allowedHeaders: "*",
+    exposedHeaders: ["Content-Range", "Content-Length", "Accept-Ranges"],
+  }),
+);
 app.use(cors({ origin: corsOrigin, methods: ["GET", "POST", "OPTIONS"] }));
 app.use(rateLimit(RATE_LIMITS.global));
 app.use(bodyParser.json());
@@ -158,6 +172,55 @@ app.use("/api/movies", movieRouter);
 
 app.get("/ping", (_req, res) => {
   res.json("pong");
+});
+
+const isDirectLocalSidecar = (req: express.Request): boolean => {
+  const sidecarSecret = process.env.SIDECAR_SECRET;
+  if (sidecarSecret && req.headers["x-sidecar-secret"] === sidecarSecret) {
+    return true;
+  }
+  // Behind nginx (trust proxy: loopback), proxied clients carry X-Forwarded-For / X-Real-IP
+  // and req.ip is the real client IP. Never trust req.socket.remoteAddress alone.
+  const hasProxyHeaders = Boolean(
+    req.headers["x-forwarded-for"] || req.headers["x-real-ip"],
+  );
+  if (hasProxyHeaders) return false;
+  const ip = req.ip || "";
+  return ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
+};
+
+// Localhost-only room sync diagnostic endpoint
+app.get("/api/room-debug/:roomId", (req, res) => {
+  if (!isDirectLocalSidecar(req)) {
+    res.status(403).json({ error: "Forbidden" });
+    return;
+  }
+  const key = "/" + String(req.params.roomId || "").replace(/^\//, "");
+  const room = rooms.get(key) as any;
+  if (!room) {
+    res.status(404).json({ error: "Room not found" });
+    return;
+  }
+  res.json({
+    roomId: room.roomId,
+    video: room.video,
+    videoTS: room.videoTS,
+    paused: room.paused,
+    playbackRate: room.playbackRate,
+    controller: room.controller,
+    creatorUid: room.creatorUid,
+    roster: room.getRosterForStats?.() || [],
+    tsMap: room.tsMap || {},
+  });
+});
+
+// Client-side error logger: React ErrorBoundary sends errors here via sendBeacon
+app.post("/api/client-error", (req, res) => {
+  try {
+    const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+    console.error("[ClientError]", JSON.stringify(body));
+  } catch {}
+  res.status(204).end();
 });
 
 // In-memory fallback cache for subtitles when Redis is not available.
@@ -611,6 +674,9 @@ app.post("/createRoom", rateLimit(RATE_LIMITS.rooms), async (req, res) => {
   const decoded = decodedEarly;
   newRoom.creator = decoded?.email;
   newRoom.creatorUid = decoded?.uid;
+  if (req.body?.isPrivate === true && decoded?.uid) {
+    newRoom.lock = decoded.uid;
+  }
   const preload = (req.body?.video || "").slice(0, 20000);
   if (preload) {
     redisCount("createRoomPreload");
@@ -657,22 +723,28 @@ app.post("/terminateRoom", async (req, res) => {
       console.log("[TERMINATE_ROOM] Terminating room %s", key);
       try {
         io.of(key).emit("REC:chat", {
+          id: "",
           system: true,
-          text: "This watch party has been terminated by the host.",
+          msg: "This watch party has been terminated by the host.",
         });
         io.of(key).disconnectSockets(true);
       } catch {}
+      const terminatedVideo = (room as any)?.video;
       room.destroy();
-      // Purge any downloaded torrent chunks from disk immediately
-      if ((room as any)?.video) {
-        try {
-          const { removeTorrent } = await import("./torrent.js");
-          removeTorrent((room as any).video, `room ${key} terminated`);
-        } catch {}
-      }
       rooms.delete(key);
       roomHosts.delete(key);
       dropNamespace(key);
+      // Purge any downloaded torrent chunks if no other active room is using the same video
+      if (terminatedVideo) {
+        const stillInUse = Array.from(rooms.values()).some(
+          (r: any) => r?.video && r.video === terminatedVideo,
+        );
+        if (!stillInUse) {
+          try {
+            removeTorrent(terminatedVideo, `room ${key} terminated`);
+          } catch {}
+        }
+      }
       // Clean up Redis keys for this room
       if (redis) {
         redis.del(`roomCounts:${key}`).catch(() => {});
@@ -882,6 +954,27 @@ app.post("/api/user-role", async (req, res) => {
   res.json({ isAdmin, email: email || null });
 });
 
+app.get("/.well-known/assetlinks.json", (_req, res) => {
+  const defaultFp =
+    "5B:CA:91:FE:85:46:65:6E:21:DD:E3:B2:A9:37:16:4D:0C:49:78:70:F8:56:9E:AD:00:E9:D0:12:70:80:48:F9";
+  const extra = String(process.env.ANDROID_SHA256_FINGERPRINTS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const fingerprints = Array.from(new Set([defaultFp, ...extra]));
+  res.setHeader("Content-Type", "application/json");
+  res.json([
+    {
+      relation: ["delegate_permission/common.handle_all_urls"],
+      target: {
+        namespace: "android_app",
+        package_name: "org.dipkri.app",
+        sha256_cert_fingerprints: fingerprints,
+      },
+    },
+  ]);
+});
+
 app.get("/download/android", (req, res) => {
   const baseDir =
     typeof import.meta.dirname === "string"
@@ -936,9 +1029,7 @@ app.get("/download/desktop", (req, res) => {
 });
 
 app.post("/streamKey", rateLimit(RATE_LIMITS.rooms), async (req, res) => {
-  // Use socket remoteAddress directly (not req.ip which trusts X-Forwarded-For)
-  const remoteAddr = req.socket?.remoteAddress || "";
-  const isLocalhost = remoteAddr === "127.0.0.1" || remoteAddr === "::1" || remoteAddr === "::ffff:127.0.0.1";
+  const isLocalhost = isDirectLocalSidecar(req);
   const token = String(req.body?.token || "");
   const decoded = await verifyIdTokenOnly(token);
   const userEmail = decoded?.email;
@@ -948,6 +1039,11 @@ app.post("/streamKey", rateLimit(RATE_LIMITS.rooms), async (req, res) => {
   if (userIsAdmin || isLocalhost) {
     const uid = decoded?.uid || "admin";
     res.json({ key: mintStreamKey(uid), required: true, configured: true, isAdmin: true, allowed: true });
+    return;
+  }
+
+  if (!STREAM_AUTH_ON) {
+    res.json({ key: "", required: false, configured: true, allowed: true });
     return;
   }
 
@@ -966,10 +1062,6 @@ app.post("/streamKey", rateLimit(RATE_LIMITS.rooms), async (req, res) => {
 
   if (!STREAM_AUTH_CONFIGURED) {
     res.json({ key: "", required: false, configured: false, allowed: true });
-    return;
-  }
-  if (!STREAM_AUTH_ON) {
-    res.json({ key: "", required: false, configured: true, allowed: true });
     return;
   }
   if (!decoded) {
@@ -1175,7 +1267,6 @@ app.get("/proxy/*splat", async (req, res) => {
         "Content-Type": "application/octet-stream",
         "Accept-Ranges": "bytes",
         "Content-Length": resp.data.length,
-        "Transfer-Encoding": "chunked",
       });
       res.write(resp.data);
       res.end();
@@ -1184,8 +1275,10 @@ app.get("/proxy/*splat", async (req, res) => {
       res.end();
     }
   } catch (e) {
-    // console.log(e);
     console.log("proxy failed: %s", req.url);
+    if (!res.headersSent) {
+      res.status(502).end();
+    }
   }
 });
 
@@ -1232,24 +1325,46 @@ app.get("/stream-proxy", async (req, res) => {
       customHeaders["Origin"] = String(req.query.origin);
     }
 
+    const rangeHeader = req.headers.range ? String(req.headers.range) : undefined;
+    if (rangeHeader) {
+      customHeaders["Range"] = rangeHeader;
+    }
+
+    const isLikelyHls = rawUrl.includes(".m3u8");
     const resp = await axios.get(rawUrl, {
       headers: customHeaders,
-      responseType: "arraybuffer",
-      timeout: 12000,
+      responseType: isLikelyHls ? "arraybuffer" : "stream",
+      timeout: 15000,
+      maxRedirects: 0,
       validateStatus: () => true,
     });
+    // Handle redirects safely with SSRF validation on Location
+    if (resp.status >= 300 && resp.status < 400 && resp.headers.location) {
+      const redirectUrl = new URL(String(resp.headers.location), rawUrl);
+      if (
+        (redirectUrl.protocol !== "http:" && redirectUrl.protocol !== "https:") ||
+        (await isBlockedHost(redirectUrl.hostname))
+      ) {
+        res.status(403).send("Blocked redirect destination");
+        return;
+      }
+      res.redirect(resp.status, `/stream-proxy?url=${encodeURIComponent(redirectUrl.toString())}`);
+      return;
+    }
 
     res.set("Access-Control-Allow-Origin", "*");
     res.set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
     res.set("Access-Control-Allow-Headers", "*");
+    res.set("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges");
 
     const contentType = resp.headers["content-type"] || "";
 
     if (
-      contentType.includes("mpegurl") ||
-      contentType.includes("application/x-mpegURL") ||
-      rawUrl.includes(".m3u8") ||
-      contentType.includes("text/plain")
+      isLikelyHls &&
+      (contentType.includes("mpegurl") ||
+        contentType.includes("application/x-mpegURL") ||
+        rawUrl.includes(".m3u8") ||
+        contentType.includes("text/plain"))
     ) {
       const text = Buffer.from(resp.data).toString("utf-8");
       if (text.trim().startsWith("#EXTM3U")) {
@@ -1276,13 +1391,35 @@ app.get("/stream-proxy", async (req, res) => {
       }
     }
 
-    if (contentType) {
-      res.set("Content-Type", contentType);
+    res.status(resp.status || 200);
+    if (contentType) res.set("Content-Type", contentType);
+    if (resp.headers["content-range"]) res.set("Content-Range", resp.headers["content-range"]);
+    if (resp.headers["content-length"]) res.set("Content-Length", resp.headers["content-length"]);
+    res.set("Accept-Ranges", resp.headers["accept-ranges"] || "bytes");
+
+    if (resp.data && typeof (resp.data as any).pipe === "function") {
+      const upstream = resp.data as NodeJS.ReadableStream & { destroy?: () => void };
+      upstream.on("error", () => {
+        if (!res.headersSent) {
+          res.status(502).end("Upstream stream error");
+        } else {
+          res.end();
+        }
+      });
+      req.on("close", () => {
+        try { upstream.destroy?.(); } catch {}
+      });
+      upstream.pipe(res);
+    } else {
+      res.send(resp.data);
     }
-    res.send(resp.data);
   } catch (err: any) {
     console.warn("stream-proxy error:", err?.message || err);
-    res.status(502).send("Upstream stream error");
+    if (!res.headersSent) {
+      res.status(502).send("Upstream stream error");
+    } else {
+      res.end();
+    }
   }
 });
 
@@ -1496,8 +1633,9 @@ async function gracefulShutdown(signal: string): Promise<void> {
   for (const [key, room] of rooms) {
     try {
       io.of(key).emit("REC:chat", {
+        id: "",
         system: true,
-        text: "The server is restarting. The party will be back in a few seconds.",
+        msg: "The server is restarting. The party will be back in a few seconds.",
       });
       io.of(key).disconnectSockets(true);
     } catch (e) {

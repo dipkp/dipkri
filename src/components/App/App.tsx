@@ -33,11 +33,11 @@ import {
   VIDEO_MAX_HEIGHT_CSS,
   softWhite,
   getSavedPasswords,
+  isNativeAndroidShell,
 } from "../../utils/utils";
 import { generateName } from "../../utils/generateName";
 import { Chat } from "../Chat/Chat";
 import { TopBar } from "../TopBar/TopBar";
-import { VBrowser } from "../VBrowser/VBrowser";
 import { VideoChat } from "../VideoChat/VideoChat";
 import { FloatingWebcamBubbles } from "../VideoChat/FloatingWebcamBubbles";
 import { RemoteAudioRenderer } from "../VideoChat/RemoteAudioRenderer";
@@ -61,7 +61,7 @@ import firebase from "firebase/compat/app";
 import { withStreamKey, canStreamTorrents } from "../../utils/streamAuth";
 import { desktopRoomEnd } from "../../utils/desktopStream";
 import { buildLocalStreamUrl, getDesktopBridge } from "../../utils/desktopStream";
-import { SubtitleModal, cleanMovieTitle } from "../Modal/SubtitleModal";
+import { SubtitleModal, cleanMovieTitle, parseMediaQuery } from "../Modal/SubtitleModal";
 import { HTML } from "./HTML";
 import { YouTube } from "./YouTube";
 import { Movie } from "./Movie";
@@ -93,6 +93,8 @@ import {
   WPIconVolumeOff,
   WPIconClose,
   WPIconChat,
+  WPIconLock,
+  WPIconMovie,
   WPIconPlay,
   WPIconTrash,
   WPIconArrowUp,
@@ -163,6 +165,7 @@ interface AppState {
   connections: number;
   fileProgress: number;
   videoDecodeIssue: boolean;
+  videoAspectRatio?: number;
   fileSelection: {
     name: string;
     url: string;
@@ -193,6 +196,7 @@ interface AppState {
   // Reconnection overlay state
   isReconnecting: boolean;
   reconnectReason?: string;
+  isNativePip: boolean;
   isChatDisabled: boolean;
   showChatColumn: boolean;
   showPeopleColumn: boolean;
@@ -205,11 +209,13 @@ interface AppState {
   roomTitleColor: string | undefined;
   mediaPath: string | undefined;
   roomPlaybackRate: number;
+  basePlaybackRate: number;
   isLiveStream: boolean;
   settingsModalOpen: boolean;
   convertProgress: number | undefined;
   convertEnabled: boolean;
   isMobileView: boolean;
+  isLandscape: boolean;
   isKeyboardOpen: boolean;
   isTyping: boolean;
   incomingReaction: { emoji: string; ts: number; senderId?: string } | null;
@@ -221,6 +227,54 @@ interface AppState {
   isAppDownloadModalOpen: boolean;
   isEndPartyModalOpen: boolean;
   nonPlayableTorrentWeb: boolean;
+  isScreenLocked: boolean;
+  autoplayBlocked: boolean;
+  startupStage: string | null;
+  bufferingUsers: string[];
+  resumePrompt: { time: number; media: string } | null;
+  codecIssueBanner: string | null;
+  controlMode: "host" | "cohosts" | "everyone";
+  cohosts: string[];
+  hostClientId: string;
+  intermission: {
+    active: boolean;
+    endsAt: number;
+    durationSec: number;
+    readyIds: string[];
+    startedBy: string;
+  } | null;
+  intermissionSecondsLeft: number;
+  hotMoments: Array<{ timestamp: number; topEmoji: string; count: number }>;
+  roulettePool: Array<{
+    id: string;
+    clientId: string;
+    userName: string;
+    title: string;
+    url: string;
+  }>;
+  rouletteSpin: {
+    active: boolean;
+    spinning: boolean;
+    displayIndex: number;
+    winnerIndex: number;
+    pool: Array<{
+      id: string;
+      clientId: string;
+      userName: string;
+      title: string;
+      url: string;
+    }>;
+  } | null;
+  isRecapModalOpen: boolean;
+  recapCopied: boolean;
+  recapData: {
+    title: string;
+    watchSeconds: number;
+    topEmoji: string;
+    reactionCount: number;
+    hotMomentsCount: number;
+    participantsCount: number;
+  } | null;
 }
 
 const checkIsMobileDevice = () => {
@@ -256,6 +310,7 @@ export class App extends React.Component<AppProps, AppState> {
   state: AppState = {
     state: "starting",
     isMobileView: checkIsMobileDevice(),
+    isLandscape: typeof window !== "undefined" ? window.innerWidth > window.innerHeight : false,
     isKeyboardOpen: false,
     isTyping: false,
     desktopSidebarTab: "chat",
@@ -318,10 +373,10 @@ export class App extends React.Component<AppProps, AppState> {
     showChatColumn: isMobile()
       ? true
       : Boolean(
-          Number(
-            window.localStorage.getItem("dipkri-showchatcolumn") ?? "1",
-          ),
+        Number(
+          window.localStorage.getItem("dipkri-showchatcolumn") ?? "1",
         ),
+      ),
     showPeopleColumn: false,
     // Boolean(
     //       Number(
@@ -337,6 +392,7 @@ export class App extends React.Component<AppProps, AppState> {
     roomTitleColor: "",
     mediaPath: undefined,
     roomPlaybackRate: 0,
+    basePlaybackRate: 0,
     isLiveStream: false,
     settingsModalOpen: false,
     convertProgress: undefined,
@@ -346,7 +402,32 @@ export class App extends React.Component<AppProps, AppState> {
     copiedLink: false,
     streamError: null,
     isReconnecting: false,
+    isNativePip: false,
+    isScreenLocked: false,
+    autoplayBlocked: false,
+    startupStage: null,
+    bufferingUsers: [],
+    resumePrompt: null,
+    codecIssueBanner: null,
+    controlMode: "everyone",
+    cohosts: [],
+    hostClientId: "",
+    intermission: null,
+    intermissionSecondsLeft: 0,
+    hotMoments: [],
+    roulettePool: [],
+    rouletteSpin: null,
+    isRecapModalOpen: false,
+    recapCopied: false,
+    recapData: null,
   };
+  private intermissionCountdownTimer: ReturnType<typeof setInterval> | null = null;
+  private rouletteAnimTimer: ReturnType<typeof setInterval> | null = null;
+  private sessionStartedAt = Date.now();
+  private sessionReactionCounts: Record<string, number> = {};
+  private sessionReactionTotal = 0;
+  private sessionMaxParticipants = 1;
+  private mediaLoadGen = 0;
   socket: Socket = null!;
   videoChatRef = React.createRef<VideoChat>();
   mobileVideoChatRef = React.createRef<VideoChat>();
@@ -365,14 +446,171 @@ export class App extends React.Component<AppProps, AppState> {
   progressUpdater?: number;
   heartbeat: number | undefined = undefined;
   tsInterval: number | undefined = undefined;
+  reconnectOverlayTimer?: ReturnType<typeof setTimeout>;
+  pendingReconnectReason?: string;
+  authUnsubscribe?: () => void;
   movieCurrentTime = 0;
+  lastMediaVersion = -1;
+  bufferingEmitTimer?: ReturnType<typeof setTimeout>;
+  stallFallbackTimer?: ReturnType<typeof setTimeout>;
+  isLocalBuffering = false;
+  lastResumeSavedAt = 0;
   // True while a remote seek is being applied; the iframe's echo must not be
   // sent back as CMD:seek or the room ping-pongs forever.
   isRemoteSyncing = false;
+  lastAutoSeekAt = 0;
+  lastLocalRemuxReloadAt = 0;
   // Track the last seekId we sent to the server to ignore the echo
   lastSentSeekId: string | null = null;
   movieStartAt = 0;
   movieSyncKey = 0;
+  streamIsRemuxed = false;
+  private videoDecodeZeroSince = 0;
+  private isSwitchingAudioTrack = false;
+
+  private buildTorrentStreamUrl = (
+    rawMedia: string,
+    opts: { ss?: number; audioTrack?: number; forceMp4?: boolean; originOverride?: string } = {},
+  ): string => {
+    const origin =
+      opts.originOverride ||
+      (typeof window !== "undefined" ? window.location.origin : "http://localhost");
+    let fullUrl = rawMedia;
+    if (isMagnet(rawMedia)) {
+      const base = opts.originOverride || serverPath;
+      fullUrl = `${base}/stream?torrent=${encodeURIComponent(rawMedia)}`;
+    } else if (rawMedia.startsWith("/")) {
+      const base = opts.originOverride || serverPath;
+      fullUrl = `${base}${rawMedia}`;
+    }
+    try {
+      const u = new URL(fullUrl, origin);
+      if (opts.originOverride) {
+        const ov = new URL(opts.originOverride);
+        u.protocol = ov.protocol;
+        u.host = ov.host;
+      }
+      u.searchParams.delete("ss");
+      u.searchParams.delete("audioTrack");
+      u.searchParams.delete("key");
+      u.searchParams.delete("raw");
+      const trackIdx = opts.audioTrack ?? 0;
+      if (trackIdx > 0 || opts.forceMp4) {
+        u.searchParams.set("format", "mp4");
+      }
+      if (trackIdx > 0) {
+        u.searchParams.set("audioTrack", String(trackIdx));
+      }
+      if (typeof opts.ss === "number" && opts.ss > 0) {
+        u.searchParams.set("ss", String(Math.floor(opts.ss)));
+      }
+      return !fullUrl.startsWith("http") && u.pathname.startsWith("/")
+        ? `${u.pathname}${u.search}`
+        : u.toString();
+    } catch {
+      return fullUrl;
+    }
+  };
+
+  private handleSwitchStreamAudio = async (ev: Event) => {
+    const customEv = ev as CustomEvent<{ trackIndex?: number; forceRemux?: boolean }>;
+    const trackIndex = Math.max(0, customEv?.detail?.trackIndex ?? 0);
+    const forceRemux = Boolean(customEv?.detail?.forceRemux);
+    const curMedia = this.state.roomMedia || "";
+    if (!curMedia || (!isMagnet(curMedia) && !curMedia.includes("/stream?torrent="))) {
+      return;
+    }
+
+    const leftVideo = this.HTMLInterface.getVideoEl();
+    const curSrc = leftVideo?.currentSrc || leftVideo?.src || "";
+    let originOverride: string | undefined;
+    if (
+      (curSrc.startsWith("http://127.0.0.1:") || curSrc.startsWith("http://localhost:")) &&
+      typeof window !== "undefined" &&
+      window.location.hostname !== "localhost" &&
+      window.location.hostname !== "127.0.0.1"
+    ) {
+      try {
+        originOverride = new URL(curSrc).origin;
+      } catch {}
+    }
+
+    const wasPlaying = Boolean(leftVideo && !leftVideo.paused) || !this.state.roomPaused;
+    const curTime = Math.max(0, Math.floor(this.Player().getCurrentTime() || 0));
+    const prevDuration = this.HTMLInterface.getKnownDuration();
+
+    this.isSwitchingAudioTrack = true;
+    this.videoDecodeZeroSince = 0;
+    this.stopConvert();
+    this.streamIsRemuxed =
+      forceRemux ||
+      trackIndex > 0 ||
+      /\.(mkv|avi|ts|flv|mov)\b/i.test(curMedia) ||
+      curMedia.includes("format=mp4");
+    // Show subtle top pill without throwing the full-screen blocking "Loading stream..." overlay
+    this.setState({
+      startupStage: `Switching audio track ${trackIndex + 1}...`,
+      videoDecodeIssue: false,
+      codecIssueBanner: null,
+    });
+
+    try {
+      const nextUrl = this.buildTorrentStreamUrl(curMedia, {
+        ss: curTime > 1 ? curTime : undefined,
+        audioTrack: trackIndex,
+        forceMp4: forceRemux || trackIndex > 0,
+        originOverride,
+      });
+      const absNext = nextUrl.startsWith("/") ? `${serverPath}${nextUrl}` : nextUrl;
+      const signedUrl = originOverride ? absNext : await withStreamKey(absNext);
+      if (this.state.roomMedia !== curMedia) {
+        this.isSwitchingAudioTrack = false;
+        return;
+      }
+
+      const myGen = this.mediaLoadGen;
+      await this.HTMLInterface.setSrcAndTime(signedUrl, curTime, true);
+      if (prevDuration > 0) {
+        this.HTMLInterface.setKnownDuration(prevDuration);
+      }
+
+      let done = false;
+      const onReady = () => {
+        if (done || myGen !== this.mediaLoadGen) return;
+        done = true;
+        leftVideo?.removeEventListener("canplay", onReady);
+        leftVideo?.removeEventListener("loadeddata", onReady);
+        this.isSwitchingAudioTrack = false;
+        this.setLoadingFalse();
+        this.setState({ nonPlayableMedia: false, startupStage: null, videoDecodeIssue: false });
+        if (this.state.roomPlaybackRate) {
+          this.Player().setPlaybackRate(this.state.roomPlaybackRate);
+        }
+        if (wasPlaying && !this.state.roomPaused) {
+          void this.localPlay();
+        }
+      };
+
+      if (leftVideo && leftVideo.readyState >= 2) {
+        onReady();
+      } else {
+        leftVideo?.addEventListener("canplay", onReady, { once: true });
+        leftVideo?.addEventListener("loadeddata", onReady, { once: true });
+        window.setTimeout(() => {
+          if (!done && myGen === this.mediaLoadGen) {
+            this.isSwitchingAudioTrack = false;
+            this.setLoadingFalse();
+            this.setState({ startupStage: null });
+          }
+        }, 12000);
+      }
+    } catch (err) {
+      console.warn("[SwitchStreamAudio notice]:", err);
+      this.isSwitchingAudioTrack = false;
+      this.setLoadingFalse();
+      this.setState({ startupStage: null });
+    }
+  };
   YouTubeInterface: YouTube = new YouTube(null);
   HTMLInterface: HTML = new HTML("leftVideo");
   MovieInterface: Movie = new Movie("leftMovie", (target) => {
@@ -389,6 +627,19 @@ export class App extends React.Component<AppProps, AppState> {
   };
 
   chatRef = React.createRef<Chat>();
+
+  private hashMediaKey = (input: string): string => {
+    let h1 = 0xdeadbeef ^ input.length;
+    let h2 = 0x41c6ce57 ^ input.length;
+    for (let i = 0; i < input.length; i++) {
+      const ch = input.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+  };
 
   savePlaybackTime = (
     roomId: string,
@@ -425,7 +676,7 @@ export class App extends React.Component<AppProps, AppState> {
             if (pathParts.length > 0) {
               mediaTitle = decodeURIComponent(pathParts[pathParts.length - 1]);
             }
-          } catch {}
+          } catch { }
         }
       }
 
@@ -438,7 +689,45 @@ export class App extends React.Component<AppProps, AppState> {
         updatedAt: Date.now(),
       };
       localStorage.setItem("wp_active_party", JSON.stringify(activeParty));
-    } catch {}
+
+      // H3: Persist dipkri_resume_<mediaKey> (capped at last 50 items)
+      const now = Date.now();
+      if (now - this.lastResumeSavedAt >= 10_000) {
+        this.lastResumeSavedAt = now;
+        const cleanKey = media.replace(/([?&])(ss|key)=[^&]+/g, "");
+        const resumeKey = `dipkri_resume_${this.hashMediaKey(cleanKey)}`;
+        const dur = this.Player().getDuration?.() || 0;
+        localStorage.setItem(
+          resumeKey,
+          JSON.stringify({ time: Math.floor(time), duration: Math.floor(dur), updatedAt: now }),
+        );
+        const indexRaw = localStorage.getItem("dipkri_resume_index");
+        const indexList: string[] = indexRaw ? JSON.parse(indexRaw) : [];
+        const nextIndex = [resumeKey, ...indexList.filter((k) => k !== resumeKey)];
+        while (nextIndex.length > 50) {
+          const evicted = nextIndex.pop();
+          if (evicted) localStorage.removeItem(evicted);
+        }
+        localStorage.setItem("dipkri_resume_index", JSON.stringify(nextIndex));
+      }
+    } catch { }
+  };
+
+  getMediaResumeTime = (media: string): number => {
+    if (!media) return 0;
+    try {
+      const cleanKey = media.replace(/([?&])(ss|key)=[^&]+/g, "");
+      const resumeKey = `dipkri_resume_${this.hashMediaKey(cleanKey)}`;
+      const raw = localStorage.getItem(resumeKey);
+      if (!raw) return 0;
+      const parsed = JSON.parse(raw);
+      const t = Number(parsed?.time || 0);
+      const dur = Number(parsed?.duration || 0);
+      if (t > 15 && (dur <= 0 || t < dur - 15)) {
+        return t;
+      }
+    } catch { }
+    return 0;
   };
 
   getSavedPlaybackTime = (roomId: string, media?: string): number => {
@@ -458,18 +747,45 @@ export class App extends React.Component<AppProps, AppState> {
           return data.time;
         }
       }
-    } catch {}
+    } catch { }
     return 0;
   };
 
+  getServerDownloadPercent = () => {
+    return this.state.fileProgress > 0
+      ? Math.min(this.state.fileProgress * 100, 100)
+      : this.state.total > 0
+        ? Math.min((this.state.downloaded / this.state.total) * 100, 100)
+        : 0;
+  };
+
+  getPlayerBufferStats = () => {
+    const videoEl = this.HTMLInterface.getVideoEl();
+    const totalDur = this.Player().getDuration();
+    if (!videoEl || !Number.isFinite(totalDur) || totalDur <= 0) {
+      return { percent: 0, bufferedSeconds: 0 };
+    }
+    const buffered = videoEl.buffered;
+    if (!buffered || buffered.length === 0) {
+      return { percent: 0, bufferedSeconds: 0 };
+    }
+    let bufferedSeconds = 0;
+    for (let i = 0; i < buffered.length; i++) {
+      const span = buffered.end(i) - buffered.start(i);
+      if (span > 0) {
+        bufferedSeconds += span;
+      }
+    }
+    const percent = Math.max(0, Math.min((bufferedSeconds / totalDur) * 100, 100));
+    return { percent, bufferedSeconds };
+  };
+
   getDownloadPercent = () => {
-    if (this.state.fileProgress > 0) {
-      return Math.min(this.state.fileProgress * 100, 100);
-    }
-    if (this.state.total > 0) {
-      return Math.min((this.state.downloaded / this.state.total) * 100, 100);
-    }
-    return 0;
+    return this.getPlayerBufferStats().percent;
+  };
+
+  formatDownloadPercent = (pct = this.getDownloadPercent()) => {
+    return pct > 0 && pct < 1 ? pct.toFixed(1) : pct.toFixed(0);
   };
 
   handleBeforeUnload = () => {
@@ -492,7 +808,7 @@ export class App extends React.Component<AppProps, AppState> {
     if (!this.state.roomMedia) return;
     try {
       audioEnhancer.getAudioContext()?.resume();
-    } catch {}
+    } catch { }
     // Unmute regardless of what testAutoplay() reported: some browsers mute the
     // element even when the probe succeeds, which looks exactly like "no audio".
     if (this.Player().isMuted()) {
@@ -503,20 +819,141 @@ export class App extends React.Component<AppProps, AppState> {
     document.removeEventListener("pointerdown", this.handleFirstInteraction, true);
   };
 
-  handleVisibilityChange = () => {
-    if (document.visibilityState === "hidden") {
-      this.handleBeforeUnload();
+  handleNativePipChanged = (active: boolean) => {
+    this.setState({ isNativePip: Boolean(active) });
+  };
+
+  syncNativePipAllowed = (hasMedia: boolean, paused: boolean) => {
+    try {
+      (window as any).dipkriAndroid?.setPipAllowed?.(Boolean(hasMedia && !paused));
+    } catch { }
+  };
+
+  scheduleReconnectOverlay = (reason: string, immediate = false) => {
+    this.pendingReconnectReason = reason;
+    if (immediate || this.state.isReconnecting) {
+      if (this.reconnectOverlayTimer) {
+        clearTimeout(this.reconnectOverlayTimer);
+        this.reconnectOverlayTimer = undefined;
+      }
+      this.setState({
+        isReconnecting: true,
+        reconnectReason: reason,
+      });
+      return;
+    }
+    if (!this.reconnectOverlayTimer) {
+      this.reconnectOverlayTimer = setTimeout(() => {
+        this.reconnectOverlayTimer = undefined;
+        if (this.socket && !this.socket.connected) {
+          this.setState({
+            isReconnecting: true,
+            reconnectReason:
+              this.pendingReconnectReason ||
+              "Connection lost, attempting to reconnect...",
+          });
+        }
+      }, 2500);
     }
   };
 
-  initialScreenHeight = typeof window !== "undefined" ? window.innerHeight : 800;
+  clearReconnectOverlay = () => {
+    this.pendingReconnectReason = undefined;
+    if (this.reconnectOverlayTimer) {
+      clearTimeout(this.reconnectOverlayTimer);
+      this.reconnectOverlayTimer = undefined;
+    }
+    if (this.state.isReconnecting || this.state.reconnectReason) {
+      this.setState({ isReconnecting: false, reconnectReason: undefined });
+    }
+  };
+
+  handleVisibilityChange = () => {
+    if (document.visibilityState === "hidden") {
+      this.handleBeforeUnload();
+    } else if (document.visibilityState === "visible") {
+      if (this.socket && !this.socket.connected) {
+        try {
+          this.socket.connect();
+        } catch (e) {
+          console.warn("[App] Visibility reconnect warning:", e);
+        }
+      }
+    }
+  };
+
+  maxPortraitHeight = typeof window !== "undefined" ? window.innerHeight : 800;
+  maxLandscapeHeight = typeof window !== "undefined" ? window.innerHeight : 450;
+  lastKeyboardHeightDiff = 0;
+  keyboardBlurTimer?: ReturnType<typeof setTimeout>;
 
   updateViewportMetrics = () => {
     if (typeof window === "undefined") return;
     const vv = window.visualViewport;
     const height = vv ? vv.height : window.innerHeight;
-    const heightDiff = this.initialScreenHeight - height;
-    const isKeyboardOpen = heightDiff > 120 || this.state.isTyping;
+    const width = vv ? vv.width : window.innerWidth;
+    const isLandscape = width > height;
+    const activeTag = document.activeElement?.tagName;
+    const hasInputFocus = activeTag === "INPUT" || activeTag === "TEXTAREA";
+
+    // Update baseline height when keyboard isn't active or viewport grows back
+    if (isLandscape) {
+      if (height > this.maxLandscapeHeight || !hasInputFocus) {
+        this.maxLandscapeHeight = Math.max(this.maxLandscapeHeight, height);
+      }
+    } else {
+      if (height > this.maxPortraitHeight || !hasInputFocus) {
+        this.maxPortraitHeight = Math.max(this.maxPortraitHeight, height);
+      }
+    }
+
+    const baseHeight = isLandscape ? this.maxLandscapeHeight : this.maxPortraitHeight;
+    const heightDiff = Math.max(0, baseHeight - height);
+    const wasPhysicalKeyboardOpen = this.lastKeyboardHeightDiff > 120;
+    const isPhysicalKeyboardOpen = heightDiff > 120;
+    this.lastKeyboardHeightDiff = heightDiff;
+
+    if (isPhysicalKeyboardOpen && this.keyboardBlurTimer) {
+      clearTimeout(this.keyboardBlurTimer);
+      this.keyboardBlurTimer = undefined;
+    }
+
+    // Keyboard may have closed by system Back/hide button, OR is transiently resizing
+    // (e.g. switching to Android emoji panel). Debounce before blurring so emoji mode never closes.
+    if (wasPhysicalKeyboardOpen && !isPhysicalKeyboardOpen) {
+      document.documentElement.style.setProperty("--visual-viewport-height", `${height}px`);
+      document.documentElement.style.setProperty("--keyboard-height", "0px");
+      if (window.scrollY !== 0) window.scrollTo(0, 0);
+      if (this.keyboardBlurTimer) {
+        clearTimeout(this.keyboardBlurTimer);
+      }
+      const blurredTarget = document.activeElement;
+      this.keyboardBlurTimer = setTimeout(() => {
+        this.keyboardBlurTimer = undefined;
+        if (this.lastKeyboardHeightDiff <= 120) {
+          const curTag = document.activeElement?.tagName;
+          if (
+            (curTag === "INPUT" || curTag === "TEXTAREA") &&
+            document.activeElement === blurredTarget
+          ) {
+            try {
+              (document.activeElement as HTMLElement)?.blur?.();
+            } catch { }
+          }
+          if (this.state.isTyping || this.state.isKeyboardOpen) {
+            this.setState({ isTyping: false, isKeyboardOpen: false });
+          }
+        }
+      }, 250);
+      if (this.state.isLandscape !== isLandscape) {
+        this.setState({ isLandscape });
+      }
+      return;
+    }
+
+    // If neither physical keyboard nor an input focus exists, ensure typing flag clears
+    const effectiveTyping = this.state.isTyping && hasInputFocus;
+    const isKeyboardOpen = isPhysicalKeyboardOpen || effectiveTyping;
     const keyboardHeight = Math.max(0, heightDiff);
 
     document.documentElement.style.setProperty(
@@ -533,8 +970,30 @@ export class App extends React.Component<AppProps, AppState> {
       window.scrollTo(0, 0);
     }
 
-    if (this.state.isKeyboardOpen !== isKeyboardOpen) {
-      this.setState({ isKeyboardOpen });
+    const rotatedBackToPortraitChat =
+      this.state.isLandscape &&
+      !isLandscape &&
+      !this.state.fullScreen &&
+      this.state.isMobileView &&
+      this.state.currentTab === "chat" &&
+      this.state.unreadCount > 0;
+
+    if (
+      this.state.isKeyboardOpen !== isKeyboardOpen ||
+      this.state.isTyping !== effectiveTyping ||
+      this.state.isLandscape !== isLandscape ||
+      rotatedBackToPortraitChat
+    ) {
+      this.setState({
+        isKeyboardOpen,
+        isTyping: effectiveTyping,
+        isLandscape,
+        unreadCount: rotatedBackToPortraitChat ? 0 : this.state.unreadCount,
+      });
+      if (rotatedBackToPortraitChat) {
+        this.socket?.emit("CMD:chatSeen");
+        setTimeout(() => this.chatRef.current?.scrollToBottom(), 80);
+      }
     }
   };
 
@@ -545,6 +1004,8 @@ export class App extends React.Component<AppProps, AppState> {
   };
 
   async componentDidMount() {
+    (window as any).__dipkriLeavingRoom = false;
+    (window as any).__dipkriHandleBack = () => this.handleRoomBackPress();
     document.onfullscreenchange = this.onFullScreenChange;
     // Android Chrome / WebView uses webkit-prefixed fullscreen events
     (document as any).onwebkitfullscreenchange = this.onFullScreenChange;
@@ -552,6 +1013,17 @@ export class App extends React.Component<AppProps, AppState> {
     window.addEventListener("resize", this.handleResize);
     window.addEventListener("orientationchange", this.handleResize);
     window.addEventListener("popstate", this.handlePopState);
+    window.addEventListener("dipkri-exit-fullscreen", this.handleNativeBackExitFullscreen);
+    window.addEventListener("dipkri-switch-stream-audio", this.handleSwitchStreamAudio);
+    if (
+      typeof window !== "undefined" &&
+      !window.history.state?.wp_room_guard &&
+      !window.history.state?.wp_fullscreen
+    ) {
+      try {
+        window.history.pushState({ wp_room_guard: true }, "");
+      } catch (_) { }
+    }
 
     this.updateViewportMetrics();
     if (typeof window !== "undefined") {
@@ -578,7 +1050,14 @@ export class App extends React.Component<AppProps, AppState> {
     document.addEventListener("pointerdown", this.handleFirstInteraction, {
       capture: true,
     });
+    document.addEventListener("pointerdown", this.ensureRoomHistoryGuard, {
+      capture: true,
+      passive: true,
+    });
     window.addEventListener("message", this.handleMovieMessage);
+    if (typeof window !== "undefined") {
+      (window as any).onNativePipChanged = this.handleNativePipChanged;
+    }
 
     const canAutoplay = await testAutoplay();
     this.setState({ isAutoPlayable: canAutoplay });
@@ -586,7 +1065,7 @@ export class App extends React.Component<AppProps, AppState> {
     this.loadYouTube();
     this.init();
     if (config.VITE_FIREBASE_CONFIG) {
-      firebase.auth().onAuthStateChanged(async (user: firebase.User | null) => {
+      this.authUnsubscribe = firebase.auth().onAuthStateChanged(async (user: firebase.User | null) => {
         if (user) {
           this.loadSignInData(user);
         }
@@ -595,6 +1074,30 @@ export class App extends React.Component<AppProps, AppState> {
   }
 
   componentWillUnmount() {
+    (window as any).__dipkriLeavingRoom = true;
+    delete (window as any).__dipkriHandleBack;
+    if (this.intermissionCountdownTimer) {
+      clearInterval(this.intermissionCountdownTimer);
+      this.intermissionCountdownTimer = null;
+    }
+    if (this.rouletteAnimTimer) {
+      clearInterval(this.rouletteAnimTimer);
+      this.rouletteAnimTimer = null;
+    }
+    // Leaving the room must not leave gigabytes of torrent chunks behind, and the
+    // phone must fall back to portrait like any other app screen.
+    this.getActiveVideoChat()?.stopWebRTC();
+    this.nativeResetCache();
+    this.nativeFullscreenOrientation(false);
+    try {
+      this.authUnsubscribe?.();
+    } catch (e) {
+      console.warn("[App] Auth unsubscribe warning:", e);
+    }
+    this.authUnsubscribe = undefined;
+    document.removeEventListener("pointerdown", this.handleFirstInteraction, {
+      capture: true,
+    });
     window.removeEventListener("beforeunload", this.handleBeforeUnload);
     window.removeEventListener("pagehide", this.handleBeforeUnload);
     document.removeEventListener("visibilitychange", this.handleVisibilityChange);
@@ -607,6 +1110,11 @@ export class App extends React.Component<AppProps, AppState> {
     window.removeEventListener("resize", this.handleResize);
     window.removeEventListener("orientationchange", this.handleResize);
     window.removeEventListener("popstate", this.handlePopState);
+    window.removeEventListener("dipkri-exit-fullscreen", this.handleNativeBackExitFullscreen);
+    window.removeEventListener("dipkri-switch-stream-audio", this.handleSwitchStreamAudio);
+    document.removeEventListener("pointerdown", this.ensureRoomHistoryGuard, {
+      capture: true,
+    });
     if (typeof window !== "undefined") {
       if (window.visualViewport) {
         window.visualViewport.removeEventListener("resize", this.updateViewportMetrics);
@@ -617,12 +1125,41 @@ export class App extends React.Component<AppProps, AppState> {
     window.clearInterval(this.heartbeat);
     window.clearInterval(this.tsInterval);
     window.clearInterval(this.progressUpdater);
+    if (this.reconnectOverlayTimer) {
+      clearTimeout(this.reconnectOverlayTimer);
+      this.reconnectOverlayTimer = undefined;
+    }
+    this.syncNativePipAllowed(false, true);
+    if (typeof window !== "undefined" && (window as any).onNativePipChanged === this.handleNativePipChanged) {
+      delete (window as any).onNativePipChanged;
+    }
+    if (this.keyboardBlurTimer) {
+      clearTimeout(this.keyboardBlurTimer);
+      this.keyboardBlurTimer = undefined;
+    }
+    if (this.bufferingEmitTimer) {
+      clearTimeout(this.bufferingEmitTimer);
+      this.bufferingEmitTimer = undefined;
+    }
+    if (this.stallFallbackTimer) {
+      clearTimeout(this.stallFallbackTimer);
+      this.stallFallbackTimer = undefined;
+    }
     // Clean up screen/file share WebRTC connections
     this.stopPublishingLocalStream();
     try {
       this.socket?.removeAllListeners();
       this.socket?.disconnect();
-    } catch {}
+    } catch { }
+  }
+
+  componentDidUpdate(_prevProps: AppProps, prevState: AppState) {
+    if (
+      prevState.roomMedia !== this.state.roomMedia ||
+      prevState.roomPaused !== this.state.roomPaused
+    ) {
+      this.syncNativePipAllowed(Boolean(this.state.roomMedia), this.state.roomPaused);
+    }
   }
 
   handleResize = () => {
@@ -655,7 +1192,7 @@ export class App extends React.Component<AppProps, AppState> {
     if (cleanRoomId) {
       try {
         localStorage.setItem("wp_last_room", cleanRoomId);
-      } catch {}
+      } catch { }
     }
     this.setState({ roomId }, () => {
       this.join(roomId);
@@ -664,10 +1201,24 @@ export class App extends React.Component<AppProps, AppState> {
 
   join = async (roomId: string) => {
     const password = getSavedPasswords()[roomId] ?? "";
-    const response = await fetch(serverPath + "/resolveShard" + roomId);
-    const shard = Number(await response.text()) || "";
+    let shard: number | string = "";
+    try {
+      const response = await fetch(serverPath + "/resolveShard" + roomId);
+      if (!response.ok) {
+        throw new Error(`Shard lookup failed (${response.status})`);
+      }
+      shard = Number(await response.text()) || "";
+    } catch (err) {
+      console.warn("[App] resolveShard failed:", err);
+      this.setState({
+        overlayMsg: "Couldn't reach room server. Check your connection and retry.",
+      });
+      return;
+    }
     const socket = io(serverPath + roomId, {
       transports: ["websocket"],
+      reconnectionDelay: 500,
+      reconnectionDelayMax: 2500,
       query: {
         clientId,
         password,
@@ -686,8 +1237,21 @@ export class App extends React.Component<AppProps, AppState> {
     // Clear any existing intervals from previous connections
     if (this.tsInterval) window.clearInterval(this.tsInterval);
     if (this.progressUpdater) window.clearInterval(this.progressUpdater);
+    if (this.reconnectOverlayTimer) {
+      window.clearTimeout(this.reconnectOverlayTimer);
+      this.reconnectOverlayTimer = undefined;
+    }
+    if (this.bufferingEmitTimer) {
+      window.clearTimeout(this.bufferingEmitTimer);
+      this.bufferingEmitTimer = undefined;
+    }
+    if (this.stallFallbackTimer) {
+      window.clearTimeout(this.stallFallbackTimer);
+      this.stallFallbackTimer = undefined;
+    }
 
     socket.on("connect", async () => {
+      this.clearReconnectOverlay();
       this.setState({
         state: "connected",
         overlayMsg: "",
@@ -715,13 +1279,25 @@ export class App extends React.Component<AppProps, AppState> {
       if (window.dipkri.ourStream) {
         socket.emit("CMD:joinVideo");
       }
+      // Re-announce active local file/screen share if socket reconnected (e.g. after Android file picker)
+      if (this.localStreamToPublish) {
+        socket.emit("CMD:joinScreenShare", {
+          file: this.isLocalStreamAFile,
+          mediasoup: Boolean(this.mediasoupPubSocket),
+        });
+      }
     });
     socket.on("connect_error", async (err: any) => {
       console.warn("Socket connect_error (will retry):", err);
       if (err?.message === "Invalid namespace") {
         // /createRoom ignores the roomId it is given, so the old "recreate and
         // reconnect" path looped forever against a namespace that cannot come
-        // back (rooms are in memory). Say so and stop retrying.
+        // back (rooms are in memory). Say so, clear auto-resume state, and stop retrying.
+        try {
+          localStorage.removeItem("wp_last_room");
+          localStorage.removeItem("wp_active_party");
+        } catch { }
+        this.clearReconnectOverlay();
         this.setState({
           overlayMsg: "This room is no longer active. Please create a new one.",
         });
@@ -729,44 +1305,38 @@ export class App extends React.Component<AppProps, AppState> {
       } else if (err?.message === "password") {
         this.setState({ isErrorAuth: true });
       } else {
-        // Socket.io automatically reconnects; show non-blocking notice rather than blocking modal
-        this.setState({ warningMessage: "Connecting to server..." });
+        // Use the single non-blocking Reconnecting pill instead of a duplicate yellow alert box
+        this.scheduleReconnectOverlay("Connecting to server...", false);
       }
     });
     socket.on("disconnect", (reason) => {
       if (reason === "io server disconnect") {
         // the disconnection was initiated by the server, you need to reconnect manually
+        this.scheduleReconnectOverlay("Disconnected from server", true);
         this.setState({
-          isReconnecting: true,
-          reconnectReason: "Disconnected from server",
           overlayMsg: "Disconnected from server.",
         });
       } else {
-        // else the socket will automatically try to reconnect
-        // Show prominent reconnecting overlay instead of just a toast
-        this.setState({
-          isReconnecting: true,
-          reconnectReason: "Connection lost, attempting to reconnect...",
-        });
+        // Brief backgrounding/app-switch reconnects silently within 2.5s before showing the overlay
+        this.scheduleReconnectOverlay("Connection lost, attempting to reconnect...", false);
       }
     });
     // Socket.IO v4: reconnect events fire on the Manager (socket.io), not the socket
     socket.io.on("reconnect", () => {
-      this.setState({ isReconnecting: false, reconnectReason: undefined });
-      this.setState({ warningMessage: "Reconnected!" });
-      setTimeout(() => this.setState({ warningMessage: "" }), 2000);
+      const wasOverlayShown = this.state.isReconnecting;
+      this.clearReconnectOverlay();
+      if (wasOverlayShown) {
+        this.setState({ warningMessage: "Reconnected!" });
+        setTimeout(() => this.setState({ warningMessage: "" }), 2000);
+      } else {
+        this.setState({ warningMessage: "" });
+      }
     });
     socket.io.on("reconnect_attempt", (attemptNumber) => {
-      this.setState({
-        isReconnecting: true,
-        reconnectReason: `Reconnecting... (attempt ${attemptNumber})`,
-      });
+      this.scheduleReconnectOverlay(`Reconnecting... (attempt ${attemptNumber})`, false);
     });
     socket.io.on("reconnect_failed", () => {
-      this.setState({
-        isReconnecting: true,
-        reconnectReason: "Reconnection failed. Please refresh the page.",
-      });
+      this.scheduleReconnectOverlay("Reconnection failed. Please refresh the page.", true);
     });
     socket.on("errorMessage", (err: string) => {
       this.setState({ errorMessage: err });
@@ -783,11 +1353,33 @@ export class App extends React.Component<AppProps, AppState> {
     socket.on("kicked", () => {
       window.location.assign("/");
     });
-    socket.on("REC:play", () => {
+    socket.on("REC:play", (data?: { video?: string; time?: number } | string) => {
+      const time =
+        data && typeof data === "object" && typeof data.time === "number" && Number.isFinite(data.time)
+          ? data.time
+          : undefined;
+      if (time !== undefined && Math.abs(this.Player().getCurrentTime() - time) > 0.15) {
+        this.isRemoteSyncing = true;
+        this.localSeek(time);
+        window.setTimeout(() => {
+          this.isRemoteSyncing = false;
+        }, 500);
+      }
       this.localPlay();
     });
-    socket.on("REC:pause", () => {
+    socket.on("REC:pause", (data?: { time?: number }) => {
       this.localPause();
+      const time =
+        data && typeof data === "object" && typeof data.time === "number" && Number.isFinite(data.time)
+          ? data.time
+          : undefined;
+      if (time !== undefined && Math.abs(this.Player().getCurrentTime() - time) > 0.15) {
+        this.isRemoteSyncing = true;
+        this.localSeek(time);
+        window.setTimeout(() => {
+          this.isRemoteSyncing = false;
+        }, 500);
+      }
     });
     socket.on("REC:seek", (data: { time: number; seekId?: string } | number) => {
       const time = typeof data === "number" ? data : data.time;
@@ -804,7 +1396,7 @@ export class App extends React.Component<AppProps, AppState> {
       }, 600);
     });
     socket.on("REC:playbackRate", (data: number) => {
-      this.setState({ roomPlaybackRate: data });
+      this.setState({ roomPlaybackRate: data, basePlaybackRate: data });
       if (data > 0) {
         this.Player().setPlaybackRate(data);
       }
@@ -822,6 +1414,12 @@ export class App extends React.Component<AppProps, AppState> {
     });
     socket.on("REC:host", async (data: HostState) => {
       let currentMedia = resolveMediaUrl(data.video || "");
+      const incomingVersion = typeof data.mediaVersion === "number" ? data.mediaVersion : -1;
+      const mediaVersionChanged =
+        incomingVersion !== -1 && incomingVersion !== this.lastMediaVersion;
+      if (incomingVersion !== -1) {
+        this.lastMediaVersion = incomingVersion;
+      }
       if (this.playingScreenShare() && !isScreenShare(currentMedia)) {
         this.stopPublishingLocalStream();
       }
@@ -831,11 +1429,11 @@ export class App extends React.Component<AppProps, AppState> {
       if (this.playingVBrowser() && !isVBrowser(currentMedia)) {
         this.stopVBrowser();
       }
-      if (this.playingScreenShare() && isScreenShare(currentMedia)) {
+      if (this.playingScreenShare() && isScreenShare(currentMedia) && !mediaVersionChanged) {
         // Ignore, it's probably a reconnection
         return;
       }
-      if (this.playingFileShare() && isFileShare(currentMedia)) {
+      if (this.playingFileShare() && isFileShare(currentMedia) && !mediaVersionChanged) {
         // Ignore, it's probably a reconnection
         return;
       }
@@ -847,7 +1445,28 @@ export class App extends React.Component<AppProps, AppState> {
         // Ignore, it's probably a reconnection
         return;
       }
-      const mediaChanged = this.state.roomMedia !== currentMedia;
+      const mediaChanged = this.state.roomMedia !== currentMedia || mediaVersionChanged;
+      const mediaGen = ++this.mediaLoadGen;
+      if (mediaChanged) {
+        const stripSs = (u: string) =>
+          u
+            .replace(/([?&])ss=[\d.]+&?/g, "$1")
+            .replace(/[?&]$/, "");
+        if (stripSs(this.state.roomMedia || "") !== stripSs(currentMedia || "")) {
+          this.streamIsRemuxed = false;
+        }
+        // Host switched source: free the old torrent payload on every device.
+        this.nativeResetCache();
+      }
+      this.isLocalBuffering = false;
+      if (this.bufferingEmitTimer) {
+        clearTimeout(this.bufferingEmitTimer);
+        this.bufferingEmitTimer = undefined;
+      }
+      if (this.stallFallbackTimer) {
+        clearTimeout(this.stallFallbackTimer);
+        this.stallFallbackTimer = undefined;
+      }
       this.setState(
         {
           roomMedia: currentMedia,
@@ -857,15 +1476,23 @@ export class App extends React.Component<AppProps, AppState> {
           roomSubtitle: data.subtitle || "",
           roomLoop: data.loop,
           roomPlaybackRate: data.playbackRate,
-          loading: Boolean(data.video),
+          basePlaybackRate: data.playbackRate,
+          loading: mediaChanged ? Boolean(data.video) : false,
           nonPlayableMedia: false,
+          autoplayBlocked: false,
+          resumePrompt: mediaChanged ? null : this.state.resumePrompt,
+          codecIssueBanner: null,
+          videoDecodeIssue: false,
+          startupStage: mediaChanged && data.video ? "Resolving source..." : null,
           isVBrowserLarge: data.isVBrowserLarge,
           vBrowserResolution: "1280x720@30",
           vBrowserQuality: "1",
           controller: data.controller,
+          hostClientId: data.hostClientId || this.state.hostClientId,
           isLiveStream: false,
         },
         async () => {
+          if (mediaGen !== this.mediaLoadGen) return;
           if (currentMedia && (currentMedia.includes("youtube.com") || currentMedia.includes("youtu.be"))) {
             fetch(`https://noembed.com/embed?url=${encodeURIComponent(currentMedia)}`)
               .then((r) => r.json())
@@ -874,23 +1501,64 @@ export class App extends React.Component<AppProps, AppState> {
                   this.setState({ detectedMediaName: d.title });
                 }
               })
-              .catch(() => {});
+              .catch(() => { });
           }
           const displayName = this.getMediaDisplayName(currentMedia);
           audioEnhancer.setMediaName(displayName || currentMedia, currentMedia);
           const leftVideo = this.HTMLInterface.getVideoEl();
 
+          // P1-1: On silent reconnect (!mediaChanged) when active player still has matching media loaded,
+          // reconcile state without tearing down active playback.
+          const alreadyLoaded =
+            !mediaChanged &&
+            Boolean(currentMedia) &&
+            (this.usingYoutube() ||
+              this.usingMovie() ||
+              Boolean(leftVideo && !leftVideo.error && (leftVideo.currentSrc || leftVideo.src || leftVideo.srcObject)));
+          if (alreadyLoaded) {
+            if (data.subtitle) {
+              this.setState({ roomSubtitle: data.subtitle });
+              this.Player().loadSubtitles(data.subtitle);
+            }
+            if (data.playbackRate) {
+              this.Player().setPlaybackRate(data.playbackRate);
+            }
+            if (data.paused) {
+              this.localPause();
+            } else if (leftVideo?.paused) {
+              this.localPlay();
+            }
+            this.setLoadingFalse();
+            return;
+          }
+
           // Stop all players
-          // Unless the user is sharing a file, because we play it in leftVideo and capture stream
-          if (!this.isLocalStreamAFile) {
+          // Unless the user is sharing a file, or we already mounted an incoming WebRTC stream via signalSS
+          const hasActiveWebRTCStream =
+            (isScreenShare(currentMedia) ||
+              isFileShare(currentMedia) ||
+              isVBrowser(currentMedia)) &&
+            Boolean(leftVideo?.srcObject);
+          if (!this.isLocalStreamAFile && !hasActiveWebRTCStream) {
             this.stopConvert();
             this.HTMLInterface.pauseVideo();
           }
           this.YouTubeInterface.stopVideo();
 
-          if (!this.isLocalStreamAFile) {
+          if (!this.isLocalStreamAFile && !hasActiveWebRTCStream) {
+            const prevDuration = !mediaChanged || !this.streamIsRemuxed
+              ? 0
+              : this.HTMLInterface.getKnownDuration();
             this.Player().clearState();
             this.HTMLInterface.clearState();
+            if (prevDuration > 0 && this.streamIsRemuxed) {
+              this.HTMLInterface.setKnownDuration(prevDuration);
+            }
+          }
+          if (!currentMedia) {
+            this.setLoadingFalse();
+            this.setState({ startupStage: null });
+            return;
           }
           if (data.subtitle) {
             this.setState({ roomSubtitle: data.subtitle });
@@ -908,13 +1576,111 @@ export class App extends React.Component<AppProps, AppState> {
             !data.subtitle &&
             (currentMedia.includes("/stream?torrent=") || currentMedia.startsWith("magnet:"))
           ) {
-            // Auto-detect and attach embedded subtitle files for torrent streams if present
+            // Auto-detect and attach subtitle files / OpenSubtitles for torrent streams
             const detectTorrentSubtitles = async () => {
               if (this.state.roomSubtitle || this.state.roomMedia !== currentMedia) return;
               const dataUrl = currentMedia.includes("/stream?")
-                ? (await withStreamKey(currentMedia.replace("/stream?", "/data?")))
-                : `${serverPath}/data?torrent=${encodeURIComponent(currentMedia)}`;
+                ? await withStreamKey(currentMedia.replace("/stream?", "/data?"))
+                : await withStreamKey(`${serverPath}/data?torrent=${encodeURIComponent(currentMedia)}`);
 
+              let cleanTorrent = currentMedia;
+              let fileIndexParam = "";
+              let seasonEpParam = "";
+              if (currentMedia.includes("/stream?")) {
+                try {
+                  const parsedUrl = new URL(currentMedia, window.location.origin);
+                  cleanTorrent = parsedUrl.searchParams.get("torrent") || currentMedia;
+                  const fIdx = parsedUrl.searchParams.get("fileIndex");
+                  if (fIdx !== null && fIdx !== "") {
+                    fileIndexParam = `&fileIndex=${encodeURIComponent(fIdx)}`;
+                  }
+                  const sParam = parsedUrl.searchParams.get("season");
+                  const eParam = parsedUrl.searchParams.get("episode");
+                  if (sParam !== null && eParam !== null && sParam !== "" && eParam !== "") {
+                    seasonEpParam = `&season=${encodeURIComponent(sParam)}&episode=${encodeURIComponent(eParam)}`;
+                  }
+                } catch { }
+              }
+
+              const attachSubtitle = (url: string) => {
+                if (this.state.roomSubtitle || this.state.roomMedia !== currentMedia) return false;
+                this.setState({ roomSubtitle: url });
+                this.Player().loadSubtitles(url);
+                return true;
+              };
+
+              const tryEmbeddedSubtitle = async (): Promise<boolean> => {
+                try {
+                  const infoUrl = await withStreamKey(
+                    `${serverPath}/streamInfo?torrent=${encodeURIComponent(cleanTorrent)}${fileIndexParam}${seasonEpParam}`
+                  );
+                  const infoRes = await fetch(infoUrl);
+                  if (this.state.roomMedia !== currentMedia || !infoRes.ok) return false;
+                  const infoData = await infoRes.json();
+                  if (this.state.roomMedia !== currentMedia) return false;
+                  const tracks = Array.isArray(infoData?.subtitleTracks) ? infoData.subtitleTracks : [];
+                  // Skip bitmap subtitle codecs (PGS/DVD/VobSub) that cannot convert to WebVTT text
+                  const textTracks = tracks.filter(
+                    (t: any) => !/(pgs|dvd|dvb|vobsub|xsub)/i.test(t.codec || "")
+                  );
+                  if (textTracks.length > 0) {
+                    const chosenSub =
+                      textTracks.find((t: any) => /english|eng|\ben\b/i.test(t.label || t.language || "")) ||
+                      textTracks[0];
+                    if (chosenSub) {
+                      const subUrl = await withStreamKey(
+                        `${serverPath}/streamSubtitle?torrent=${encodeURIComponent(cleanTorrent)}&streamIndex=${chosenSub.streamIndex}${fileIndexParam}${seasonEpParam}`
+                      );
+                      return attachSubtitle(subUrl);
+                    }
+                  }
+                } catch (subErr) {
+                  console.warn("[Embedded Subtitle notice]:", subErr);
+                }
+                return false;
+              };
+
+              const tryOpenSubtitles = async (metaName?: string): Promise<boolean> => {
+                try {
+                  const rawTitle = metaName || this.getMediaDisplayName(currentMedia);
+                  const parsed = parseMediaQuery(rawTitle);
+                  const searchQuery = (parsed.title || cleanMovieTitle(rawTitle) || "").trim();
+                  // eslint-disable-next-line security/detect-unsafe-regex -- safe: anchored, no nested quantifiers
+                  if (!searchQuery || /^torrent(\s+stream)?$/i.test(searchQuery)) return false;
+
+                  const searchParams = new URLSearchParams({ query: searchQuery, lang: "en" });
+                  if (parsed.season > 0 && parsed.episode > 0) {
+                    searchParams.set("season", String(parsed.season));
+                    searchParams.set("episode", String(parsed.episode));
+                  }
+                  const osRes = await fetch(`${serverPath}/searchSubtitles?${searchParams.toString()}`);
+                  if (this.state.roomMedia !== currentMedia || !osRes.ok) return false;
+                  const osList = await osRes.json();
+                  if (this.state.roomMedia !== currentMedia) return false;
+                  if (Array.isArray(osList) && osList.length > 0) {
+                    const firstSub = osList[0];
+                    const fileId = firstSub.attributes?.files?.[0]?.file_id;
+                    const downloadUrl = firstSub.attributes?.downloadUrl || "";
+                    if (fileId || downloadUrl) {
+                      const dlParams = new URLSearchParams();
+                      if (downloadUrl) dlParams.set("downloadUrl", downloadUrl);
+                      if (fileId) dlParams.set("file_id", fileId);
+                      const dlResp = await fetch(`${serverPath}/downloadSubtitles?${dlParams.toString()}`);
+                      if (this.state.roomMedia !== currentMedia || !dlResp.ok) return false;
+                      const dlData = await dlResp.json();
+                      if (this.state.roomMedia !== currentMedia) return false;
+                      if (dlData?.link) {
+                        return attachSubtitle(serverPath + dlData.link);
+                      }
+                    }
+                  }
+                } catch (osErr) {
+                  console.warn("[OpenSubtitles Automation notice]:", osErr);
+                }
+                return false;
+              };
+
+              let triedOpenSub = false;
               for (let attempt = 0; attempt < 5; attempt++) {
                 if (this.state.roomSubtitle || this.state.roomMedia !== currentMedia) return;
                 try {
@@ -927,102 +1693,45 @@ export class App extends React.Component<AppProps, AppState> {
                       this.setState({ detectedMediaName: meta.name });
                       audioEnhancer.setMediaName(meta.name, currentMedia);
                     }
+                    // 1. Instant external .srt/.vtt file inside torrent
                     if (meta?.files && Array.isArray(meta.files)) {
                       const subFile = meta.files.find((f: any) =>
                         f.name?.toLowerCase().endsWith(".srt") || f.name?.toLowerCase().endsWith(".vtt")
                       );
                       if (subFile) {
-                        const base = currentMedia.includes("&fileIndex=")
-                          ? currentMedia.split("&fileIndex=")[0]
-                          : currentMedia;
-                        const subUrl = `${base}&fileIndex=${subFile.index}`;
-                        if (this.state.roomMedia !== currentMedia) return;
-                        this.setState({ roomSubtitle: subUrl });
-                        this.Player().loadSubtitles(subUrl);
-                        return;
-                      }
-                    }
-                    // Check for embedded subtitle tracks inside MKV / video file via /streamInfo
-                    if (!this.state.roomSubtitle && this.state.roomMedia === currentMedia) {
-                      try {
-                        let fileIndexParam = "";
-                        const fIdxMatch = currentMedia.match(/[?&]fileIndex=(\d+)/i) || currentMedia.match(/%26fileIndex%3D(\d+)/i);
-                        if (fIdxMatch) {
-                          fileIndexParam = `&fileIndex=${fIdxMatch[1]}`;
-                        }
-                        let cleanTorrent = currentMedia.replace(/^.*\/stream\?torrent=/, "");
-                        const cutIdx = cleanTorrent.indexOf("&fileIndex=");
-                        if (cutIdx !== -1) {
-                          cleanTorrent = cleanTorrent.slice(0, cutIdx);
-                        }
-                        try {
-                          cleanTorrent = decodeURIComponent(cleanTorrent);
-                        } catch {}
-
-                        const infoRes = await fetch(`${serverPath}/streamInfo?torrent=${encodeURIComponent(cleanTorrent)}${fileIndexParam}`);
-                        if (this.state.roomMedia !== currentMedia) return;
-                        if (infoRes.ok) {
-                          const infoData = await infoRes.json();
-                          if (this.state.roomMedia !== currentMedia) return;
-                          if (infoData?.subtitleTracks && Array.isArray(infoData.subtitleTracks) && infoData.subtitleTracks.length > 0) {
-                            const chosenSub =
-                              infoData.subtitleTracks.find((t: any) => /english|eng|\ben\b/i.test(t.label || t.language || "")) ||
-                              infoData.subtitleTracks[0];
-                            if (chosenSub) {
-                              const subUrl = `${serverPath}/streamSubtitle?torrent=${encodeURIComponent(cleanTorrent)}&streamIndex=${chosenSub.streamIndex}${fileIndexParam}`;
-                              if (this.state.roomMedia !== currentMedia) return;
-                              this.setState({ roomSubtitle: subUrl });
-                              this.Player().loadSubtitles(subUrl);
-                              return;
-                            }
+                        let subUrl = currentMedia;
+                        if (currentMedia.includes("/stream?")) {
+                          try {
+                            const u = new URL(currentMedia, window.location.origin);
+                            u.searchParams.set("fileIndex", String(subFile.index));
+                            subUrl = u.pathname + u.search;
+                          } catch {
+                            subUrl = `${currentMedia.split("&fileIndex=")[0]}&fileIndex=${subFile.index}`;
                           }
+                        } else {
+                          subUrl = `${serverPath}/stream?torrent=${encodeURIComponent(cleanTorrent)}&fileIndex=${subFile.index}`;
                         }
-                      } catch (subErr) {
-                        console.warn("[Embedded Subtitle notice]:", subErr);
+                        if (attachSubtitle(await withStreamKey(subUrl))) return;
                       }
                     }
 
-                    // If no embedded subtitle file found, automatically search OpenSubtitles!
-                    if (!this.state.roomSubtitle && this.state.roomMedia === currentMedia) {
-                      try {
-                        const movieTitle = meta?.name || this.getMediaDisplayName(currentMedia);
-                        if (movieTitle && movieTitle !== "Torrent" && movieTitle !== "Torrent Stream") {
-                          const osRes = await fetch(`${serverPath}/searchSubtitles?query=${encodeURIComponent(movieTitle)}&lang=en`);
-                          if (this.state.roomMedia !== currentMedia) return;
-                          if (osRes.ok) {
-                            const osList = await osRes.json();
-                            if (this.state.roomMedia !== currentMedia) return;
-                            if (Array.isArray(osList) && osList.length > 0) {
-                              const firstSub = osList[0];
-                              const fileId = firstSub.attributes?.files?.[0]?.file_id;
-                              const downloadUrl = firstSub.attributes?.downloadUrl || "";
-                              if (fileId || downloadUrl) {
-                                const dlParams = new URLSearchParams();
-                                if (downloadUrl) dlParams.set("downloadUrl", downloadUrl);
-                                if (fileId) dlParams.set("file_id", fileId);
-                                const dlResp = await fetch(`${serverPath}/downloadSubtitles?${dlParams.toString()}`);
-                                if (this.state.roomMedia !== currentMedia) return;
-                                if (dlResp.ok) {
-                                  const dlData = await dlResp.json();
-                                  if (this.state.roomMedia !== currentMedia) return;
-                                  if (dlData?.link) {
-                                    const fullSubLink = serverPath + dlData.link;
-                                    this.setState({ roomSubtitle: fullSubLink });
-                                    this.Player().loadSubtitles(fullSubLink);
-                                    return;
-                                  }
-                                }
-                              }
-                            }
-                          }
-                        }
-                      } catch (osErr) {
-                        console.warn("[OpenSubtitles Automation notice]:", osErr);
+                    // 2. While streaming, prefer OpenSubtitles first (<1s) so we don't scan gigabytes over HTTP.
+                    // Once downloaded (>=98%), local embedded MKV subtitle extraction is fast.
+                    const isTorrentDownloaded = Number(meta?.fileProgress ?? meta?.progress ?? 0) >= 0.98;
+                    if (isTorrentDownloaded) {
+                      if (await tryEmbeddedSubtitle()) return;
+                      if (!triedOpenSub && meta?.name) {
+                        triedOpenSub = true;
+                        if (await tryOpenSubtitles(meta.name)) return;
                       }
+                    } else if (!triedOpenSub && (meta?.name || this.getMediaDisplayName(currentMedia))) {
+                      triedOpenSub = true;
+                      if (await tryOpenSubtitles(meta?.name)) return;
                     }
+
                     if (meta?.name) break;
                   }
-                } catch {}
+                } catch { }
                 await new Promise((r) => setTimeout(r, 1200));
               }
             };
@@ -1062,7 +1771,7 @@ export class App extends React.Component<AppProps, AppState> {
           ) {
             try {
               this.consumerConn.close();
-            } catch {}
+            } catch { }
             this.consumerConn = undefined;
             const leftVideo = this.HTMLInterface.getVideoEl();
             if (leftVideo && leftVideo.srcObject) {
@@ -1083,7 +1792,7 @@ export class App extends React.Component<AppProps, AppState> {
               time = savedTime;
               try {
                 this.socket.emit("CMD:seek", this.getRoomTSToSet(savedTime));
-              } catch {}
+              } catch { }
             }
           }
 
@@ -1091,13 +1800,13 @@ export class App extends React.Component<AppProps, AppState> {
           if (window.dipkri?.hls) {
             try {
               window.dipkri.hls.destroy();
-            } catch {}
+            } catch { }
             window.dipkri.hls = undefined;
           }
           if (window.dipkri?.dash) {
             try {
               window.dipkri.dash.destroy();
-            } catch {}
+            } catch { }
             window.dipkri.dash = undefined;
           }
 
@@ -1118,9 +1827,19 @@ export class App extends React.Component<AppProps, AppState> {
             this.setState({ nonPlayableTorrentWeb: false });
 
             // Direct streaming via server endpoint (supports public BitTorrent swarms, UDP trackers, and DHT)
-            let streamUrl = isMagnet(src)
-              ? `${serverPath}/stream?torrent=${encodeURIComponent(src)}`
-              : (src.startsWith("/stream") ? `${serverPath}${src}` : src);
+            const activeAudioTrack = audioEnhancer.getCurrentTrackIndex();
+            const ssMatch = String(src).match(/[?&]ss=([\d.]+)/);
+            const parsedSs = ssMatch ? parseFloat(ssMatch[1]) : undefined;
+            let streamUrl = this.buildTorrentStreamUrl(src, {
+              ss: parsedSs,
+              audioTrack: activeAudioTrack > 0 ? activeAudioTrack : undefined,
+              forceMp4: activeAudioTrack > 0,
+            });
+            if (streamUrl.startsWith("/")) {
+              streamUrl = `${serverPath}${streamUrl}`;
+            }
+            this.setState({ startupStage: "Starting stream..." });
+            streamUrl = await withStreamKey(streamUrl);
 
             // Desktop app: the torrent runs on this machine, so the bytes come
             // from 127.0.0.1 and the server only keeps the room in sync.
@@ -1131,36 +1850,86 @@ export class App extends React.Component<AppProps, AppState> {
                   const local = buildLocalStreamUrl(src, sidecar);
                   if (local) streamUrl = local;
                 }
-              } catch {}
+              } catch { }
             }
             const leftVideo = this.HTMLInterface.getVideoEl();
+            const isLocalSidecar =
+              streamUrl.startsWith("http://127.0.0.1") ||
+              streamUrl.startsWith("http://localhost");
             const isKnownMkv =
               src.toLowerCase().includes(".mkv") ||
               streamUrl.toLowerCase().includes(".mkv") ||
               this.state.convertEnabled;
+            // Only use client-side WebCodecs transcoder proactively for local desktop sidecar
+            // or explicit Convert toggle; server /stream already remuxes MKV -> H.264/AAC MP4!
             const shouldTryTranscode =
-              isClientTranscodeSupported() && isKnownMkv;
+              isClientTranscodeSupported() &&
+              ((isLocalSidecar && isKnownMkv) || this.state.convertEnabled) &&
+              !this.streamIsRemuxed;
+
+            // Always probe server streamInfo for total duration & remux status (independent of subtitles)
+            if (!isLocalSidecar) {
+              const myGen = this.mediaLoadGen;
+              const probeDurationAndRemux = async (attempt = 1) => {
+                if (this.state.roomMedia !== currentMedia) return;
+                if (myGen !== this.mediaLoadGen) return;
+                try {
+                  let fileIndexParam = "";
+                  const fIdxMatch = currentMedia.match(/[?&]fileIndex=(\d+)/i) || currentMedia.match(/%26fileIndex%3D(\d+)/i);
+                  if (fIdxMatch) fileIndexParam = `&fileIndex=${fIdxMatch[1]}`;
+                  let cleanTorrent = currentMedia.replace(/^.*\/stream\?torrent=/, "");
+                  cleanTorrent = cleanTorrent
+                    .replace(/[&?](?:fileIndex=\d+|ss=[\d.]+|format=[a-z0-9]+|audioTrack=\d+|raw=1)/gi, "")
+                    .replace(/%26(?:fileIndex%3D\d+|ss%3D[\d.]+|format%3D[a-z0-9]+|audioTrack%3D\d+|raw%3D1)/gi, "");
+                  try { cleanTorrent = decodeURIComponent(cleanTorrent); } catch { }
+                  const infoRes = await fetch(`${serverPath}/streamInfo?torrent=${encodeURIComponent(cleanTorrent)}${fileIndexParam}`);
+                  if (!infoRes.ok || this.state.roomMedia !== currentMedia) return;
+                  const infoData = await infoRes.json();
+                  if (this.state.roomMedia !== currentMedia) return;
+                  if (typeof infoData?.isRemuxed === "boolean") {
+                    this.streamIsRemuxed = infoData.isRemuxed;
+                  }
+                  if (typeof infoData?.duration === "number" && Number.isFinite(infoData.duration) && infoData.duration > 0) {
+                    this.HTMLInterface.setKnownDuration(infoData.duration);
+                    this.setState({ controlsTimestamp: Date.now() });
+                  } else if (attempt < 3) {
+                    setTimeout(() => { void probeDurationAndRemux(attempt + 1); }, 2500);
+                  }
+                } catch {
+                  if (attempt < 3) {
+                    setTimeout(() => { void probeDurationAndRemux(attempt + 1); }, 2500);
+                  }
+                }
+              };
+              void probeDurationAndRemux(1);
+            }
 
             if (shouldTryTranscode) {
-              await this.convertAndPlay(streamUrl, time);
+              const rawConvertUrl = !isLocalSidecar
+                ? `${streamUrl}${streamUrl.includes("?") ? "&" : "?"}raw=1`
+                : streamUrl;
+              await this.convertAndPlay(rawConvertUrl, time);
             } else {
               if (leftVideo) {
                 const onStreamError = () => {
-                  if (isClientTranscodeSupported()) {
-                    console.log(
-                      "[Player] Direct stream error; falling back to client-side demuxer/transcoder...",
-                    );
-                    void this.convertAndPlay(streamUrl, time);
+                  if (this.state.convertEnabled && isClientTranscodeSupported()) {
+                    const rawFallbackUrl = !isLocalSidecar
+                      ? `${streamUrl}${streamUrl.includes("?") ? "&" : "?"}raw=1`
+                      : streamUrl;
+                    void this.convertAndPlay(rawFallbackUrl, time);
                   } else {
                     void this.explainStreamFailure(streamUrl);
                   }
                 };
                 leftVideo.addEventListener("error", onStreamError, { once: true });
               }
-              await this.Player().setSrcAndTime(streamUrl, time);
-              if (leftVideo && leftVideo.error && isClientTranscodeSupported()) {
-                console.log("[Player] Error detected immediately; falling back to convertAndPlay...");
-                void this.convertAndPlay(streamUrl, time);
+              await this.Player().setSrcAndTime(streamUrl, time, mediaChanged);
+              this.setState({ startupStage: "Buffering..." });
+              if (leftVideo && leftVideo.error && this.state.convertEnabled && isClientTranscodeSupported()) {
+                const rawFallbackUrl = !isLocalSidecar
+                  ? `${streamUrl}${streamUrl.includes("?") ? "&" : "?"}raw=1`
+                  : streamUrl;
+                void this.convertAndPlay(rawFallbackUrl, time);
               }
             }
           } else if (isDash(src)) {
@@ -1218,12 +1987,14 @@ export class App extends React.Component<AppProps, AppState> {
               });
 
               hls.on(Hls.Events.MANIFEST_PARSED, () => {
+                // MANIFEST_PARSED fires once per manifest; live status can be determined from the manifest
+                // but HLS.js doesn't expose lvlData here. We'll set isLiveStream on first LEVEL_LOADED instead.
                 this.setLoadingFalse();
                 this.setState({ nonPlayableMedia: false });
                 if (time > 0 && leftVideo) {
                   try {
                     leftVideo.currentTime = time;
-                  } catch {}
+                  } catch { }
                 }
                 if (!data.paused) {
                   this.localPlay();
@@ -1231,9 +2002,9 @@ export class App extends React.Component<AppProps, AppState> {
               });
 
               hls.on(Hls.Events.LEVEL_LOADED, (_, lvlData: any) => {
-                const isLiveStream = lvlData?.details?.live;
-                this.setState({ isLiveStream });
-                console.log("HLS level loaded: isLive %s", isLiveStream);
+                if (lvlData?.details?.live === true && !this.state.isLiveStream) {
+                  this.setState({ isLiveStream: true });
+                }
               });
 
               hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
@@ -1258,13 +2029,19 @@ export class App extends React.Component<AppProps, AppState> {
           ) {
             await this.convertAndPlay(src, time);
           } else {
-            await this.Player().setSrcAndTime(src, time);
+            this.setState({ startupStage: "Buffering..." });
+            await this.Player().setSrcAndTime(src, time, mediaChanged);
           }
 
-          // Listen for canplay or loadeddata to safely finalize time and playback state
+          // Listen for canplay or loadeddata to safely finalize time and playback state once
+          let finalized = false;
           const finalizePlayback = () => {
+            if (finalized || mediaGen !== this.mediaLoadGen) return;
+            finalized = true;
+            leftVideo?.removeEventListener("canplay", finalizePlayback);
+            leftVideo?.removeEventListener("loadeddata", finalizePlayback);
             this.setLoadingFalse();
-            this.setState({ nonPlayableMedia: false });
+            this.setState({ nonPlayableMedia: false, startupStage: null });
 
             // Restore playback position on refresh or load
             let ts = typeof time === "number" && time > 0 ? time : undefined;
@@ -1287,6 +2064,18 @@ export class App extends React.Component<AppProps, AppState> {
             if (!data.paused && leftVideo && leftVideo.paused) {
               this.localPlay();
             }
+            // H3: Offer 1-tap Resume from MM:SS when reopening a movie near 00:00
+            if (currentMedia && (ts === undefined || ts < 2)) {
+              const resumeSec = this.getMediaResumeTime(currentMedia);
+              if (resumeSec > 15) {
+                this.setState({ resumePrompt: { time: resumeSec, media: currentMedia } });
+                window.setTimeout(() => {
+                  if (this.state.resumePrompt?.media === currentMedia) {
+                    this.setState({ resumePrompt: null });
+                  }
+                }, 10_000);
+              }
+            }
           };
 
           if (leftVideo && leftVideo.readyState >= 2) {
@@ -1305,7 +2094,7 @@ export class App extends React.Component<AppProps, AppState> {
 
           // Progress updater
           window.clearInterval(this.progressUpdater);
-          this.setState({ downloaded: 0, total: 0, speed: 0, connections: 0 });
+          this.setState({ downloaded: 0, total: 0, speed: 0, connections: 0, fileProgress: 0 });
           if (currentMedia.includes("/stream?torrent=") || isMagnet(currentMedia)) {
             const progressUrl = currentMedia.includes("/stream")
               ? (currentMedia.startsWith("http") ? currentMedia.replace("/stream", "/progress") : `${serverPath}${currentMedia.replace("/stream", "/progress")}`)
@@ -1325,15 +2114,39 @@ export class App extends React.Component<AppProps, AppState> {
 
                 // A stream can have full metadata (duration, audio, subtitles)
                 // and still render black when the browser cannot decode its
-                // video codec (typically HEVC/x265 or 10-bit).
+                // video codec (typically HEVC/x265 or 10-bit). Require sustained
+                // playback (readyState >= 2, not seeking/loading) for 3s so transient
+                // seek or audio-switch reloads never flash a false codec error.
                 const mediaEl = this.HTMLInterface.getVideoEl();
                 if (mediaEl) {
-                  const stuck =
+                  const looksZeroWidth =
+                    !this.state.loading &&
+                    !this.isSwitchingAudioTrack &&
+                    !mediaEl.paused &&
+                    !mediaEl.seeking &&
+                    mediaEl.readyState >= 2 &&
                     mediaEl.duration > 0 &&
                     mediaEl.currentTime > 1 &&
                     mediaEl.videoWidth === 0;
-                  if (stuck !== this.state.videoDecodeIssue) {
-                    this.setState({ videoDecodeIssue: stuck });
+                  if (looksZeroWidth) {
+                    if (!this.videoDecodeZeroSince) {
+                      this.videoDecodeZeroSince = Date.now();
+                    }
+                    const stuck = Date.now() - this.videoDecodeZeroSince >= 3000;
+                    if (stuck && !this.state.videoDecodeIssue) {
+                      this.setState({ videoDecodeIssue: true });
+                    }
+                  } else {
+                    this.videoDecodeZeroSince = 0;
+                    if (this.state.videoDecodeIssue) {
+                      this.setState({ videoDecodeIssue: false });
+                    }
+                  }
+                  if (mediaEl.videoWidth > 0 && mediaEl.videoHeight > 0) {
+                    const ratio = Math.min(2.45, Math.max(1.33, mediaEl.videoWidth / mediaEl.videoHeight));
+                    if (Math.abs((this.state.videoAspectRatio || 0) - ratio) > 0.03) {
+                      this.setState({ videoAspectRatio: ratio });
+                    }
                   }
                 }
               } catch {
@@ -1351,20 +2164,16 @@ export class App extends React.Component<AppProps, AppState> {
         ((document.visibilityState && document.visibilityState !== "visible") ||
           this.state.currentTab !== "chat")
       ) {
-        new Audio("/clearly.mp3").play();
+        new Audio("/clearly.mp3").play().catch(() => { });
       }
       this.state.chat.push(data);
       if (this.state.chat.length > 100) {
         this.state.chat.shift();
       }
 
-      const REACTION_EMOJIS = ["🔥", "❤️", "🤣", "🚀", "👏", "🍿"];
-      const trimmed = (data.msg || "").trim();
-      const isReaction = REACTION_EMOJIS.includes(trimmed);
-
-      const isChatVisible =
-        this.state.currentTab === "chat" &&
-        (this.state.isMobileView || this.state.showChatColumn);
+      const isChatVisible = this.isChatActuallyVisible();
+      const selfId = getOrCreateClientId();
+      const isIncomingUnread = !data.system && !data.cmd && data.id !== selfId;
 
       if (isChatVisible) {
         socket.emit("CMD:chatSeen");
@@ -1373,10 +2182,11 @@ export class App extends React.Component<AppProps, AppState> {
       this.setState({
         chat: [...this.state.chat],
         scrollTimestamp: Date.now(),
-        unreadCount: isChatVisible ? 0 : this.state.unreadCount + 1,
-        incomingReaction: isReaction
-          ? { emoji: trimmed, ts: Date.now(), senderId: data.id }
-          : this.state.incomingReaction,
+        unreadCount: isChatVisible
+          ? 0
+          : isIncomingUnread
+            ? this.state.unreadCount + 1
+            : this.state.unreadCount,
       });
     });
     socket.on("REC:chatSeen", ({ seenBy }: { seenBy: string }) => {
@@ -1395,7 +2205,29 @@ export class App extends React.Component<AppProps, AppState> {
         this.setState({ chat: newChat });
       }
     });
+    socket.on("REC:pollUpdate", (poll: RoomPollData | null) => {
+      if (!poll?.id) return;
+      let updated = false;
+      const newChat = this.state.chat.map((msg) => {
+        if (msg.poll?.id === poll.id) {
+          updated = true;
+          return { ...msg, poll };
+        }
+        return msg;
+      });
+      if (updated) {
+        this.setState({ chat: newChat });
+      }
+    });
     socket.on("REC:reaction", (data: { emoji: string; senderId?: string; ts?: number }) => {
+      if (data?.emoji) {
+        this.sessionReactionTotal += 1;
+        this.sessionReactionCounts[data.emoji] =
+          (this.sessionReactionCounts[data.emoji] || 0) + 1;
+      }
+      if (data.senderId && data.senderId === getOrCreateClientId()) {
+        return;
+      }
       this.setState({
         incomingReaction: {
           emoji: data.emoji,
@@ -1442,40 +2274,221 @@ export class App extends React.Component<AppProps, AppState> {
       );
       this.setState({ chat: [...chat] });
     });
+    socket.on("REC:buffering", (data: { users?: string[] }) => {
+      this.setState({ bufferingUsers: Array.isArray(data?.users) ? data.users : [] });
+    });
+    socket.on(
+      "REC:intermission",
+      (data: {
+        active: boolean;
+        endsAt: number;
+        durationSec: number;
+        readyIds: string[];
+        startedBy: string;
+      }) => {
+        if (this.intermissionCountdownTimer) {
+          clearInterval(this.intermissionCountdownTimer);
+          this.intermissionCountdownTimer = null;
+        }
+        if (!data?.active) {
+          this.setState({ intermission: null, intermissionSecondsLeft: 0 });
+          return;
+        }
+        const updateLeft = () => {
+          const left = Math.max(0, Math.ceil((data.endsAt - Date.now()) / 1000));
+          this.setState({ intermissionSecondsLeft: left });
+        };
+        this.setState({ intermission: data }, updateLeft);
+        this.intermissionCountdownTimer = setInterval(updateLeft, 1000);
+      },
+    );
+    socket.on(
+      "REC:hotMoments",
+      (moments: Array<{ timestamp: number; topEmoji: string; count: number }>) => {
+        if (Array.isArray(moments)) {
+          this.setState({ hotMoments: moments });
+        }
+      },
+    );
+    socket.on(
+      "REC:rouletteUpdate",
+      (data: {
+        pool: Array<{
+          id: string;
+          clientId: string;
+          userName: string;
+          title: string;
+          url: string;
+        }>;
+        spinning?: boolean;
+        winnerIndex?: number;
+        seed?: number;
+      }) => {
+        const pool = Array.isArray(data?.pool) ? data.pool : [];
+        if (data?.spinning && typeof data.winnerIndex === "number" && pool.length > 0) {
+          if (this.rouletteAnimTimer) {
+            clearInterval(this.rouletteAnimTimer);
+            this.rouletteAnimTimer = null;
+          }
+          const winnerIdx = data.winnerIndex % pool.length;
+          let step = (data.seed || 0) % pool.length;
+          const startAt = Date.now();
+          this.setState({
+            roulettePool: pool,
+            rouletteSpin: {
+              active: true,
+              spinning: true,
+              displayIndex: step,
+              winnerIndex: winnerIdx,
+              pool,
+            },
+          });
+          this.rouletteAnimTimer = setInterval(() => {
+            const elapsed = Date.now() - startAt;
+            if (elapsed >= 3000) {
+              if (this.rouletteAnimTimer) {
+                clearInterval(this.rouletteAnimTimer);
+                this.rouletteAnimTimer = null;
+              }
+              this.setState({
+                rouletteSpin: {
+                  active: true,
+                  spinning: false,
+                  displayIndex: winnerIdx,
+                  winnerIndex: winnerIdx,
+                  pool,
+                },
+              });
+              return;
+            }
+            step = (step + 1) % pool.length;
+            this.setState((prev: AppState) =>
+              prev.rouletteSpin
+                ? { rouletteSpin: { ...prev.rouletteSpin, displayIndex: step } }
+                : null,
+            );
+          }, 110);
+        } else {
+          this.setState({ roulettePool: pool });
+        }
+      },
+    );
     socket.on("REC:tsMap", (data: NumberDict) => {
       this.setState({ tsMap: data }, () => {
-        // Dynamic playback rate based on timestamps
-        // Disable for sharing types where the users can have different timestamps
-        // e.g. screenshare, fileshare, .m3u8 HLS streams
-        // Also not necessary for WebRTC sharing since it should be close to realtime
+        // Dynamic drift correction & auto-catchup based on live timestamps
+        // Disabled for live streams / WebRTC / paused state / active loading or seeking
         if (
           !this.state.roomPaused &&
           !this.state.isLiveStream &&
           this.hasDuration() &&
-          this.state.roomPlaybackRate === 0
+          !this.state.loading &&
+          !this.isRemoteSyncing
         ) {
-          // Guard: only adjust when video is playing, not seeking, and has sufficient buffer
+          const baseRate =
+            this.state.basePlaybackRate > 0 ? this.state.basePlaybackRate : 1;
+          const isNativePlayer = this.usingNative();
           const videoEl = this.Player().getVideoEl?.();
-          const isPlaying = videoEl && !videoEl.paused && !videoEl.seeking;
-          const hasBuffer = videoEl && videoEl.readyState >= 3; // HAVE_FUTURE_DATA
+          const isPlaying = isNativePlayer
+            ? Boolean(videoEl && !videoEl.paused && !videoEl.seeking)
+            : Boolean(!this.state.roomPaused);
+          const hasBuffer = isNativePlayer
+            ? Boolean(videoEl && videoEl.readyState >= 2)
+            : true;
+          const leaderId = this.getLeaderId();
+          const isSelfLeader = leaderId === clientId;
+
           if (isPlaying && hasBuffer) {
-            const leader = this.getLeaderTime();
-            const delta = leader - data[clientId];
-            let pbr = 1;
-            // Symmetric drift correction with gentle nudging
-            if (delta > 0.5) {
-              // Client is behind leader: gently speed up (max 1.1x)
-              pbr += Number((delta / 10).toFixed(2));
-              pbr = Math.min(pbr, 1.1);
-            } else if (delta < -0.5) {
-              // Client is ahead of leader: gently slow down (min 0.9x)
-              pbr += Number((delta / 10).toFixed(2));
-              pbr = Math.max(pbr, 0.9);
-            }
-            // Debounce rate changes to avoid audio pitch flutter (warble)
-            const currentPbr = this.Player().getPlaybackRate();
-            if (Math.abs(currentPbr - pbr) >= 0.02) {
-              this.Player().setPlaybackRate(pbr);
+            if (isSelfLeader) {
+              const currentPbr = this.Player().getPlaybackRate();
+              if (Math.abs(currentPbr - baseRate) >= 0.01) {
+                this.Player().setPlaybackRate(baseRate);
+              }
+            } else {
+              const leader = this.getLeaderTime();
+              const myLiveTime = this.Player().getCurrentTime();
+              if (
+                Number.isFinite(leader) &&
+                leader > 0.5 &&
+                Number.isFinite(myLiveTime)
+              ) {
+                const delta = leader - myLiveTime;
+                if (
+                  Math.abs(delta) > 2.0 &&
+                  Date.now() - this.lastAutoSeekAt > 3500
+                ) {
+                  // Check if stream is remuxed (Accept-Ranges: none) and target is outside seekable range
+                  const streamOffset = this.HTMLInterface.getStreamOffset();
+                  const relTarget = leader - streamOffset;
+                  let seekableEnd = 0;
+                  try {
+                    if (videoEl.seekable && videoEl.seekable.length > 0) {
+                      seekableEnd = videoEl.seekable.end(videoEl.seekable.length - 1);
+                    }
+                  } catch { }
+                  const needsLocalRemuxReload =
+                    this.streamIsRemuxed &&
+                    !this.transcoder &&
+                    this.state.roomMedia &&
+                    (relTarget < -0.5 || relTarget > seekableEnd + 2);
+
+                  if (needsLocalRemuxReload) {
+                    if (
+                      Math.abs(delta) > 4 &&
+                      Date.now() - this.lastLocalRemuxReloadAt > 7000
+                    ) {
+                      this.lastLocalRemuxReloadAt = Date.now();
+                      this.lastAutoSeekAt = Date.now();
+                      const leadTarget = Math.max(0, Math.floor(leader + 1.5));
+                      const activeTrack = audioEnhancer.getCurrentTrackIndex();
+                      const rawBuilt = this.buildTorrentStreamUrl(this.state.roomMedia, {
+                        ss: leadTarget,
+                        audioTrack: activeTrack > 0 ? activeTrack : undefined,
+                        forceMp4: activeTrack > 0,
+                      });
+                      const baseUrl = rawBuilt.startsWith("/") ? `${serverPath}${rawBuilt}` : rawBuilt;
+                      this.isRemoteSyncing = true;
+                      void withStreamKey(baseUrl).then((localUrl) =>
+                        this.HTMLInterface.setSrcAndTime(localUrl, leadTarget).then(() => {
+                          this.Player().setPlaybackRate(baseRate);
+                          if (!this.state.roomPaused) {
+                            void this.localPlay();
+                          }
+                          window.setTimeout(() => {
+                            this.isRemoteSyncing = false;
+                          }, 1500);
+                        }),
+                      );
+                    }
+                  } else {
+                    // Direct seek within buffered/range-supported stream
+                    this.lastAutoSeekAt = Date.now();
+                    this.Player().setPlaybackRate(baseRate);
+                    this.isRemoteSyncing = true;
+                    this.localSeek(leader);
+                    window.setTimeout(() => {
+                      this.isRemoteSyncing = false;
+                    }, 800);
+                  }
+                } else {
+                  const absDrift = Math.abs(delta);
+                  const trueBaseRate = this.state.basePlaybackRate > 0 ? this.state.basePlaybackRate : 1;
+                  let pbr = baseRate;
+                  if (absDrift >= 0.4 && absDrift <= 2.0) {
+                    // H1: Smooth 1.05x catchup (behind) or 0.95x slowdown (ahead)
+                    // Always nudge relative to true base rate to avoid compounding
+                    pbr = delta > 0 ? trueBaseRate * 1.05 : trueBaseRate * 0.95;
+                  } else if (absDrift <= 0.15) {
+                    pbr = trueBaseRate;
+                  } else {
+                    // Preserve current rate between 0.15s and 0.4s hysteresis band
+                    pbr = this.Player().getPlaybackRate();
+                  }
+                  const currentPbr = this.Player().getPlaybackRate();
+                  if (Math.abs(currentPbr - pbr) >= 0.01) {
+                    this.Player().setPlaybackRate(pbr);
+                  }
+                }
+              }
             }
           }
         }
@@ -1498,13 +2511,31 @@ export class App extends React.Component<AppProps, AppState> {
     socket.on("REC:lock", (data: string) => {
       this.setState({ roomLock: data });
     });
+    socket.on("REC:controlMode", (mode: "host" | "cohosts" | "everyone") => {
+      if (mode === "host" || mode === "cohosts" || mode === "everyone") {
+        this.setState({ controlMode: mode });
+      }
+    });
+    socket.on("REC:cohosts", (ids: string[]) => {
+      this.setState({ cohosts: Array.isArray(ids) ? ids : [] });
+    });
     socket.on("roster", (data: User[]) => {
+      if (Array.isArray(data)) {
+        this.sessionMaxParticipants = Math.max(
+          this.sessionMaxParticipants,
+          data.length,
+        );
+      }
       this.setState({ participants: data, rosterUpdateTS: Date.now() }, () => {
         this.setupRTCConnections();
       });
     });
     socket.on("chatinit", (data: ChatMessage[]) => {
+      const isChatVisible = this.isChatActuallyVisible();
       this.setState({ chat: data, scrollTimestamp: Date.now() });
+      if (isChatVisible && data && data.length > 0) {
+        socket.emit("CMD:chatSeen");
+      }
     });
     socket.on("playlist", (data: PlaylistVideo[]) => {
       this.setState({ playlist: data });
@@ -1539,15 +2570,21 @@ export class App extends React.Component<AppProps, AppState> {
           pc.ontrack = (event: RTCTrackEvent) => {
             const leftVideo = this.HTMLInterface.getVideoEl();
             if (leftVideo) {
-              leftVideo.removeAttribute("src");
-              leftVideo.src = "";
               const stream = (event.streams && event.streams[0]) ? event.streams[0] : new MediaStream([event.track]);
-              leftVideo.srcObject = stream;
-              leftVideo.playsInline = true;
-              leftVideo.muted = true;
-              leftVideo.play().then(() => {
-                leftVideo.muted = false;
-              }).catch(() => {});
+              if (leftVideo.srcObject !== stream) {
+                leftVideo.removeAttribute("src");
+                leftVideo.src = "";
+                leftVideo.srcObject = stream;
+                leftVideo.playsInline = true;
+                leftVideo.muted = true;
+                leftVideo.play().then(() => {
+                  leftVideo.muted = false;
+                  if (leftVideo.paused) {
+                    leftVideo.muted = true;
+                    leftVideo.play().catch(() => { });
+                  }
+                }).catch(() => { });
+              }
               this.setLoadingFalse();
               this.setState({ nonPlayableMedia: false });
             }
@@ -1586,16 +2623,20 @@ export class App extends React.Component<AppProps, AppState> {
               for (const cand of (pc as any)._iceQueue) {
                 try {
                   await pc.addIceCandidate(new RTCIceCandidate(cand));
-                } catch (e) {}
+                } catch (e) { }
               }
               delete (pc as any)._iceQueue;
             }
 
             const answer = await pc.createAnswer();
-            answer.sdp = answer.sdp?.replace(
-              "useinbandfec=1",
-              "useinbandfec=1; stereo=1; maxaveragebitrate=510000",
-            );
+            if (answer.sdp) {
+              answer.sdp = this.boostVideoSdpBitrate(
+                answer.sdp.replace(
+                  "useinbandfec=1",
+                  "useinbandfec=1; stereo=1; maxaveragebitrate=510000",
+                ),
+              );
+            }
             await pc.setLocalDescription(answer);
             this.sendSignalSS(from, { sdp: pc.localDescription }, !data.sharer);
           } catch (err) {
@@ -1608,7 +2649,7 @@ export class App extends React.Component<AppProps, AppState> {
               for (const cand of (pc as any)._iceQueue) {
                 try {
                   await pc.addIceCandidate(new RTCIceCandidate(cand));
-                } catch (e) {}
+                } catch (e) { }
               }
               delete (pc as any)._iceQueue;
             }
@@ -1623,7 +2664,11 @@ export class App extends React.Component<AppProps, AppState> {
       window.clearInterval(this.tsInterval);
     }
     this.tsInterval = window.setInterval(() => {
-      if (this.state.roomMedia) {
+      if (this.state.roomMedia && !this.state.loading && !this.isRemoteSyncing) {
+        const videoEl = this.Player().getVideoEl?.();
+        if (!this.usingMovie() && videoEl && (videoEl.seeking || videoEl.readyState < 1)) {
+          return;
+        }
         const curTime = this.usingMovie()
           ? (this.movieCurrentTime || 0)
           : this.Player().getCurrentTime();
@@ -1693,6 +2738,12 @@ export class App extends React.Component<AppProps, AppState> {
             console.log("yt onReady");
             this.YouTubeInterface = new YouTube(ytPlayer);
             this.setState({ loading: false });
+            // Flush any pending seek time that was set before player was ready
+            const pending = (this.YouTubeInterface as any).pendingTime;
+            if (typeof pending === "number" && pending > 0) {
+              this.YouTubeInterface.seekVideo(pending);
+              (this.YouTubeInterface as any).pendingTime = undefined;
+            }
             // We might have failed to play YT originally, ask for the current video again
             if (this.usingYoutube()) {
               console.log("requesting host data again after ytReady");
@@ -1831,10 +2882,37 @@ export class App extends React.Component<AppProps, AppState> {
   };
 
   haveLock = () => {
-    if (!this.state.roomLock) {
-      return true;
+    // Backward-compatible: still checks both lock and control mode
+    // For new code, prefer havePlaybackLock() or haveOwnerLock()
+    return this.havePlaybackLock();
+  };
+
+  havePlaybackLock = () => {
+    // roomLock only restricts owner actions (kick, settings, etc.), NOT playback control
+    // when controlMode is "everyone", anyone can control playback regardless of roomLock
+    const isHost = this.state.owner
+      ? this.context.user?.uid === this.state.owner || clientId === this.state.owner
+      : !this.state.hostClientId || clientId === this.state.hostClientId;
+    if (this.state.controlMode === "host") {
+      return isHost;
     }
-    return this.context.user?.uid === this.state.roomLock;
+    if (this.state.controlMode === "cohosts") {
+      return isHost || this.state.cohosts.includes(clientId);
+    }
+    // controlMode === "everyone": anyone can control playback
+    return true;
+  };
+
+  haveOwnerLock = () => {
+    // For sensitive actions (room lock, kick, settings, delete messages)
+    // Only the room lock owner can perform these, regardless of controlMode
+    if (this.state.roomLock) {
+      return this.context.user?.uid === this.state.roomLock;
+    }
+    // If no room lock, fall back to owner check
+    return this.state.owner
+      ? this.context.user?.uid === this.state.owner || clientId === this.state.owner
+      : false;
   };
 
   setIsChatDisabled = (val: boolean) => this.setState({ isChatDisabled: val });
@@ -1869,14 +2947,16 @@ export class App extends React.Component<AppProps, AppState> {
         res.status === 401
           ? "Please sign in with Google to watch this party."
           : res.status === 429
-          ? "The server is busy right now — please try again in a minute."
-          : res.status === 507
-            ? "The server's storage is full, so this stream cannot start. Try another title or come back later."
-            : res.status === 404
-              ? "No playable video file was found in this torrent."
-              : res.status === 400
-                ? "This stream link is not valid."
-                : "";
+            ? "The server is busy right now — please try again in a minute."
+            : res.status === 507
+              ? "The server's storage is full, so this stream cannot start. Try another title or come back later."
+              : res.status === 404
+                ? "No playable video file was found in this torrent."
+                : res.status === 400
+                  ? "This stream link is not valid."
+                  : res.status >= 500
+                    ? "This torrent couldn't start (no active seeders responded). Please try another stream."
+                    : "";
       if (message) {
         this.setState({ streamError: { message, isYouTube: false, originalUrl: streamUrl } });
       }
@@ -1975,7 +3055,11 @@ export class App extends React.Component<AppProps, AppState> {
         return;
       }
     } else {
-      leftVideo.src = URL.createObjectURL(file);
+      this.HTMLInterface.resetMediaElement();
+      const blobUrl = URL.createObjectURL(file);
+      this.HTMLInterface.setMediaBlobUrl(blobUrl);
+      leftVideo.src = blobUrl;
+      leftVideo.load();
     }
     if (leftVideo) {
       audioEnhancer.attachToElement(leftVideo);
@@ -1984,19 +3068,118 @@ export class App extends React.Component<AppProps, AppState> {
         audioEnhancer.setBoost(s.audioBoost);
       }
     }
-    leftVideo.play().catch(() => {});
+    leftVideo.play().catch(() => { });
+
+    // Wait for media metadata/data so captureStream() returns populated audio/video tracks
+    if (leftVideo && leftVideo.readyState < 1) {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          leftVideo.removeEventListener("loadeddata", done);
+          leftVideo.removeEventListener("loadedmetadata", done);
+          leftVideo.removeEventListener("error", done);
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(done, 3000);
+        leftVideo.addEventListener("loadeddata", done, { once: true });
+        leftVideo.addEventListener("loadedmetadata", done, { once: true });
+        leftVideo.addEventListener("error", done, { once: true });
+      });
+    }
+
+    if (leftVideo?.error) {
+      this.showError("This video format couldn't play directly. Try turning ON Hardware Transcode.");
+      this.isLocalStreamAFile = false;
+      return;
+    }
+
     const captureStreamFn =
       (leftVideo as any)?.captureStream ||
       (leftVideo as any)?.mozCaptureStream;
     if (captureStreamFn) {
-      this.localStreamToPublish = captureStreamFn.call(leftVideo);
+      let captured: MediaStream;
+      try {
+        captured = captureStreamFn.call(leftVideo, 30);
+      } catch {
+        captured = captureStreamFn.call(leftVideo);
+      }
+      this.localStreamToPublish = captured;
+      // Forward any tracks added slightly after initial capture (e.g. audio track)
+      captured.addEventListener("addtrack", (ev: MediaStreamTrackEvent) => {
+        Object.values(this.publisherConns).forEach((pc) => {
+          if (pc.signalingState === "closed") return;
+          const alreadyAdded = pc.getSenders().some((s) => s.track === ev.track);
+          if (!alreadyAdded) {
+            try {
+              pc.addTrack(ev.track, captured);
+              this.boostVideoSenderQuality(pc);
+            } catch { }
+          }
+        });
+      });
+
+      // When a local video finishes and is replayed, captureStream tracks may have entered
+      // readyState === "ended". Re-capture and replaceTrack on active WebRTC senders.
+      if ((this as any)._fileShareRefreshHandler && leftVideo) {
+        leftVideo.removeEventListener("playing", (this as any)._fileShareRefreshHandler);
+        leftVideo.removeEventListener("seeked", (this as any)._fileShareRefreshHandler);
+      }
+      const refreshFileShareTracks = () => {
+        if (!this.isLocalStreamAFile || !leftVideo) return;
+        const hasEndedTrack = this.localStreamToPublish
+          ?.getTracks()
+          .some((t) => t.readyState === "ended");
+        if (!hasEndedTrack) return;
+        try {
+          let freshStream: MediaStream;
+          try {
+            freshStream = captureStreamFn.call(leftVideo, 30);
+          } catch {
+            freshStream = captureStreamFn.call(leftVideo);
+          }
+          if (!freshStream.getTracks().some((t) => t.readyState === "live")) {
+            return;
+          }
+          this.localStreamToPublish = freshStream;
+          Object.values(this.publisherConns).forEach((pc) => {
+            if (pc.signalingState === "closed") return;
+            pc.getSenders().forEach((sender) => {
+              const kind = sender.track?.kind;
+              if (!kind) return;
+              const replacement = freshStream
+                .getTracks()
+                .find((t) => t.kind === kind && t.readyState === "live");
+              if (replacement) {
+                sender.replaceTrack(replacement).then(() => {
+                  this.boostVideoSenderQuality(pc);
+                }).catch(() => { });
+              }
+            });
+          });
+        } catch { }
+      };
+      (this as any)._fileShareRefreshHandler = refreshFileShareTracks;
+      leftVideo?.addEventListener("playing", refreshFileShareTracks);
+      leftVideo?.addEventListener("seeked", refreshFileShareTracks);
     }
     this.isLocalStreamAFile = true;
     if (this.localStreamToPublish) {
-      this.socket.emit("CMD:joinScreenShare", {
-        file: true,
-        mediasoup: useMediaSoup,
-      });
+      const emitJoinShare = () => {
+        this.socket.emit("CMD:joinScreenShare", {
+          file: true,
+          mediasoup: useMediaSoup,
+        });
+      };
+      if (this.socket?.connected) {
+        emitJoinShare();
+      } else if (this.socket) {
+        this.socket.once("connect", emitJoinShare);
+        try {
+          this.socket.connect();
+        } catch (e) {
+          console.warn("[App] File share socket reconnect warning:", e);
+        }
+      }
     } else {
       this.setState({
         errorMessage:
@@ -2037,7 +3220,7 @@ export class App extends React.Component<AppProps, AppState> {
         leftVideo.srcObject = stream;
         leftVideo.playsInline = true;
         leftVideo.muted = true;
-        leftVideo.play().catch(() => {});
+        leftVideo.play().catch(() => { });
         this.setLoadingFalse();
       }
       this.socket.emit("CMD:joinScreenShare", {
@@ -2412,6 +3595,12 @@ export class App extends React.Component<AppProps, AppState> {
 
   stopPublishingLocalStream = async () => {
     this.stopConvert();
+    const leftVideo = this.HTMLInterface.getVideoEl();
+    if (leftVideo && (this as any)._fileShareRefreshHandler) {
+      leftVideo.removeEventListener("playing", (this as any)._fileShareRefreshHandler);
+      leftVideo.removeEventListener("seeked", (this as any)._fileShareRefreshHandler);
+      (this as any)._fileShareRefreshHandler = null;
+    }
     if (this.localStreamToPublish) {
       this.socket.emit("CMD:leaveScreenShare");
       // We don't actually need to unmute if it's a fileshare but this is fine
@@ -2441,6 +3630,60 @@ export class App extends React.Component<AppProps, AppState> {
     }
   };
 
+  boostVideoSdpBitrate = (sdp: string): string => {
+    if (!sdp) return sdp;
+    // Set b=AS:6000 under m=video if not already present, and raise start/max bitrate hints
+    const lines = sdp.split("\r\n");
+    const out: string[] = [];
+    let inVideo = false;
+    let hasBLine = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (line.startsWith("m=video ")) {
+        inVideo = true;
+        hasBLine = false;
+      } else if (line.startsWith("m=")) {
+        inVideo = false;
+      }
+      if (inVideo && line.startsWith("b=AS:")) {
+        hasBLine = true;
+        out.push("b=AS:6000");
+        continue;
+      }
+      out.push(line);
+      if (inVideo && line.startsWith("c=IN ") && !hasBLine) {
+        out.push("b=AS:6000");
+        hasBLine = true;
+      }
+    }
+    return out.join("\r\n");
+  };
+
+  boostVideoSenderQuality = async (pc: RTCPeerConnection) => {
+    try {
+      const senders = pc.getSenders();
+      for (const sender of senders) {
+        if (sender.track?.kind !== "video") continue;
+        try {
+          if ("contentHint" in sender.track) {
+            sender.track.contentHint = "motion";
+          }
+        } catch { }
+        try {
+          const params = sender.getParameters();
+          if (!params.encodings || params.encodings.length === 0) {
+            params.encodings = [{}];
+          }
+          params.degradationPreference = "maintain-resolution";
+          params.encodings[0].maxBitrate = 6_000_000;
+          params.encodings[0].maxFramerate = 30;
+          params.encodings[0].scaleResolutionDownBy = 1;
+          await sender.setParameters(params);
+        } catch { }
+      }
+    } catch { }
+  };
+
   setupRTCConnections = async () => {
     if (!this.playingScreenShare() && !this.playingFileShare()) {
       return;
@@ -2448,8 +3691,8 @@ export class App extends React.Component<AppProps, AppState> {
     const sharer = this.state.participants.find((p) => p.isScreenShare);
     const selfId = getOrCreateClientId();
     const localTrack = this.localStreamToPublish?.getVideoTracks()[0];
-    if (localTrack && !localTrack.onended) {
-      // Stop sharing if the local stream stops
+    if (localTrack && !localTrack.onended && !this.isLocalStreamAFile) {
+      // Stop screen sharing if the OS/browser "Stop sharing" button ends the track
       localTrack.onended = () => this.stopPublishingLocalStream();
     }
     if (this.state.roomMedia.includes("@")) {
@@ -2480,7 +3723,7 @@ export class App extends React.Component<AppProps, AppState> {
           leftVideo.srcObject = this.localStreamToPublish;
           leftVideo.playsInline = true;
           leftVideo.muted = true;
-          leftVideo.play().catch(() => {});
+          leftVideo.play().catch(() => { });
           this.setLoadingFalse();
         }
       }
@@ -2511,24 +3754,36 @@ export class App extends React.Component<AppProps, AppState> {
               this.sendSignalSS(id, { ice: event.candidate }, true);
             }
           };
+          let makingOffer = false;
+          const createAndSendOffer = async () => {
+            if (makingOffer) return;
+            try {
+              if (pc.signalingState === "closed") return;
+              makingOffer = true;
+              const offer = await pc.createOffer();
+              if (offer.sdp) {
+                offer.sdp = this.boostVideoSdpBitrate(offer.sdp);
+              }
+              if (pc.signalingState !== "stable") return;
+              await pc.setLocalDescription(offer);
+              this.sendSignalSS(id, { sdp: pc.localDescription }, true);
+            } catch (err) {
+              console.warn("Failed to create offer for peer:", id, err);
+            } finally {
+              makingOffer = false;
+            }
+          };
+          pc.onnegotiationneeded = createAndSendOffer;
           this.localStreamToPublish?.getTracks().forEach((track) => {
             if (this.localStreamToPublish != null) {
               pc.addTrack(track, this.localStreamToPublish);
             }
           });
-          const createAndSendOffer = async () => {
-            try {
-              if (pc.signalingState === "closed") return;
-              const offer = await pc.createOffer();
-              await pc.setLocalDescription(offer);
-              this.sendSignalSS(id, { sdp: pc.localDescription }, true);
-            } catch (err) {
-              console.warn("Failed to create offer for peer:", id, err);
-            }
-          };
-          pc.onnegotiationneeded = createAndSendOffer;
-          // Trigger offer creation immediately to ensure delivery
-          createAndSendOffer();
+          this.boostVideoSenderQuality(pc);
+          // Trigger offer creation if tracks were already present and negotiation didn't auto-fire
+          if ((this.localStreamToPublish?.getTracks().length ?? 0) > 0) {
+            createAndSendOffer();
+          }
         }
       });
     }
@@ -2547,18 +3802,24 @@ export class App extends React.Component<AppProps, AppState> {
         // Mount the stream from sharer
         const leftVideo = this.HTMLInterface.getVideoEl();
         if (leftVideo) {
-          leftVideo.removeAttribute("src");
-          leftVideo.src = "";
           const stream = (event.streams && event.streams[0]) ? event.streams[0] : new MediaStream([event.track]);
-          leftVideo.srcObject = stream;
-          leftVideo.playsInline = true;
-          // Auto-mute initially to satisfy browser autoplay requirements, then unmute
-          leftVideo.muted = true;
-          leftVideo.play().then(() => {
-            leftVideo.muted = false;
-          }).catch((err) => {
-            console.warn("Autoplay with sound failed, staying muted:", err);
-          });
+          if (leftVideo.srcObject !== stream) {
+            leftVideo.removeAttribute("src");
+            leftVideo.src = "";
+            leftVideo.srcObject = stream;
+            leftVideo.playsInline = true;
+            // Auto-mute initially to satisfy browser autoplay requirements, then unmute
+            leftVideo.muted = true;
+            leftVideo.play().then(() => {
+              leftVideo.muted = false;
+              if (leftVideo.paused) {
+                leftVideo.muted = true;
+                leftVideo.play().catch(() => { });
+              }
+            }).catch((err) => {
+              console.warn("Autoplay with sound failed, staying muted:", err);
+            });
+          }
           this.setLoadingFalse();
           this.setState({ nonPlayableMedia: false });
         }
@@ -2607,8 +3868,8 @@ export class App extends React.Component<AppProps, AppState> {
       this.movieStartAt > 0
         ? this.movieStartAt
         : typeof this.state.roomVideoTS === "number" && this.state.roomVideoTS > 5
-        ? this.state.roomVideoTS
-        : undefined;
+          ? this.state.roomVideoTS
+          : undefined;
     return buildMovieEmbedUrl(info, startAt);
   };
 
@@ -2627,7 +3888,7 @@ export class App extends React.Component<AppProps, AppState> {
       if (typeof data === "string") {
         try {
           data = JSON.parse(data);
-        } catch {}
+        } catch { }
       }
       if (!data || typeof data !== "object") return;
 
@@ -2636,15 +3897,15 @@ export class App extends React.Component<AppProps, AppState> {
         typeof data.currentTime === "number"
           ? data.currentTime
           : typeof data.data?.currentTime === "number"
-          ? data.data.currentTime
-          : undefined;
+            ? data.data.currentTime
+            : undefined;
 
       const dur =
         typeof data.duration === "number"
           ? data.duration
           : typeof data.data?.duration === "number"
-          ? data.data.duration
-          : undefined;
+            ? data.data.duration
+            : undefined;
 
       if (typeof dur === "number" && dur > 0) {
         this.MovieInterface.duration = dur;
@@ -2677,7 +3938,7 @@ export class App extends React.Component<AppProps, AppState> {
           this.socket.emit("CMD:seek", curTime);
         }
       }
-    } catch {}
+    } catch { }
   };
 
   openMovieModal = () => {
@@ -2705,7 +3966,7 @@ export class App extends React.Component<AppProps, AppState> {
         this.roomSetMedia(text);
         return;
       }
-    } catch {}
+    } catch { }
     focusSearch();
   };
 
@@ -2805,14 +4066,20 @@ export class App extends React.Component<AppProps, AppState> {
         }
         try {
           await this.Player().playVideo();
+          if (this.state.autoplayBlocked) {
+            this.setState({ autoplayBlocked: false });
+          }
         } catch (e: any) {
           console.warn("playVideo notice:", e?.name, e?.message);
           if (e?.name === "NotAllowedError") {
-            // Autoplay with sound was blocked by browser policy; mute and retry playback
+            // Autoplay with sound was blocked by browser policy; mute and retry, and offer 1-tap unmute/sync
             this.localSetMute(true);
+            this.setState({ autoplayBlocked: true });
             try {
               await this.Player().playVideo();
-            } catch {}
+            } catch {
+              this.setState({ autoplayBlocked: true });
+            }
           }
         }
         // On Android Chrome, WebRTC shifts audio to earpiece — force back to
@@ -2821,7 +4088,7 @@ export class App extends React.Component<AppProps, AppState> {
         const video = this.HTMLInterface.getVideoEl();
         if (video) {
           import("../VideoChat/SpeakerHelper").then(({ ensureLoudspeaker }) =>
-            ensureLoudspeaker(video).catch(() => {}),
+            ensureLoudspeaker(video).catch(() => { }),
           );
         }
       },
@@ -2868,17 +4135,18 @@ export class App extends React.Component<AppProps, AppState> {
       return;
     }
     const shouldPlay = this.Player().shouldPlay();
+    const curTime = this.Player().getCurrentTime();
     if (shouldPlay) {
-      this.socket.emit("CMD:play");
+      this.socket.emit("CMD:play", { time: curTime });
       this.localPlay();
     } else {
-      this.socket.emit("CMD:pause");
+      this.socket.emit("CMD:pause", { time: curTime });
       this.localPause();
       if (this.state.roomMedia && this.state.roomId) {
         this.savePlaybackTime(
           this.state.roomId,
           this.state.roomMedia,
-          this.Player().getCurrentTime(),
+          curTime,
           true,
         );
       }
@@ -2893,21 +4161,39 @@ export class App extends React.Component<AppProps, AppState> {
     let target = time;
     target = Math.max(target, 0);
 
-    // For remuxed streams (MKV -> MP4 with format=mp4), we need to reload the stream with ?ss= parameter
-    // since the remuxed stream has Accept-Ranges: none
-    const isRemuxed = this.state.roomMedia && this.state.roomMedia.includes("format=mp4");
-    if (isRemuxed) {
-      // Reload the stream with ?ss= parameter
-      const currentMedia = this.state.roomMedia;
-      const separator = currentMedia.includes("?") ? "&" : "?";
-      const newStreamUrl = `${currentMedia}${separator}ss=${target}`;
+    // For remuxed streams (MKV -> MP4 with format=mp4 or server-remuxed containers),
+    // seek directly in-memory when the target is already buffered/seekable; only reload
+    // the stream with ?ss= when jumping outside the currently buffered range.
+    const isRemuxed =
+      this.state.roomMedia &&
+      (this.state.roomMedia.includes("format=mp4") || this.streamIsRemuxed);
+    let canSeekInMemory = false;
+    if (isRemuxed && !this.transcoder) {
+      const videoEl = this.HTMLInterface.getVideoEl();
+      const streamOffset = this.HTMLInterface.getStreamOffset();
+      const relTarget = target - streamOffset;
+      try {
+        if (videoEl && videoEl.seekable && videoEl.seekable.length > 0) {
+          const seekableEnd = videoEl.seekable.end(videoEl.seekable.length - 1);
+          if (relTarget >= 0 && relTarget <= seekableEnd - 1) {
+            canSeekInMemory = true;
+          }
+        }
+      } catch { }
+    }
+    if (isRemuxed && !canSeekInMemory) {
+      const baseMedia = this.state.roomMedia
+        .replace(/([?&])ss=[\d.]+&?/g, "$1")
+        .replace(/[?&]$/, "");
+      const separator = baseMedia.includes("?") ? "&" : "?";
+      const newStreamUrl = `${baseMedia}${separator}ss=${Math.floor(target)}`;
 
       // Emit CMD:host to server, which will broadcast REC:host to all clients
       // The REC:host handler will reload the stream with the new ss parameter
       this.socket.emit("CMD:host", newStreamUrl);
       // Don't call localSeek here - REC:host handler will handle seeking after reload
     } else {
-      // Normal seek for non-remuxed streams
+      // Direct seek (native stream or already-buffered range of remuxed stream)
       this.Player().seekVideo(target);
       const seekId = this.generateSeekId();
       this.lastSentSeekId = seekId;
@@ -2945,12 +4231,14 @@ export class App extends React.Component<AppProps, AppState> {
     if (!fs) {
       try {
         (window.screen.orientation as any)?.unlock?.();
-      } catch (_) {}
+      } catch (_) { }
       if (window.history.state?.wp_fullscreen) {
         window.history.back();
       }
     }
     this.setState({ fullScreen: fs });
+    // Keep the device orientation in sync when fullscreen ends from outside.
+    this.nativeFullscreenOrientation(fs);
     setTimeout(() => this.chatRef.current?.scrollToBottom(), 100);
   };
 
@@ -2973,25 +4261,139 @@ export class App extends React.Component<AppProps, AppState> {
     }
   };
 
-  handlePopState = () => {
-    if (this.state.fullScreen) {
-      this.exitFullScreen(false);
+  isChatActuallyVisible = (): boolean => {
+    if (this.state.fullScreen) return false;
+    if (this.state.isMobileView) {
+      const isLand =
+        typeof window !== "undefined"
+          ? window.innerWidth > window.innerHeight
+          : this.state.isLandscape;
+      if (isLand) return false;
+      return this.state.currentTab === "chat";
+    }
+    return Boolean(
+      this.state.showChatColumn &&
+      (this.state.desktopSidebarTab ?? "chat") === "chat",
+    );
+  };
+
+  ignoreNextPopState = false;
+
+  ensureRoomHistoryGuard = () => {
+    if (
+      typeof window !== "undefined" &&
+      !window.history.state?.wp_room_guard &&
+      !window.history.state?.wp_fullscreen
+    ) {
+      try {
+        window.history.pushState({ wp_room_guard: true }, "");
+      } catch (_) { }
     }
   };
 
+  handleNativeBackExitFullscreen = () => {
+    if (this.state.fullScreen) {
+      this.exitFullScreen(true);
+    }
+  };
+
+  /**
+   * Layered Back handler inside an active WatchParty room.
+   * Steps back inside Movie Finder / drawers / modals / tabs before
+   * preventing accidental room exit on mobile back / gesture swipe.
+   */
+  handleRoomBackPress = (): "handled" | "stay-in-room" => {
+    if (this.state.fullScreen) {
+      this.exitFullScreen(true);
+      return "handled";
+    }
+
+    const backEvent = new CustomEvent("dipkri-back", { cancelable: true });
+    window.dispatchEvent(backEvent);
+    if (backEvent.defaultPrevented) {
+      return "handled";
+    }
+
+    if (this.state.isEndPartyModalOpen) {
+      this.setState({ isEndPartyModalOpen: false });
+      return "handled";
+    }
+    if (this.state.isAppDownloadModalOpen) {
+      this.setState({ isAppDownloadModalOpen: false });
+      return "handled";
+    }
+    if (this.state.isSubtitleModalOpen) {
+      this.setState({ isSubtitleModalOpen: false });
+      return "handled";
+    }
+    if (this.state.isFileShareModalOpen) {
+      this.setState({ isFileShareModalOpen: false });
+      return "handled";
+    }
+    if (this.state.isScreenShareModalOpen) {
+      this.setState({ isScreenShareModalOpen: false });
+      return "handled";
+    }
+    if (this.state.isMultiSelectModalOpen) {
+      this.setState({ isMultiSelectModalOpen: false });
+      return "handled";
+    }
+    if (this.state.settingsModalOpen) {
+      this.setState({ settingsModalOpen: false });
+      return "handled";
+    }
+
+    if (this.state.isMobileView && !this.state.isLandscape && this.state.currentTab !== "chat") {
+      this.setState({ currentTab: "chat", unreadCount: 0 });
+      this.socket?.emit("CMD:chatSeen");
+      setTimeout(() => this.chatRef.current?.scrollToBottom(), 80);
+      return "handled";
+    }
+
+    const activeTag = document.activeElement?.tagName;
+    if (this.state.isKeyboardOpen || this.state.isTyping || activeTag === "INPUT" || activeTag === "TEXTAREA") {
+      try {
+        (document.activeElement as HTMLElement)?.blur?.();
+      } catch { }
+      this.setState({ isKeyboardOpen: false, isTyping: false });
+      return "handled";
+    }
+
+    return "stay-in-room";
+  };
+
+  handlePopState = (e?: PopStateEvent) => {
+    if (this.ignoreNextPopState) {
+      this.ignoreNextPopState = false;
+      return;
+    }
+    if (this.state.fullScreen) {
+      this.exitFullScreen(false);
+      return;
+    }
+    if (!e?.state?.wp_room_guard) {
+      try {
+        window.history.pushState({ wp_room_guard: true }, "");
+      } catch (_) { }
+    }
+    this.handleRoomBackPress();
+  };
+
   exitFullScreen = (handleHistory: boolean = true) => {
+    this.nativeFullscreenOrientation(false);
     try {
       if (document.fullscreenElement || (document as any).webkitFullscreenElement) {
         const exit =
           document.exitFullscreen?.bind(document) ||
           (document as any).webkitExitFullscreen?.bind(document);
-        exit?.()?.catch(() => {});
+        exit?.()?.catch(() => { });
       }
-    } catch (_) {}
+    } catch (_) { }
     try {
       (window.screen.orientation as any)?.unlock?.();
-    } catch (_) {}
+    } catch (_) { }
     if (handleHistory && window.history.state?.wp_fullscreen) {
+      this.ignoreNextPopState = true;
       window.history.back();
     }
     this.setState({ fullScreen: false });
@@ -3002,23 +4404,32 @@ export class App extends React.Component<AppProps, AppState> {
     const container = bVideoOnly ? (videoParent || document.body) : document.body;
 
     this.setState({ fullScreen: true });
+    this.nativeFullscreenOrientation(true);
 
     if (this.state.isMobileView) {
       try {
         window.history.pushState({ wp_fullscreen: true }, "");
-      } catch (_) {}
+      } catch (_) { }
       try {
-        (window.screen.orientation as any)?.lock?.("landscape").catch(() => {});
-      } catch (_) {}
+        (window.screen.orientation as any)?.lock?.("landscape").catch(() => { });
+      } catch (_) { }
     }
 
     try {
       const req =
         (container as any).requestFullscreen?.bind(container) ||
         (container as any).webkitRequestFullscreen?.bind(container);
-      req?.()?.catch((err: any) => {
-        console.warn("Fullscreen request handled with CSS fallback:", err);
-      });
+      Promise.resolve(req?.())
+        .then(() => {
+          if (this.state.isMobileView) {
+            try {
+              (window.screen.orientation as any)?.lock?.("landscape").catch(() => { });
+            } catch (_) { }
+          }
+        })
+        .catch((err: any) => {
+          console.warn("Fullscreen request handled with CSS fallback:", err);
+        });
     } catch (err) {
       console.warn("enterFullScreen threw:", err);
     }
@@ -3048,23 +4459,55 @@ export class App extends React.Component<AppProps, AppState> {
   };
 
   executeTerminateRoom = () => {
-    this.setState({ isEndPartyModalOpen: false });
+    (window as any).__dipkriLeavingRoom = true;
+    const watchSeconds = Math.max(
+      1,
+      Math.round((Date.now() - this.sessionStartedAt) / 1000),
+    );
+    let topEmoji = "🔥";
+    let topCount = 0;
+    Object.entries(this.sessionReactionCounts).forEach(([emoji, cnt]) => {
+      if (cnt > topCount) {
+        topCount = cnt;
+        topEmoji = emoji;
+      }
+    });
+    const recapData = {
+      title: this.getMediaDisplayName(this.state.roomMedia) || "Watch Party",
+      watchSeconds,
+      topEmoji: topCount > 0 ? topEmoji : "—",
+      reactionCount: this.sessionReactionTotal,
+      hotMomentsCount: this.state.hotMoments.length,
+      participantsCount: Math.max(
+        this.sessionMaxParticipants,
+        this.state.participants.length,
+        1,
+      ),
+    };
+    this.setState({
+      isEndPartyModalOpen: false,
+      isRecapModalOpen: true,
+      recapCopied: false,
+      recapData,
+    });
+    this.getActiveVideoChat()?.stopWebRTC();
+    this.nativeFullscreenOrientation(false);
+    this.nativeResetCache();
     const cleanId = this.state.roomId?.replace(/^\//, "");
     try {
-      fetch("/terminateRoom", {
+      fetch(`${serverPath}/terminateRoom`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           roomId: cleanId,
           hostToken: cleanId ? localStorage.getItem(`wp_host_${cleanId}`) || "" : "",
         }),
-      }).catch(() => {});
+      }).catch(() => { });
       desktopRoomEnd(cleanId);
       localStorage.removeItem("wp_last_room");
       localStorage.removeItem("wp_active_party");
       if (cleanId) localStorage.removeItem(`wp_playback_${cleanId}`);
-    } catch {}
-    window.location.assign("/");
+    } catch { }
   };
 
   canStreamTorrent = (): boolean => {
@@ -3080,7 +4523,27 @@ export class App extends React.Component<AppProps, AppState> {
       this.setState({ isAppDownloadModalOpen: true });
       return;
     }
+    // New media: the previous torrent's chunks are dead weight on the device.
+    this.nativeResetCache();
     this.socket.emit("CMD:host", resolved);
+  };
+
+  /** APK shell only: drop downloaded torrent chunks so the cache stays small. */
+  nativeResetCache = () => {
+    try {
+      (window as any).dipkriAndroid?.clearCache?.();
+    } catch (e) {
+      // web build: nothing to clean
+    }
+  };
+
+  /** APK shell only: fullscreen really rotates the phone, like a video app. */
+  nativeFullscreenOrientation = (fullscreen: boolean) => {
+    try {
+      (window as any).dipkriAndroid?.setFullscreenOrientation?.(fullscreen);
+    } catch (e) {
+      // web build: orientation is the browser's business
+    }
   };
 
   setConvertEnabled = (convertEnabled: boolean) => {
@@ -3175,13 +4638,13 @@ export class App extends React.Component<AppProps, AppState> {
       try {
         let name = decodeURIComponent(dnMatch[1].replace(/\+/g, " "));
         if (name.includes("%")) {
-          try { name = decodeURIComponent(name); } catch {}
+          try { name = decodeURIComponent(name); } catch { }
         }
         if (/s\d+e\d+/i.test(name)) {
           return `📺 ${name}`;
         }
         return `🎬 ${name}`;
-      } catch {}
+      } catch { }
     }
     if (isMagnet(input)) {
       const magnetParsed = new URLSearchParams(input.replace(/^magnet:\?/, ""));
@@ -3206,7 +4669,7 @@ export class App extends React.Component<AppProps, AppState> {
         if (dn) {
           return decodeURIComponent(dn.replace(/\+/g, " ")) + (index != null ? ` (file ${index})` : "");
         }
-      } catch {}
+      } catch { }
     }
     if (input.includes("/proxy")) {
       const urlParsed = new URLSearchParams(input);
@@ -3222,7 +4685,41 @@ export class App extends React.Component<AppProps, AppState> {
     this.setState({ loading: false });
   };
 
+  getLeaderId = (): string | undefined => {
+    if (
+      this.state.controller &&
+      Number.isFinite(this.state.tsMap[this.state.controller])
+    ) {
+      return this.state.controller;
+    }
+    if (
+      this.state.hostClientId &&
+      Number.isFinite(this.state.tsMap[this.state.hostClientId])
+    ) {
+      return this.state.hostClientId;
+    }
+    const sharer = this.state.participants.find(
+      (p) => p.isScreenShare && Number.isFinite(this.state.tsMap[p.id]),
+    );
+    if (sharer) {
+      return sharer.id;
+    }
+    if (this.state.participants.length <= 2) {
+      const hostParticipant = this.state.participants.find((p) =>
+        Number.isFinite(this.state.tsMap[p.id]),
+      );
+      if (hostParticipant) {
+        return hostParticipant.id;
+      }
+    }
+    return undefined;
+  };
+
   getLeaderTime = () => {
+    const leaderId = this.getLeaderId();
+    if (leaderId && Number.isFinite(this.state.tsMap[leaderId])) {
+      return this.state.tsMap[leaderId];
+    }
     const values = Object.values(this.state.tsMap).filter(Number.isFinite);
     if (!values.length) {
       if (
@@ -3318,7 +4815,7 @@ export class App extends React.Component<AppProps, AppState> {
         this.localSeek();
       }
     };
-    const controls = (
+    const controls = this.state.isNativePip ? null : (
       <Controls
         key={this.state.roomMedia || "controls"}
         video={this.state.roomMedia}
@@ -3389,25 +4886,47 @@ export class App extends React.Component<AppProps, AppState> {
         total={this.state.total}
         speed={this.state.speed}
         connections={this.state.connections}
+        downloadPercent={this.getDownloadPercent()}
+        bufferedSeconds={this.getPlayerBufferStats().bufferedSeconds}
+        serverPercent={this.getServerDownloadPercent()}
         convertProgress={this.state.convertProgress}
         isMovie={this.isAnyMovie()}
         movieServer={parseMovieUrl(this.state.roomMedia)?.server || "vidlink"}
+        hotMoments={this.state.hotMoments}
+        onStartIntermission={(dur) =>
+          this.socket?.emit("CMD:intermission", {
+            action: "start",
+            durationSec: dur,
+          })
+        }
         onSelectMovieServer={this.switchMovieServer}
         onOpenMovieModal={this.openMovieModal}
+        onScreenLockChange={(locked) => this.setState({ isScreenLocked: locked })}
       />
     );
     const renderPlayerBox = (isMobileLayout: boolean) => (
       <div
-        className={`${styles.playerContainer} ${
-          this.state.fullScreen ? styles.playerContainerFullscreen : ""
-        }`}
+        className={`${styles.playerContainer} ${this.state.fullScreen ? styles.playerContainerFullscreen : ""
+          }`}
         id="leftVideoParent"
         style={
-          this.state.fullScreen
-            ? { width: "100vw", height: "100dvh", minHeight: "100dvh", maxHeight: "100dvh", borderRadius: 0 }
-            : isMobileLayout
-            ? { minHeight: "100%", height: "100%", borderRadius: 0 }
-            : undefined
+          this.state.isNativePip
+            ? {
+                position: "fixed",
+                inset: 0,
+                zIndex: 99999,
+                width: "100vw",
+                height: "100dvh",
+                minHeight: "100dvh",
+                maxHeight: "100dvh",
+                borderRadius: 0,
+                background: "#000",
+              }
+            : this.state.fullScreen
+              ? { width: "100vw", height: "100dvh", minHeight: "100dvh", maxHeight: "100dvh", borderRadius: 0 }
+              : isMobileLayout
+                ? { minHeight: "100%", height: "100%", borderRadius: 0 }
+                : undefined
         }
       >
         {(this.state.loading ||
@@ -3426,8 +4945,8 @@ export class App extends React.Component<AppProps, AppState> {
                     {isMovieStream(this.state.roomMedia)
                       ? "Connecting to stream..."
                       : this.playingVBrowser()
-                      ? "Launching virtual browser..."
-                      : "Loading stream..."}
+                        ? "Launching virtual browser..."
+                        : "Loading stream..."}
                   </span>
                 </div>
               )}
@@ -3443,21 +4962,26 @@ export class App extends React.Component<AppProps, AppState> {
                     <Loader size="xs" color="indigo" />
                     <span className={styles.bufferingTitle}>
                       {this.state.total
-                        ? `Loading stream ${this.getDownloadPercent().toFixed(0)}%`
+                        ? `Loading stream ${this.formatDownloadPercent()}%`
                         : "Loading stream…"}
                     </span>
                   </div>
                 )}
-              {this.state.videoDecodeIssue && !this.state.roomPaused && (
-                <div className={styles.bufferingOverlay} style={{ maxWidth: "90%", textAlign: "center" }}>
-                  <Loader size="xs" color="red" />
-                  <span className={styles.bufferingTitle}>Video can't be decoded</span>
-                </div>
-              )}
               {!this.state.loading && !this.state.roomMedia && (
                 <Alert
-                  color="yellow"
+                  color="indigo"
+                  variant="light"
                   title="You're not watching anything!"
+                  styles={{
+                    root: {
+                      background: "rgba(18, 18, 23, 0.92)",
+                      border: "1px solid rgba(99, 102, 241, 0.35)",
+                      backdropFilter: "blur(12px)",
+                    },
+                    title: {
+                      color: "#f4f4f5",
+                    },
+                  }}
                 >
                   <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -3638,63 +5162,128 @@ export class App extends React.Component<AppProps, AppState> {
             )}
           </div>
         )}
-        {false ? (
-          <VBrowser
-            username={clientId}
-            password={this.getVBrowserPass()}
-            hostname={this.getVBrowserHost()}
-            controlling={this.state.controller === clientId}
-            resolution={this.state.vBrowserResolution}
-            quality={this.state.vBrowserQuality}
-            doPlay={this.localPlay}
-            setResolution={(data: string) =>
-              this.setState({ vBrowserResolution: data })
+        <video
+          style={{
+            display: this.usingNative() ? "block" : "none",
+            width: "100%",
+            maxHeight: isMobileLayout ? "100%" : VIDEO_MAX_HEIGHT_CSS,
+          }}
+          id="leftVideo"
+          crossOrigin="anonymous"
+          preload="auto"
+          onPlay={(e) => {
+            this.setLoadingFalse();
+            this.setState({ nonPlayableMedia: false });
+            audioEnhancer.attachToElement(e.currentTarget);
+            const s = getPlayerSettings();
+            if (s.audioBoost) {
+              audioEnhancer.setBoost(s.audioBoost);
             }
-            setQuality={(data: string) => {
-              this.setState({ vBrowserQuality: data });
-            }}
-            isMobile={isMobile()}
-          />
-        ) : (
-          <video
-            style={{
-              display: this.usingNative() ? "block" : "none",
-              width: "100%",
-              maxHeight: isMobileLayout ? "100%" : VIDEO_MAX_HEIGHT_CSS,
-            }}
-            id="leftVideo"
-            crossOrigin="anonymous"
-            preload="auto"
-            onPlay={(e) => {
-              this.setLoadingFalse();
-              this.setState({ nonPlayableMedia: false });
-              audioEnhancer.attachToElement(e.currentTarget);
-              const s = getPlayerSettings();
-              if (s.audioBoost) {
-                audioEnhancer.setBoost(s.audioBoost);
-              }
-            }}
-            onCanPlay={() => {
-              this.setLoadingFalse();
-              this.setState({ nonPlayableMedia: false });
-            }}
-            onPlaying={() => {
-              this.setLoadingFalse();
-              this.setState({ nonPlayableMedia: false });
-            }}
-            onLoadedData={() => {
-              this.setLoadingFalse();
-              this.setState({ nonPlayableMedia: false });
-            }}
-            onLoadedMetadata={() => {
-              this.setLoadingFalse();
-              this.setState({ nonPlayableMedia: false });
-            }}
-            onEnded={(e) => this.onVideoEnded(e.currentTarget.src)}
-            playsInline
-            onClick={this.roomTogglePlay}
-          ></video>
-        )}
+          }}
+          onCanPlay={() => {
+            this.videoDecodeZeroSince = 0;
+            this.setLoadingFalse();
+            this.setState({ nonPlayableMedia: false, videoDecodeIssue: false, codecIssueBanner: null });
+            if (this.bufferingEmitTimer) {
+              clearTimeout(this.bufferingEmitTimer);
+              this.bufferingEmitTimer = undefined;
+            }
+            if (this.stallFallbackTimer) {
+              clearTimeout(this.stallFallbackTimer);
+              this.stallFallbackTimer = undefined;
+            }
+            if (this.isLocalBuffering) {
+              this.isLocalBuffering = false;
+              this.socket?.emit("CMD:buffering", { isBuffering: false });
+            }
+          }}
+          onPlaying={() => {
+            this.videoDecodeZeroSince = 0;
+            this.setLoadingFalse();
+            this.setState({ nonPlayableMedia: false, videoDecodeIssue: false, codecIssueBanner: null });
+            if (this.bufferingEmitTimer) {
+              clearTimeout(this.bufferingEmitTimer);
+              this.bufferingEmitTimer = undefined;
+            }
+            if (this.stallFallbackTimer) {
+              clearTimeout(this.stallFallbackTimer);
+              this.stallFallbackTimer = undefined;
+            }
+            if (this.isLocalBuffering) {
+              this.isLocalBuffering = false;
+              this.socket?.emit("CMD:buffering", { isBuffering: false });
+            }
+          }}
+          onWaiting={() => {
+            if (!this.state.roomMedia || this.state.roomPaused || this.isSwitchingAudioTrack) return;
+            if (!this.bufferingEmitTimer) {
+              this.bufferingEmitTimer = setTimeout(() => {
+                this.bufferingEmitTimer = undefined;
+                const el = this.HTMLInterface.getVideoEl();
+                if (el && !el.paused && !el.seeking && el.readyState < 3 && !this.isLocalBuffering && !this.isSwitchingAudioTrack) {
+                  this.isLocalBuffering = true;
+                  this.socket?.emit("CMD:buffering", {
+                    isBuffering: true,
+                    name: this.state.myName || "Viewer",
+                  });
+                }
+              }, 1500);
+            }
+            if (!this.stallFallbackTimer) {
+              this.stallFallbackTimer = setTimeout(() => {
+                this.stallFallbackTimer = undefined;
+                const el = this.HTMLInterface.getVideoEl();
+                if (el && !el.paused && !el.seeking && el.readyState < 3 && !this.isSwitchingAudioTrack) {
+                  this.setState({
+                    codecIssueBanner: "Stream buffering slowly — check connection or tap to switch stream.",
+                  });
+                }
+              }, 10000);
+            }
+          }}
+          onLoadedData={() => {
+            this.setLoadingFalse();
+            this.setState({ nonPlayableMedia: false });
+          }}
+          onLoadedMetadata={() => {
+            this.setLoadingFalse();
+            this.setState({ nonPlayableMedia: false });
+          }}
+          onEnded={(e) => this.onVideoEnded(e.currentTarget.src)}
+          playsInline
+          onClick={this.roomTogglePlay}
+        ></video>
+        {this.playingFileShare() &&
+          !this.localStreamToPublish &&
+          Boolean(this.state.roomMedia?.includes(clientId)) && (
+            <div className={styles.torrentWebNoticeOverlay}>
+              <div className={styles.torrentWebNoticeBox}>
+                <div style={{ fontSize: 28, marginBottom: 8 }}>📁</div>
+                <h3 style={{ margin: "0 0 8px", color: "#f4f4f5", fontSize: 16 }}>
+                  Local Video Session Ended on Reload
+                </h3>
+                <p style={{ margin: "0 0 16px", color: "#a1a1aa", fontSize: 13, lineHeight: 1.5 }}>
+                  Browsers clear local file access when a page reloads. Re-select your video file to resume sharing.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => this.setState({ isFileShareModalOpen: true })}
+                  style={{
+                    background: "#525DF1",
+                    color: "#ffffff",
+                    border: "none",
+                    borderRadius: 10,
+                    padding: "10px 20px",
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  Re-select Video
+                </button>
+              </div>
+            </div>
+          )}
         {this.state.nonPlayableTorrentWeb && (
           <div className={styles.torrentWebNoticeOverlay}>
             <div className={styles.torrentWebNoticeBox}>
@@ -3764,26 +5353,341 @@ export class App extends React.Component<AppProps, AppState> {
                 (this.state.roomMedia && (isMagnet(this.state.roomMedia) || this.state.roomMedia.includes("torrent=")))
               ) &&
                 getPlayerSettings().showStatsOverlay !== false && (
-                <div className={styles.magnetStatusPill}>
-                  <span>🧲 {this.state.total || this.state.fileProgress > 0 ? `${this.getDownloadPercent().toFixed(0)}%` : "Connecting..."}</span>
-                  {(() => {
-                    const audioStatus = audioEnhancer.getAudioDecodingStatus(this.HTMLInterface.getVideoEl());
-                    if (!audioStatus.hasAudio) return null;
-                    const isDecoded = audioStatus.isDecoded;
-                    const shortStatus = isDecoded
-                      ? (audioStatus.isTranscoding ? `AAC ${audioStatus.decodePercent}%` : 'AAC ✓')
-                      : `AAC ${audioStatus.decodePercent || 0}%`;
-                    return (
-                      <>
-                        <span>•</span>
-                        <span>{shortStatus}</span>
-                      </>
-                    );
-                  })()}
-                </div>
-              )}
+                  <div className={styles.magnetStatusPill}>
+                    <span>
+                      {this.state.total || this.state.fileProgress > 0
+                        ? `🧲 ${this.formatDownloadPercent()}%`
+                        : this.state.convertProgress !== undefined
+                          ? "🧲 Preparing…"
+                          : "🧲 Finding peers…"}
+                    </span>
+                    {(() => {
+                      const audioStatus = audioEnhancer.getAudioDecodingStatus(this.HTMLInterface.getVideoEl());
+                      if (!audioStatus.hasAudio) return null;
+                      const isDecoded = audioStatus.isDecoded;
+                      const shortStatus = isDecoded
+                        ? (audioStatus.isTranscoding ? `AAC ${audioStatus.decodePercent}%` : 'AAC ✓')
+                        : `AAC ${audioStatus.decodePercent || 0}%`;
+                      return (
+                        <>
+                          <span>•</span>
+                          <span>{shortStatus}</span>
+                        </>
+                      );
+                    })()}
+                  </div>
+                )}
             </div>
           )}
+        {this.state.roomMedia &&
+          (this.state.loading || Boolean(this.state.startupStage)) && (
+            <div className={styles.streamStartingChip}>
+              <span className={styles.streamStartingDot} />
+              <span>
+                {this.state.total > 0
+                  ? `Buffering ${this.formatDownloadPercent()}%`
+                  : this.state.startupStage || "Connecting to peers…"}
+              </span>
+            </div>
+          )}
+        {this.state.roomMedia && this.state.videoDecodeIssue && !this.state.roomPaused && (
+          <div
+            style={{
+              position: "absolute",
+              top: 52,
+              left: "50%",
+              transform: "translateX(-50%)",
+              zIndex: 60,
+              background: "#121217",
+              border: "1px solid #ef4444",
+              color: "#FAFAFA",
+              borderRadius: 9999,
+              padding: "6px 14px",
+              fontSize: 12,
+              fontWeight: 600,
+              maxWidth: "calc(100% - 24px)",
+              textAlign: "center",
+            }}
+          >
+            Video codec not supported — switching or try another stream
+          </div>
+        )}
+        {this.state.roomMedia && this.state.bufferingUsers.length > 0 && (
+          <div
+            style={{
+              position: "absolute",
+              top: 14,
+              left: "50%",
+              transform: "translateX(-50%)",
+              zIndex: 60,
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "center",
+              alignItems: "center",
+              gap: 10,
+              maxWidth: "calc(100% - 24px)",
+              background: "#121217",
+              border: "1px solid #202026",
+              color: "#FAFAFA",
+              borderRadius: 9999,
+              padding: "6px 14px",
+              fontSize: 12.5,
+              fontWeight: 500,
+            }}
+          >
+            <span>
+              Waiting for {this.state.bufferingUsers.join(", ")} to buffer…
+            </span>
+            {this.haveLock() && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  this.socket?.emit("CMD:forceResume");
+                }}
+                style={{
+                  background: "#525DF1",
+                  color: "#FAFAFA",
+                  border: "none",
+                  borderRadius: 9999,
+                  padding: "4px 10px",
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Force Resume
+              </button>
+            )}
+          </div>
+        )}
+        {/* U2: Snack / Intermission Break Overlay */}
+        {this.state.roomMedia && this.state.intermission?.active && (
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              zIndex: 75,
+              background: "rgba(9, 9, 11, 0.88)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 20,
+            }}
+          >
+            <div
+              style={{
+                background: "#121217",
+                border: "1px solid #202026",
+                borderRadius: 14,
+                padding: "20px 24px",
+                maxWidth: 380,
+                width: "100%",
+                display: "flex",
+                flexDirection: "column",
+                gap: 14,
+                color: "#FAFAFA",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ fontSize: 15, fontWeight: 700 }}>Snack / Intermission</span>
+                <span
+                  style={{
+                    fontFamily: "monospace",
+                    fontSize: 18,
+                    fontWeight: 700,
+                    color: "#525DF1",
+                  }}
+                >
+                  {`${Math.floor(this.state.intermissionSecondsLeft / 60)}:${String(
+                    this.state.intermissionSecondsLeft % 60,
+                  ).padStart(2, "0")}`}
+                </span>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {this.state.participants.map((p) => {
+                  const ready = this.state.intermission!.readyIds.includes(p.id);
+                  const name = this.state.nameMap[p.id] || "Guest";
+                  return (
+                    <span
+                      key={p.id}
+                      style={{
+                        padding: "3px 9px",
+                        borderRadius: 999,
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        background: ready ? "#525DF1" : "#202026",
+                        color: ready ? "#FAFAFA" : "#A1A1AA",
+                      }}
+                    >
+                      {name} {ready ? "✓" : ""}
+                    </span>
+                  );
+                })}
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                {!this.state.intermission.readyIds.includes(getOrCreateClientId()) && (
+                  <button
+                    type="button"
+                    onClick={() => this.socket?.emit("CMD:intermissionReady")}
+                    style={{
+                      flex: 1,
+                      background: "#525DF1",
+                      color: "#FAFAFA",
+                      border: "none",
+                      borderRadius: 8,
+                      padding: "9px 14px",
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    I'm Back
+                  </button>
+                )}
+                {this.haveLock() && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      this.socket?.emit("CMD:intermission", { action: "resume" })
+                    }
+                    style={{
+                      flex: 1,
+                      background: "#202026",
+                      color: "#FAFAFA",
+                      border: "1px solid #2E2E38",
+                      borderRadius: 8,
+                      padding: "9px 14px",
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Resume Now
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+        {this.state.roomMedia && this.state.resumePrompt && (
+          <div
+            style={{
+              position: "absolute",
+              bottom: 74,
+              right: 16,
+              zIndex: 60,
+            }}
+          >
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                const target = this.state.resumePrompt?.time || 0;
+                this.setState({ resumePrompt: null });
+                if (target > 0) this.localSeek(target);
+              }}
+              style={{
+                background: "#121217",
+                color: "#FAFAFA",
+                border: "1px solid #525DF1",
+                borderRadius: 9999,
+                padding: "8px 14px",
+                fontSize: 12.5,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              Resume from {Math.floor(this.state.resumePrompt.time / 60)}:
+              {String(Math.floor(this.state.resumePrompt.time % 60)).padStart(2, "0")}
+            </button>
+          </div>
+        )}
+        {this.state.roomMedia && this.state.codecIssueBanner && (
+          <div
+            style={{
+              position: "absolute",
+              bottom: 120,
+              left: "50%",
+              transform: "translateX(-50%)",
+              zIndex: 60,
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "center",
+              alignItems: "center",
+              gap: 10,
+              maxWidth: "calc(100% - 24px)",
+              background: "#121217",
+              border: "1px solid #202026",
+              color: "#FAFAFA",
+              borderRadius: 10,
+              padding: "8px 14px",
+              fontSize: 12.5,
+            }}
+          >
+            <span>{this.state.codecIssueBanner}</span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                this.setState({ codecIssueBanner: null });
+                this.openMovieModal();
+              }}
+              style={{
+                background: "#525DF1",
+                color: "#FAFAFA",
+                border: "none",
+                borderRadius: 6,
+                padding: "4px 10px",
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              Switch Stream
+            </button>
+          </div>
+        )}
+        {this.state.roomMedia && this.state.autoplayBlocked && (
+          <div
+            style={{
+              position: "absolute",
+              bottom: 74,
+              left: "50%",
+              transform: "translateX(-50%)",
+              zIndex: 60,
+              pointerEvents: "auto",
+            }}
+          >
+            <button
+              type="button"
+              onClick={async (e) => {
+                e.stopPropagation();
+                this.localSetMute(false);
+                this.setState({ autoplayBlocked: false, isAutoPlayable: true });
+                const leader = this.getLeaderTime();
+                if (leader > 0) {
+                  this.localSeek(leader);
+                }
+                try {
+                  await this.Player().playVideo();
+                } catch { }
+              }}
+              style={{
+                background: "#525DF1",
+                color: "#FAFAFA",
+                border: "1px solid #202026",
+                borderRadius: 9999,
+                padding: "10px 18px",
+                fontSize: 13,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              Tap to Sync &amp; Play
+            </button>
+          </div>
+        )}
         {this.state.roomMedia && controls}
         <LiveCaptions
           paused={this.state.roomPaused}
@@ -3797,9 +5701,10 @@ export class App extends React.Component<AppProps, AppState> {
         />
         <MobileFloatingReactions
           hide={Boolean(this.state.settingsModalOpen)}
+          hideReactions={!this.state.fullScreen && !this.state.isLandscape}
+          isScreenLocked={Boolean(this.state.isScreenLocked)}
           onSendReaction={(emoji: string) => {
             this.socket?.emit("CMD:reaction", emoji);
-            this.socket?.emit("CMD:chat", emoji);
           }}
           incomingReaction={this.state.incomingReaction}
           isBehind={isBehind}
@@ -3846,12 +5751,115 @@ export class App extends React.Component<AppProps, AppState> {
           onClose={this.closeMovieModal}
           onPlay={this.roomSetMedia}
           onQueue={this.roomPlaylistAdd}
+          onAddToRoulette={(title, url) =>
+            this.socket?.emit("CMD:rouletteAdd", { title, url })
+          }
+          roulettePool={this.state.roulettePool}
+          canSpinRoulette={this.haveLock()}
+          onSpinRoulette={() => this.socket?.emit("CMD:rouletteSpin")}
+          onClearRoulette={() => this.socket?.emit("CMD:rouletteClear")}
         />
-        <AppDownloadModal
-          isOpen={this.state.isAppDownloadModalOpen}
-          onClose={() => this.setState({ isAppDownloadModalOpen: false })}
-          mediaTitle={this.state.detectedMediaName || this.state.roomMedia}
-        />
+        {/* U4: Watch Roulette Synchronized Reveal Modal */}
+        <Modal
+          opened={Boolean(this.state.rouletteSpin?.active)}
+          onClose={() => this.setState({ rouletteSpin: null })}
+          title={
+            <span style={{ fontWeight: 700, fontSize: 15, color: "#FAFAFA" }}>
+              🎲 Watch Roulette
+            </span>
+          }
+          centered
+          styles={{
+            content: {
+              backgroundColor: "#121217",
+              color: "#FAFAFA",
+              border: "1px solid #202026",
+              borderRadius: 14,
+            },
+            header: {
+              backgroundColor: "#121217",
+              borderBottom: "1px solid #202026",
+            },
+          }}
+        >
+          {this.state.rouletteSpin && this.state.rouletteSpin.pool.length > 0 && (() => {
+            const rs = this.state.rouletteSpin!;
+            const current = rs.pool[rs.displayIndex] || rs.pool[0];
+            return (
+              <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 6 }}>
+                <div
+                  style={{
+                    background: "#09090B",
+                    border: `1px solid ${rs.spinning ? "#202026" : "#525DF1"}`,
+                    borderRadius: 10,
+                    padding: "16px 14px",
+                    textAlign: "center",
+                  }}
+                >
+                  <div style={{ fontSize: 11.5, color: "#A1A1AA", marginBottom: 4 }}>
+                    {rs.spinning ? "Spinning the wheel…" : "Tonight's Winner"}
+                  </div>
+                  <div style={{ fontSize: 17, fontWeight: 700, color: "#FAFAFA" }}>
+                    {current.title}
+                  </div>
+                  <div style={{ fontSize: 12, color: "#525DF1", marginTop: 4 }}>
+                    Picked by {current.userName}
+                  </div>
+                </div>
+                {!rs.spinning && (
+                  <div style={{ display: "flex", gap: 8 }}>
+                    {this.haveLock() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          this.roomSetMedia(current.url);
+                          this.setState({ rouletteSpin: null });
+                        }}
+                        style={{
+                          flex: 1,
+                          background: "#525DF1",
+                          color: "#FAFAFA",
+                          border: "none",
+                          borderRadius: 8,
+                          padding: "9px 14px",
+                          fontSize: 13,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Play Winner
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => this.setState({ rouletteSpin: null })}
+                      style={{
+                        flex: 1,
+                        background: "#202026",
+                        color: "#FAFAFA",
+                        border: "none",
+                        borderRadius: 8,
+                        padding: "9px 14px",
+                        fontSize: 13,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Close
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </Modal>
+        {!isNativeAndroidShell && (
+          <AppDownloadModal
+            isOpen={this.state.isAppDownloadModalOpen}
+            onClose={() => this.setState({ isAppDownloadModalOpen: false })}
+            mediaTitle={this.state.detectedMediaName || this.state.roomMedia}
+          />
+        )}
         <Modal
           opened={this.state.isEndPartyModalOpen}
           onClose={() => this.setState({ isEndPartyModalOpen: false })}
@@ -3920,6 +5928,125 @@ export class App extends React.Component<AppProps, AppState> {
             </div>
           </div>
         </Modal>
+        {/* U8: Post-Movie Party Recap Card */}
+        <Modal
+          opened={this.state.isRecapModalOpen}
+          onClose={() => window.location.replace("/")}
+          title={
+            <span style={{ fontWeight: 700, fontSize: 16, color: "#FAFAFA" }}>
+              Party Recap
+            </span>
+          }
+          centered
+          styles={{
+            content: {
+              backgroundColor: "#121217",
+              color: "#FAFAFA",
+              border: "1px solid #202026",
+              borderRadius: 14,
+            },
+            header: {
+              backgroundColor: "#121217",
+              borderBottom: "1px solid #202026",
+            },
+          }}
+        >
+          {this.state.recapData && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 6 }}>
+              <div
+                style={{
+                  background: "#09090B",
+                  border: "1px solid #202026",
+                  borderRadius: 10,
+                  padding: "12px 14px",
+                }}
+              >
+                <div style={{ fontSize: 11, color: "#A1A1AA", marginBottom: 2 }}>
+                  Now Watched
+                </div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: "#FAFAFA" }}>
+                  {this.state.recapData.title}
+                </div>
+              </div>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: 8,
+                }}
+              >
+                <div style={{ background: "#09090B", border: "1px solid #202026", borderRadius: 10, padding: "10px 12px" }}>
+                  <div style={{ fontSize: 11, color: "#A1A1AA" }}>Watch Time</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: "#FAFAFA" }}>
+                    {`${Math.floor(this.state.recapData.watchSeconds / 60)}m ${this.state.recapData.watchSeconds % 60
+                      }s`}
+                  </div>
+                </div>
+                <div style={{ background: "#09090B", border: "1px solid #202026", borderRadius: 10, padding: "10px 12px" }}>
+                  <div style={{ fontSize: 11, color: "#A1A1AA" }}>Top Emoji</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: "#FAFAFA" }}>
+                    {this.state.recapData.topEmoji} ({this.state.recapData.reactionCount})
+                  </div>
+                </div>
+                <div style={{ background: "#09090B", border: "1px solid #202026", borderRadius: 10, padding: "10px 12px" }}>
+                  <div style={{ fontSize: 11, color: "#A1A1AA" }}>Hot Moments</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: "#525DF1" }}>
+                    {this.state.recapData.hotMomentsCount}
+                  </div>
+                </div>
+                <div style={{ background: "#09090B", border: "1px solid #202026", borderRadius: 10, padding: "10px 12px" }}>
+                  <div style={{ fontSize: 11, color: "#A1A1AA" }}>Participants</div>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: "#FAFAFA" }}>
+                    {this.state.recapData.participantsCount}
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const r = this.state.recapData!;
+                    const mins = Math.floor(r.watchSeconds / 60);
+                    const secs = r.watchSeconds % 60;
+                    const summary = `Dipkri Party Recap — ${r.title}\nWatch Time: ${mins}m ${secs}s | Top Emoji: ${r.topEmoji} (${r.reactionCount} reactions) | Hot Moments: ${r.hotMomentsCount} | Participants: ${r.participantsCount}`;
+                    navigator.clipboard?.writeText(summary).catch(() => { });
+                    this.setState({ recapCopied: true });
+                  }}
+                  style={{
+                    flex: 1,
+                    background: "#202026",
+                    color: "#FAFAFA",
+                    border: "1px solid #2E2E38",
+                    borderRadius: 8,
+                    padding: "9px 14px",
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {this.state.recapCopied ? "Copied!" : "Copy Summary"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.location.replace("/")}
+                  style={{
+                    flex: 1,
+                    background: "#525DF1",
+                    color: "#FAFAFA",
+                    border: "none",
+                    borderRadius: 8,
+                    padding: "9px 14px",
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          )}
+        </Modal>
         {this.state.state === "starting" && (
           <Overlay className={styles.flexCenter}>
             <Title order={2}>Loading...</Title>
@@ -3955,6 +6082,11 @@ export class App extends React.Component<AppProps, AppState> {
           myName={this.state.myName}
           updateName={this.updateName}
           onTerminate={this.terminateRoom}
+          controlMode={this.state.controlMode}
+          cohosts={this.state.cohosts}
+          participants={this.state.participants}
+          nameMap={this.state.nameMap}
+          isHost={!this.state.owner || this.context.user?.uid === this.state.owner || clientId === this.state.owner}
         />
         {this.state.errorMessage && (
           <Alert
@@ -4087,7 +6219,7 @@ export class App extends React.Component<AppProps, AppState> {
                     onMouseOver={(e) => e.currentTarget.style.background = "rgba(255,255,255,0.2)"}
                     onMouseOut={(e) => e.currentTarget.style.background = "rgba(255,255,255,0.1)"}
                   >
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M23.498 6.186a3.178 3.178 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505a3.178 3.178 0 0 0-2.122 2.136C1.046 5.083.335 8.002.335 12s.712 6.917 1.87 9.813a3.178 3.178 0 0 0 2.122 2.136c1.872.505 9.376.505 9.376.505s7.504 0 9.377-.505a3.178 3.178 0 0 0 2.122-2.136c1.158-2.896.447-5.815-.44-9.838zM12 6.865a4.97 4.97 0 0 1 1.307 3.26c-.23.614-.27 1.29-.27 2.045 0 1.823 1.384 3.432 3.088 3.6V21l5.302-3.204a.917.917 0 0 0 .697-1.406V7.158A3.66 3.66 0 0 0 12 6.865z"/></svg>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M23.498 6.186a3.178 3.178 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505a3.178 3.178 0 0 0-2.122 2.136C1.046 5.083.335 8.002.335 12s.712 6.917 1.87 9.813a3.178 3.178 0 0 0 2.122 2.136c1.872.505 9.376.505 9.376.505s7.504 0 9.377-.505a3.178 3.178 0 0 0 2.122-2.136c1.158-2.896.447-5.815-.44-9.838zM12 6.865a4.97 4.97 0 0 1 1.307 3.26c-.23.614-.27 1.29-.27 2.045 0 1.823 1.384 3.432 3.088 3.6V21l5.302-3.204a.917.917 0 0 0 .697-1.406V7.158A3.66 3.66 0 0 0 12 6.865z" /></svg>
                     Open on YouTube
                   </a>
                 )}
@@ -4114,59 +6246,100 @@ export class App extends React.Component<AppProps, AppState> {
           </div>
         )}
 
-        {/* Reconnection Overlay */}
-        {this.state.isReconnecting && (
-          <div
-            style={{
-              position: "fixed",
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              background: "rgba(9, 10, 15, 0.92)",
-              backdropFilter: "blur(24px)",
-              zIndex: 2000,
-              padding: "24px",
-            }}
-          >
+        {/* Reconnection Indicator: non-blocking compact pill for transient reconnects, modal only on permanent failure */}
+        {this.state.isReconnecting &&
+          (this.state.reconnectReason === "Disconnected from server" ||
+          this.state.reconnectReason === "Reconnection failed. Please refresh the page." ? (
             <div
               style={{
-                maxWidth: "400px",
-                width: "100%",
-                background: "rgba(15, 17, 24, 0.96)",
+                position: "fixed",
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                background: "rgba(9, 10, 15, 0.92)",
                 backdropFilter: "blur(24px)",
-                border: "1px solid rgba(255, 255, 255, 0.14)",
-                borderRadius: "16px",
-                padding: "32px",
-                boxShadow: "0 24px 48px rgba(0, 0, 0, 0.8)",
-                textAlign: "center",
+                zIndex: 2000,
+                padding: "24px",
               }}
             >
-              <div style={{ marginBottom: "16px" }}>
-                <div
+              <div
+                style={{
+                  maxWidth: "400px",
+                  width: "100%",
+                  background: "rgba(15, 17, 24, 0.96)",
+                  backdropFilter: "blur(24px)",
+                  border: "1px solid rgba(255, 255, 255, 0.14)",
+                  borderRadius: "16px",
+                  padding: "32px",
+                  boxShadow: "0 24px 48px rgba(0, 0, 0, 0.8)",
+                  textAlign: "center",
+                }}
+              >
+                <h2 style={{ color: "#F0F0F5", margin: "0 0 8px", fontSize: "20px", fontWeight: 700 }}>
+                  Connection Lost
+                </h2>
+                <p style={{ color: "rgba(240,240,245,0.7)", margin: "0 0 18px", fontSize: "14px", lineHeight: 1.5 }}>
+                  {this.state.reconnectReason}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
                   style={{
-                    width: "48px",
-                    height: "48px",
-                    border: "3px solid rgba(99, 102, 241, 0.3)",
-                    borderTopColor: "#6366f1",
-                    borderRadius: "50%",
-                    animation: "spin 0.8s linear infinite",
-                    margin: "0 auto 16px",
+                    background: "linear-gradient(135deg, #6366f1, #8b5cf6)",
+                    color: "#fff",
+                    border: "none",
+                    borderRadius: "10px",
+                    padding: "10px 22px",
+                    fontSize: "14px",
+                    fontWeight: 700,
+                    cursor: "pointer",
                   }}
-                />
+                >
+                  Reload
+                </button>
               </div>
-              <h2 style={{ color: "#F0F0F5", margin: "0 0 8px", fontSize: "20px", fontWeight: 700 }}>
-                Reconnecting to Party
-              </h2>
-              <p style={{ color: "rgba(240,240,245,0.7)", margin: "0", fontSize: "14px", lineHeight: 1.5 }}>
-                {this.state.reconnectReason || "Connection lost. Attempting to reconnect..."}
-              </p>
             </div>
-          </div>
-        )}
+          ) : (
+            <div
+              style={{
+                position: "fixed",
+                top: "calc(env(safe-area-inset-top, 0px) + 12px)",
+                left: "50%",
+                transform: "translateX(-50%)",
+                zIndex: 2000,
+                pointerEvents: "none",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                padding: "6px 14px",
+                borderRadius: "9999px",
+                background: "rgba(15, 17, 24, 0.88)",
+                border: "1px solid rgba(99, 102, 241, 0.4)",
+                boxShadow: "0 8px 24px rgba(0, 0, 0, 0.45)",
+                backdropFilter: "blur(12px)",
+                color: "#F0F0F5",
+                fontSize: "12px",
+                fontWeight: 600,
+              }}
+            >
+              <span
+                style={{
+                  width: "12px",
+                  height: "12px",
+                  border: "2px solid rgba(99, 102, 241, 0.35)",
+                  borderTopColor: "#6366f1",
+                  borderRadius: "50%",
+                  animation: "spin 0.8s linear infinite",
+                  flexShrink: 0,
+                }}
+              />
+              <span>Reconnecting…</span>
+            </div>
+          ))}
         {this.state.state === "connected" && (
           <>
             <RemoteAudioRenderer participants={this.state.participants} />
@@ -4187,89 +6360,91 @@ export class App extends React.Component<AppProps, AppState> {
         )}
         {this.state.isMobileView ? (
           <div className={styles.mobileAppContainer}>
-            {/* Slim 38px Compact Mobile Header with Room Code & Sync Status */}
+            {/* Slim 38px Compact Mobile Header with Room Code & Sync Status - always visible when not fullscreen */}
             {!this.state.fullScreen && (
-              <header
-                className={`${styles.mobileHeader} ${
-                  this.state.isKeyboardOpen || this.state.isTyping
-                    ? styles.mobileHeaderKeyboardOpen
-                    : ""
-                }`}
-              >
-              <div className={styles.mobileBrand} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <a
-                  href="/"
-                  style={{ display: "flex", alignItems: "center", textDecoration: "none" }}
-                  title="Dypkri Home"
-                >
-                  <img
-                    src="/dypkri-art.png"
-                    alt="Dypkri"
-                    style={{ height: "22px", width: "auto", objectFit: "contain", display: "block" }}
-                  />
-                </a>
-                {this.state.roomId && (
-                  <button
-                    type="button"
-                    className={styles.mobileRoomPill}
-                    onClick={this.copyRoomLink}
-                    title="Tap to copy room link"
+              <header className={styles.mobileHeader}>
+                <div className={styles.mobileBrand} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <a
+                    href="/"
+                    style={{ display: "inline-flex", alignItems: "center", gap: 6, textDecoration: "none", flexShrink: 0 }}
+                    title="Dipkri Home"
                   >
-                    <span>{this.state.copiedLink ? "Copied! ✓" : (this.state.roomTitle || `#${this.state.roomId.replace(/^\//, "")}`)}</span>
-                  </button>
-                )}
-              </div>
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 68 68" width="22" height="22" fill="none">
+                      <path d="M16 10H38C52.5 10 62 20 62 31H10V16C10 12.6863 12.6863 10 16 10Z" fill="#FAFAFA"/>
+                      <rect x="6" y="32.5" width="56" height="3.2" rx="1.6" fill="#F43F5E"/>
+                      <path d="M10 37H62C62 48 52.5 58 38 58H16C12.6863 58 10 55.3137 10 52V37Z" fill="#52525B"/>
+                    </svg>
+                    <span className={styles.mobileBrandText}>dipkri</span>
+                  </a>
+                  {this.state.roomId && (
+                    <button
+                      type="button"
+                      className={styles.mobileRoomPill}
+                      onClick={this.copyRoomLink}
+                      title="Tap to copy room link"
+                    >
+                      <span>{this.state.copiedLink ? "Copied! ✓" : (this.state.roomTitle || `#${this.state.roomId.replace(/^\//, "")}`)}</span>
+                    </button>
+                  )}
+                </div>
 
-              <div className={styles.mobileHeaderActions}>
-                {this.state.roomId && (
-                  <div
-                    className={isBehind ? styles.mobileSyncDotBehind : styles.mobileSyncDot}
-                    onClick={isBehind ? onSyncAction : undefined}
-                    title={isBehind ? "Behind • Tap to sync" : "In Sync"}
-                    style={{ cursor: isBehind ? "pointer" : "default" }}
-                  />
-                )}
-                {this.state.roomLock && (
-                  <span title="Locked by Host" style={{ fontSize: "11px" }}>🔒</span>
-                )}
-                {this.state.participants.length > 0 && (
-                  <div className={styles.mobileViewerBadge} title={`${this.state.participants.length} viewers in room`}>
-                    <span>👥 {this.state.participants.length}</span>
-                  </div>
-                )}
-                {this.state.roomId && (
-                  <button
-                    type="button"
-                    className={styles.mobileShareBtn}
-                    onClick={this.copyRoomLink}
-                    title="Share room link"
-                  >
-                    <span>{this.state.copiedLink ? "✓" : "Share"}</span>
-                  </button>
-                )}
-                {this.state.roomId && (
-                  <button
-                    type="button"
-                    className={styles.mobileTerminateBtn}
-                    onClick={this.terminateRoom}
-                    title="End this watch party"
-                  >
-                    <span>End</span>
-                  </button>
-                )}
-              </div>
-            </header>
+                <div className={styles.mobileHeaderActions}>
+                  {this.state.roomId && (
+                    <div
+                      className={isBehind ? styles.mobileSyncDotBehind : styles.mobileSyncDot}
+                      onClick={isBehind ? onSyncAction : undefined}
+                      title={isBehind ? "Behind • Tap to sync" : "In Sync"}
+                      style={{ cursor: isBehind ? "pointer" : "default" }}
+                    />
+                  )}
+                  {this.state.roomLock && (
+                    <span title="Locked by Host" style={{ display: "inline-flex", alignItems: "center", color: "#A1A1AA" }}>
+                      <WPIconLock size={13} />
+                    </span>
+                  )}
+                  {this.state.participants.length > 0 && (
+                    <div className={styles.mobileViewerBadge} title={`${this.state.participants.length} viewers in room`}>
+                      <WPIconPeople size={13} />
+                      <span>{this.state.participants.length}</span>
+                    </div>
+                  )}
+                  {this.state.roomId && (
+                    <button
+                      type="button"
+                      className={styles.mobileShareBtn}
+                      onClick={this.copyRoomLink}
+                      title="Share room link"
+                    >
+                      <span>{this.state.copiedLink ? "✓" : "Share"}</span>
+                    </button>
+                  )}
+                  {this.state.roomId && (
+                    <button
+                      type="button"
+                      className={styles.mobileTerminateBtn}
+                      onClick={this.terminateRoom}
+                      title="End this watch party"
+                    >
+                      <span>End</span>
+                    </button>
+                  )}
+                </div>
+              </header>
             )}
 
-            {/* Fixed 16:9 Video Player (Top pinned, zero scroll with on-video controls) */}
+            {/* Smart Portrait Video Player (auto-fits video aspect ratio so zero letterbox black bars) */}
             <div
-              className={`${styles.mobileVideoWrapper} ${
-                this.state.fullScreen ? styles.mobileVideoWrapperFullscreen : ""
-              } ${
-                this.state.isKeyboardOpen || this.state.isTyping
-                  ? styles.mobileVideoWrapperKeyboardOpen
-                  : ""
-              }`}
+              className={`${styles.mobileVideoWrapper} ${this.state.fullScreen ? styles.mobileVideoWrapperFullscreen : ""
+                }`}
+              style={
+                !this.state.fullScreen &&
+                !this.state.isLandscape &&
+                !this.state.isKeyboardOpen &&
+                this.state.roomMedia &&
+                this.state.videoAspectRatio
+                  ? { aspectRatio: String(this.state.videoAspectRatio) }
+                  : undefined
+              }
             >
               {renderPlayerBox(true)}
             </div>
@@ -4277,360 +6452,345 @@ export class App extends React.Component<AppProps, AppState> {
             {/* Content Area for Active Tab */}
             {!this.state.fullScreen && (
               <div className={styles.mobileContentArea}>
-              {/* TAB 1: CHAT */}
-              <div
-                style={{
-                  display: this.state.currentTab === "chat" ? "flex" : "none",
-                  flexDirection: "column",
-                  flex: 1,
-                  minHeight: 0,
-                  height: "100%",
-                }}
-              >
-                <Chat
-                  chat={this.state.chat}
-                  nameMap={this.state.nameMap}
-                  pictureMap={this.state.pictureMap}
-                  socket={this.socket}
-                  scrollTimestamp={this.state.scrollTimestamp}
-                  getMediaDisplayName={this.getMediaDisplayName}
-                  isChatDisabled={this.state.isChatDisabled}
-                  owner={this.state.owner}
-                  roomLock={this.state.roomLock}
-                  ref={this.chatRef}
-                  hide={this.state.currentTab !== "chat"}
-                  videoPaused={this.state.roomPaused}
-                  isKeyboardOpen={this.state.isKeyboardOpen || this.state.isTyping}
-                  onKeyboardToggle={(open) => {
-                    this.setState({ isTyping: open, isKeyboardOpen: open });
+                {/* TAB 1: CHAT */}
+                <div
+                  style={{
+                    display: this.state.currentTab === "chat" ? "flex" : "none",
+                    flexDirection: "column",
+                    flex: 1,
+                    minHeight: 0,
+                    height: "100%",
                   }}
-                />
-              </div>
+                >
+                  <Chat
+                    chat={this.state.chat}
+                    nameMap={this.state.nameMap}
+                    pictureMap={this.state.pictureMap}
+                    socket={this.socket}
+                    scrollTimestamp={this.state.scrollTimestamp}
+                    getMediaDisplayName={this.getMediaDisplayName}
+                    isChatDisabled={this.state.isChatDisabled}
+                    owner={this.state.owner}
+                    playlist={this.state.playlist}
+                    onPlayMovie={(url) => this.roomSetMedia(url)}
+                    canControl={this.haveLock()}
+                    roomLock={this.state.roomLock}
+                    ref={this.chatRef}
+                    hide={this.state.currentTab !== "chat"}
+                    videoPaused={this.state.roomPaused}
+                    isKeyboardOpen={this.state.isKeyboardOpen || this.state.isTyping}
+                    onKeyboardToggle={(open) => {
+                      this.setState({ isTyping: open, isKeyboardOpen: open });
+                    }}
+                  />
+                </div>
 
-              {/* TAB 2: MEDIA & QUEUE */}
-              {this.state.currentTab === "media" && (
-                <div className={styles.mobileScrollPanel}>
-                  {/* Card 1: Select Media / Sources */}
-                  <div className={styles.mobileCard}>
-                    <div className={styles.panelSectionTitle}>
-                      <span>Media Source</span>
-                      {isClientTranscodeSupported() && (
-                        <Switch
-                          size="xs"
-                          label="Convert"
-                          checked={this.state.convertEnabled}
-                          onChange={(e) =>
-                            this.setConvertEnabled(e.currentTarget.checked)
-                          }
-                        />
-                      )}
-                    </div>
-                    <ComboBox
-                      roomSetMedia={this.roomSetMedia}
-                      playlistAdd={this.roomPlaylistAdd}
-                      roomMedia={this.state.roomMedia}
-                      getMediaDisplayName={this.getMediaDisplayName}
-                      mediaPath={this.state.mediaPath}
-                      disabled={!this.haveLock()}
-                      onOpenMovieModal={this.openMovieModal}
-                    />
-                    {/* Quick Action Source Cards */}
-                    <div className={styles.quickSourceGrid}>
-                      <button
-                        type="button"
-                        className={`${styles.sourceCardBtn} ${styles.sourceCardScreen}`}
-                        style={{
-                          background: "linear-gradient(135deg, rgba(99, 102, 241, 0.2), rgba(168, 85, 247, 0.2))",
-                          borderColor: "rgba(99, 102, 241, 0.45)",
-                        }}
+                {/* TAB 2: MEDIA & QUEUE */}
+                {this.state.currentTab === "media" && (
+                  <div className={styles.mobileScrollPanel}>
+                    {/* Card 1: Select Media / Sources */}
+                    <div className={styles.mobileCard}>
+                      <div className={styles.panelSectionTitle}>
+                        <span>Media Source</span>
+                        {isClientTranscodeSupported() && (
+                          <Switch
+                            size="xs"
+                            label="Convert"
+                            checked={this.state.convertEnabled}
+                            onChange={(e) =>
+                              this.setConvertEnabled(e.currentTarget.checked)
+                            }
+                          />
+                        )}
+                      </div>
+                      <ComboBox
+                        roomSetMedia={this.roomSetMedia}
+                        playlistAdd={this.roomPlaylistAdd}
+                        roomMedia={this.state.roomMedia}
+                        getMediaDisplayName={this.getMediaDisplayName}
+                        mediaPath={this.state.mediaPath}
                         disabled={!this.haveLock()}
-                        onClick={this.openMovieModal}
-                        title="Browse & stream Movies & Series"
-                      >
-                        <div
-                          className={styles.sourceCardIcon}
-                          style={{
-                            background: "rgba(99, 102, 241, 0.25)",
-                            color: "#a5b4fc",
-                            fontSize: "14px",
-                          }}
-                        >
-                          🎬
-                        </div>
-                        <span className={styles.sourceCardTitle} style={{ color: "#c7d2fe" }}>Movies</span>
-                        <span className={styles.sourceCardSub}>& Series HD</span>
-                      </button>
-                      {!this.localStreamToPublish && !sharer ? (
+                        onOpenMovieModal={this.openMovieModal}
+                      />
+                      {/* Quick Action Source Cards */}
+                      <div className={styles.quickSourceGrid}>
                         <button
                           type="button"
                           className={`${styles.sourceCardBtn} ${styles.sourceCardScreen}`}
                           disabled={!this.haveLock()}
-                          onClick={() => this.startScreenShare(false)}
-                          title="Share screen or browser tab"
+                          onClick={this.openMovieModal}
+                          title="Browse & stream Movies & Series"
                         >
                           <div className={styles.sourceCardIcon}>
-                            <WPIconScreenshare size={18} />
+                            <WPIconMovie size={18} />
                           </div>
-                          <span className={styles.sourceCardTitle}>Screen</span>
-                          <span className={styles.sourceCardSub}>Display/Tab</span>
+                          <span className={styles.sourceCardTitle}>Movies</span>
+                          <span className={styles.sourceCardSub}>& Series HD</span>
                         </button>
-                      ) : this.localStreamToPublish ? (
-                        <button
-                          type="button"
-                          className={`${styles.sourceCardBtn} ${styles.sourceCardStop}`}
-                          onClick={this.stopPublishingLocalStream}
-                          title="Stop sharing your screen"
-                        >
-                          <div className={styles.sourceCardIcon}>
-                            <WPIconClose size={18} />
-                          </div>
-                          <span className={styles.sourceCardTitle} style={{ color: "#f87171" }}>Stop</span>
-                          <span className={styles.sourceCardSub}>Screen</span>
-                        </button>
-                      ) : null}
+                        {!this.localStreamToPublish && !sharer ? (
+                          <button
+                            type="button"
+                            className={`${styles.sourceCardBtn} ${styles.sourceCardScreen}`}
+                            disabled={!this.haveLock()}
+                            onClick={() => this.startScreenShare(false)}
+                            title="Share screen or browser tab"
+                          >
+                            <div className={styles.sourceCardIcon}>
+                              <WPIconScreenshare size={18} />
+                            </div>
+                            <span className={styles.sourceCardTitle}>Screen</span>
+                            <span className={styles.sourceCardSub}>Display/Tab</span>
+                          </button>
+                        ) : this.localStreamToPublish ? (
+                          <button
+                            type="button"
+                            className={`${styles.sourceCardBtn} ${styles.sourceCardStop}`}
+                            onClick={this.stopPublishingLocalStream}
+                            title="Stop sharing your screen"
+                          >
+                            <div className={styles.sourceCardIcon}>
+                              <WPIconClose size={18} />
+                            </div>
+                            <span className={styles.sourceCardTitle} style={{ color: "#f87171" }}>Stop</span>
+                            <span className={styles.sourceCardSub}>Screen</span>
+                          </button>
+                        ) : null}
 
-                      {!this.localStreamToPublish && !sharer && (
+                        {!this.localStreamToPublish && !sharer && (
+                          <button
+                            type="button"
+                            className={`${styles.sourceCardBtn} ${styles.sourceCardFile}`}
+                            disabled={!this.haveLock()}
+                            onClick={() => this.setState({ isFileShareModalOpen: true })}
+                            title="Share local video or audio file"
+                          >
+                            <div className={styles.sourceCardIcon}>
+                              <WPIconFile size={18} />
+                            </div>
+                            <span className={styles.sourceCardTitle}>File Share</span>
+                            <span className={styles.sourceCardSub}>Local Video</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Card 2: Playlist & Queue */}
+                    <div className={styles.mobileCard}>
+                      <div className={styles.panelSectionTitle}>
+                        <span>Up Next & Playlist</span>
+                        <Badge size="sm" variant="filled" color="indigo">
+                          {playlist.length}
+                        </Badge>
+                      </div>
+
+                      <div className={styles.queueAddBox} style={{ marginTop: 8 }}>
+                        <input
+                          type="text"
+                          placeholder="Paste link or magnet..."
+                          className={styles.queueAddInput}
+                          value={this.state.quickQueueUrl}
+                          onChange={(e) => this.setState({ quickQueueUrl: e.target.value })}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && this.state.quickQueueUrl?.trim()) {
+                              this.roomPlaylistAdd(this.state.quickQueueUrl.trim());
+                              this.setState({ quickQueueUrl: "" });
+                            }
+                          }}
+                        />
                         <button
                           type="button"
-                          className={`${styles.sourceCardBtn} ${styles.sourceCardFile}`}
-                          disabled={!this.haveLock()}
-                          onClick={() => this.setState({ isFileShareModalOpen: true })}
-                          title="Share local video or audio file"
+                          className={styles.queueAddBtn}
+                          disabled={!this.state.quickQueueUrl?.trim() || !this.haveLock()}
+                          onClick={() => {
+                            if (this.state.quickQueueUrl?.trim()) {
+                              this.roomPlaylistAdd(this.state.quickQueueUrl.trim());
+                              this.setState({ quickQueueUrl: "" });
+                            }
+                          }}
+                          title="Add to queue"
                         >
-                          <div className={styles.sourceCardIcon}>
-                            <WPIconFile size={18} />
-                          </div>
-                          <span className={styles.sourceCardTitle}>File Share</span>
-                          <span className={styles.sourceCardSub}>Local Video</span>
+                          + Add
                         </button>
+                      </div>
+                      {playlist.length === 0 ? (
+                        <div className={styles.emptyQueueNotice}>
+                          Queue is empty
+                        </div>
+                      ) : (
+                        <div className={styles.queueList}>
+                          {playlist.map((item: PlaylistVideo, index: number) => {
+                            if (Boolean(item.img)) {
+                              item.type = "youtube";
+                            }
+                            return (
+                              <ChatVideoCard
+                                key={index}
+                                video={item}
+                                index={index}
+                                controls
+                                onPlay={this.roomPlaylistPlay}
+                                onPlayNext={(index) => {
+                                  this.roomPlaylistMove(index, 0);
+                                }}
+                                onRemove={(index) => {
+                                  this.roomPlaylistDelete(index);
+                                }}
+                                disabled={!this.haveLock()}
+                              />
+                            );
+                          })}
+                        </div>
                       )}
                     </div>
                   </div>
+                )}
 
-                  {/* Card 2: Playlist & Queue */}
-                  <div className={styles.mobileCard}>
-                    <div className={styles.panelSectionTitle}>
-                      <span>Up Next & Playlist</span>
-                      <Badge size="sm" variant="filled" color="indigo">
-                        {playlist.length}
-                      </Badge>
-                    </div>
-
-                    <div className={styles.queueAddBox} style={{ marginTop: 8 }}>
-                      <input
-                        type="text"
-                        placeholder="Paste link or magnet..."
-                        className={styles.queueAddInput}
-                        value={this.state.quickQueueUrl}
-                        onChange={(e) => this.setState({ quickQueueUrl: e.target.value })}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && this.state.quickQueueUrl?.trim()) {
-                            this.roomPlaylistAdd(this.state.quickQueueUrl.trim());
-                            this.setState({ quickQueueUrl: "" });
-                          }
-                        }}
+                {/* TAB 3: PEOPLE & VOICE */}
+                <div
+                  className={styles.mobileScrollPanel}
+                  style={{
+                    display: this.state.currentTab === "people" ? "flex" : "none",
+                    flexDirection: "column",
+                  }}
+                >
+                  {/* Voice & Video Chat */}
+                  {this.state.state === "connected" && (
+                    <div className={styles.mobileCard}>
+                      <div className={styles.panelSectionTitle}>
+                        <span>
+                          Voice & Webcams ({this.state.participants.length})
+                        </span>
+                      </div>
+                      <VideoChat
+                        ref={this.mobileVideoChatRef}
+                        socket={this.socket}
+                        participants={this.state.participants}
+                        nameMap={this.state.nameMap}
+                        pictureMap={this.state.pictureMap}
+                        tsMap={this.state.tsMap}
+                        rosterUpdateTS={this.state.rosterUpdateTS}
+                        owner={this.state.owner}
+                        getLeaderTime={this.getLeaderTime}
                       />
-                      <button
-                        type="button"
-                        className={styles.queueAddBtn}
-                        disabled={!this.state.quickQueueUrl?.trim() || !this.haveLock()}
-                        onClick={() => {
-                          if (this.state.quickQueueUrl?.trim()) {
-                            this.roomPlaylistAdd(this.state.quickQueueUrl.trim());
-                            this.setState({ quickQueueUrl: "" });
-                          }
-                        }}
-                        title="Add to queue"
-                      >
-                        + Add
-                      </button>
                     </div>
-                    {playlist.length === 0 ? (
-                      <div className={styles.emptyQueueNotice}>
-                        Queue is empty
-                      </div>
-                    ) : (
-                      <div className={styles.queueList}>
-                        {playlist.map((item: PlaylistVideo, index: number) => {
-                          if (Boolean(item.img)) {
-                            item.type = "youtube";
-                          }
-                          return (
-                            <ChatVideoCard
-                              key={index}
-                              video={item}
-                              index={index}
-                              controls
-                              onPlay={this.roomPlaylistPlay}
-                              onPlayNext={(index) => {
-                                this.roomPlaylistMove(index, 0);
-                              }}
-                              onRemove={(index) => {
-                                this.roomPlaylistDelete(index);
-                              }}
-                              disabled={!this.haveLock()}
-                            />
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
+                  )}
                 </div>
-              )}
 
-              {/* TAB 3: PEOPLE & VOICE */}
-              <div
-                className={styles.mobileScrollPanel}
-                style={{
-                  display: this.state.currentTab === "people" ? "flex" : "none",
-                  flexDirection: "column",
-                }}
-              >
-                {/* Voice & Video Chat */}
-                {this.state.state === "connected" && (
-                  <div className={styles.mobileCard}>
-                    <div className={styles.panelSectionTitle}>
-                      <span>
-                        Voice & Webcams ({this.state.participants.length})
-                      </span>
-                    </div>
-                    <VideoChat
-                      ref={this.mobileVideoChatRef}
+                {/* TAB 4: SETTINGS (INLINE TAB - NO OVERLAY) */}
+                {this.state.currentTab === "settings" && (
+                  <div className={styles.mobileScrollPanel}>
+                    <SettingsModal
+                      inline
+                      modalOpen={true}
+                      setModalOpen={() => { }}
+                      roomLock={this.state.roomLock}
+                      setRoomLock={this.setRoomLock}
                       socket={this.socket}
+                      roomId={this.state.roomId}
+                      owner={this.state.owner}
+                      setOwner={this.setOwner}
+                      vanity={this.state.vanity}
+                      setVanity={this.setVanity}
+                      inviteLink={this.state.inviteLink}
+                      password={this.state.password}
+                      setPassword={this.setPassword}
+                      isChatDisabled={this.state.isChatDisabled}
+                      setIsChatDisabled={this.setIsChatDisabled}
+                      clearChat={this.clearChat}
+                      roomTitle={this.state.roomTitle}
+                      setRoomTitle={this.setRoomTitle}
+                      roomDescription={this.state.roomDescription}
+                      setRoomDescription={this.setRoomDescription}
+                      roomTitleColor={this.state.roomTitleColor}
+                      setRoomTitleColor={this.setRoomTitleColor}
+                      mediaPath={this.state.mediaPath}
+                      setMediaPath={this.setMediaPath}
+                      myName={this.state.myName}
+                      updateName={this.updateName}
+                      onTerminate={this.terminateRoom}
+                      controlMode={this.state.controlMode}
+                      cohosts={this.state.cohosts}
                       participants={this.state.participants}
                       nameMap={this.state.nameMap}
-                      pictureMap={this.state.pictureMap}
-                      tsMap={this.state.tsMap}
-                      rosterUpdateTS={this.state.rosterUpdateTS}
-                      owner={this.state.owner}
-                      getLeaderTime={this.getLeaderTime}
+                      isHost={this.state.owner ? (this.context.user?.uid === this.state.owner || clientId === this.state.owner) : (!this.state.hostClientId || clientId === this.state.hostClientId)}
                     />
                   </div>
                 )}
-
-                {/* Invite & Share Room */}
-                <div className={styles.mobileCard}>
-                  <div className={styles.panelSectionTitle}>
-                    <span>Invite Friends</span>
-                  </div>
-                  <InviteButton fullWidth label="Share Room Link" />
-                </div>
               </div>
-
-              {/* TAB 4: SETTINGS (INLINE TAB - NO OVERLAY) */}
-              {this.state.currentTab === "settings" && (
-                <div className={styles.mobileScrollPanel}>
-                  <SettingsModal
-                    inline
-                    modalOpen={true}
-                    setModalOpen={() => {}}
-                    roomLock={this.state.roomLock}
-                    setRoomLock={this.setRoomLock}
-                    socket={this.socket}
-                    roomId={this.state.roomId}
-                    owner={this.state.owner}
-                    setOwner={this.setOwner}
-                    vanity={this.state.vanity}
-                    setVanity={this.setVanity}
-                    inviteLink={this.state.inviteLink}
-                    password={this.state.password}
-                    setPassword={this.setPassword}
-                    isChatDisabled={this.state.isChatDisabled}
-                    setIsChatDisabled={this.setIsChatDisabled}
-                    clearChat={this.clearChat}
-                    roomTitle={this.state.roomTitle}
-                    setRoomTitle={this.setRoomTitle}
-                    roomDescription={this.state.roomDescription}
-                    setRoomDescription={this.setRoomDescription}
-                    roomTitleColor={this.state.roomTitleColor}
-                    setRoomTitleColor={this.setRoomTitleColor}
-                    mediaPath={this.state.mediaPath}
-                    setMediaPath={this.setMediaPath}
-                    myName={this.state.myName}
-                    updateName={this.updateName}
-                    onTerminate={this.terminateRoom}
-                  />
-                </div>
-              )}
-            </div>
             )}
 
-            {/* Smartphone Native Bottom Navigation Bar - completely hidden while typing */}
+            {/* Smartphone Native Bottom Navigation Bar - hidden while typing/keyboard open, restores cleanly when closed */}
             {!this.state.fullScreen && !this.state.isKeyboardOpen && !this.state.isTyping && (
               <nav className={styles.mobileBottomNav}>
-              {/* 1. Chat */}
-              <button
-                type="button"
-                className={`${styles.bottomNavTab} ${
-                  this.state.currentTab === "chat" ? styles.activeTab : ""
-                }`}
-                onClick={() => {
-                  this.setState({ currentTab: "chat", unreadCount: 0 });
-                  this.socket?.emit("CMD:chatSeen");
-                }}
-              >
-                <div className={styles.tabIconWrapper}>
-                  <WPIconChat size={18} />
-                  {this.state.unreadCount > 0 && this.state.currentTab !== "chat" && (
-                    <span className={styles.bottomNavBadge}>
-                      {this.state.unreadCount > 99 ? "99+" : this.state.unreadCount}
-                    </span>
-                  )}
-                </div>
-                <span className={styles.tabLabel}>Chat</span>
-              </button>
+                {/* 1. Chat */}
+                <button
+                  type="button"
+                  className={`${styles.bottomNavTab} ${this.state.currentTab === "chat" ? styles.activeTab : ""
+                    }`}
+                  onClick={() => {
+                    this.setState({ currentTab: "chat", unreadCount: 0 });
+                    this.socket?.emit("CMD:chatSeen");
+                  }}
+                >
+                  <div className={styles.tabIconWrapper}>
+                    <WPIconChat size={18} />
+                    {this.state.unreadCount > 0 && this.state.currentTab !== "chat" && (
+                      <span className={styles.bottomNavBadge}>
+                        {this.state.unreadCount > 99 ? "99+" : this.state.unreadCount}
+                      </span>
+                    )}
+                  </div>
+                  <span className={styles.tabLabel}>Chat</span>
+                </button>
 
-              {/* 2. People */}
-              <button
-                type="button"
-                className={`${styles.bottomNavTab} ${
-                  this.state.currentTab === "people" ? styles.activeTab : ""
-                }`}
-                onClick={() => this.setState({ currentTab: "people" })}
-              >
-                <div className={styles.tabIconWrapper}>
-                  <WPIconPeople size={18} />
-                  {this.state.participants.length > 0 && (
-                    <span className={styles.bottomNavBadge}>
-                      {this.state.participants.length}
-                    </span>
-                  )}
-                </div>
-                <span className={styles.tabLabel}>People</span>
-              </button>
+                {/* 2. People */}
+                <button
+                  type="button"
+                  className={`${styles.bottomNavTab} ${this.state.currentTab === "people" ? styles.activeTab : ""
+                    }`}
+                  onClick={() => this.setState({ currentTab: "people" })}
+                >
+                  <div className={styles.tabIconWrapper}>
+                    <WPIconPeople size={18} />
+                    {this.state.participants.length > 0 && (
+                      <span className={styles.bottomNavBadge}>
+                        {this.state.participants.length}
+                      </span>
+                    )}
+                  </div>
+                  <span className={styles.tabLabel}>People</span>
+                </button>
 
-              {/* 3. Media */}
-              <button
-                type="button"
-                className={`${styles.bottomNavTab} ${
-                  this.state.currentTab === "media" ? styles.activeTab : ""
-                }`}
-                onClick={() => this.setState({ currentTab: "media" })}
-              >
-                <div className={styles.tabIconWrapper}>
-                  <WPIconPlaylist size={18} />
-                  {playlist.length > 0 && (
-                    <span className={styles.bottomNavBadge}>{playlist.length}</span>
-                  )}
-                </div>
-                <span className={styles.tabLabel}>Media</span>
-              </button>
+                {/* 3. Media */}
+                <button
+                  type="button"
+                  className={`${styles.bottomNavTab} ${this.state.currentTab === "media" ? styles.activeTab : ""
+                    }`}
+                  onClick={() => this.setState({ currentTab: "media" })}
+                >
+                  <div className={styles.tabIconWrapper}>
+                    <WPIconPlaylist size={18} />
+                    {playlist.length > 0 && (
+                      <span className={styles.bottomNavBadge}>{playlist.length}</span>
+                    )}
+                  </div>
+                  <span className={styles.tabLabel}>Media</span>
+                </button>
 
-              {/* 4. Settings */}
-              <button
-                type="button"
-                className={`${styles.bottomNavTab} ${
-                  this.state.currentTab === "settings" ? styles.activeTab : ""
-                }`}
-                onClick={() => this.setState({ currentTab: "settings" })}
-                title="Settings"
-              >
-                <div className={styles.tabIconWrapper}>
-                  <WPIconSettings size={18} />
-                </div>
-                <span className={styles.tabLabel}>Settings</span>
-              </button>
-            </nav>
+                {/* 4. Settings */}
+                <button
+                  type="button"
+                  className={`${styles.bottomNavTab} ${this.state.currentTab === "settings" ? styles.activeTab : ""
+                    }`}
+                  onClick={() => this.setState({ currentTab: "settings" })}
+                  title="Settings"
+                >
+                  <div className={styles.tabIconWrapper}>
+                    <WPIconSettings size={18} />
+                  </div>
+                  <span className={styles.tabLabel}>Settings</span>
+                </button>
+              </nav>
             )}
           </div>
         ) : (
@@ -4645,6 +6805,11 @@ export class App extends React.Component<AppProps, AppState> {
                 participantsCount={this.state.participants.length}
                 isBehind={isBehind}
                 onSync={onSyncAction}
+                onBeforeEndParty={() => {
+                  (window as any).__dipkriLeavingRoom = true;
+                  this.getActiveVideoChat()?.stopWebRTC();
+                }}
+                onEndParty={this.executeTerminateRoom}
               />
             )}
             <div
@@ -4742,11 +6907,10 @@ export class App extends React.Component<AppProps, AppState> {
                       {/* Playlist Quick Switch / Badge */}
                       <button
                         type="button"
-                        className={`${styles.desktopPillBtn} ${
-                          this.state.desktopSidebarTab === "playlist" && this.state.showChatColumn
-                            ? styles.desktopPillActive
-                            : ""
-                        }`}
+                        className={`${styles.desktopPillBtn} ${this.state.desktopSidebarTab === "playlist" && this.state.showChatColumn
+                          ? styles.desktopPillActive
+                          : ""
+                          }`}
                         onClick={() => {
                           this.setState({
                             showChatColumn: true,
@@ -4767,11 +6931,10 @@ export class App extends React.Component<AppProps, AppState> {
                       {/* Audio Boost Toggle */}
                       <button
                         type="button"
-                        className={`${styles.desktopPillBtn} ${
-                          (this.state.audioBoost || 100) > 100
-                            ? styles.desktopPillActive
-                            : ""
-                        }`}
+                        className={`${styles.desktopPillBtn} ${(this.state.audioBoost || 100) > 100
+                          ? styles.desktopPillActive
+                          : ""
+                          }`}
                         onClick={this.cycleAudioBoost}
                         title="Boost dialogue and movie audio (1x, 1.5x, 2x)"
                       >
@@ -4819,6 +6982,9 @@ export class App extends React.Component<AppProps, AppState> {
                             showChatColumn: newVal,
                             unreadCount: newVal ? 0 : this.state.unreadCount,
                           });
+                          if (newVal && (this.state.desktopSidebarTab ?? "chat") === "chat") {
+                            this.socket?.emit("CMD:chatSeen");
+                          }
                           window.localStorage.setItem(
                             "dipkri-showchatcolumn",
                             Number(newVal).toString(),
@@ -4882,16 +7048,16 @@ export class App extends React.Component<AppProps, AppState> {
                 <div className={styles.desktopSidebarNav}>
                   <button
                     type="button"
-                    className={`${styles.desktopNavTab} ${
-                      (this.state.desktopSidebarTab ?? "chat") === "chat"
-                        ? styles.desktopNavTabActive
-                        : ""
-                    }`}
+                    className={`${styles.desktopNavTab} ${(this.state.desktopSidebarTab ?? "chat") === "chat"
+                      ? styles.desktopNavTabActive
+                      : ""
+                      }`}
                     onClick={() => {
                       this.setState({
                         desktopSidebarTab: "chat",
                         unreadCount: 0,
                       });
+                      this.socket?.emit("CMD:chatSeen");
                     }}
                   >
                     <WPIconChat size={15} />
@@ -4906,11 +7072,10 @@ export class App extends React.Component<AppProps, AppState> {
 
                   <button
                     type="button"
-                    className={`${styles.desktopNavTab} ${
-                      this.state.desktopSidebarTab === "people"
-                        ? styles.desktopNavTabActive
-                        : ""
-                    }`}
+                    className={`${styles.desktopNavTab} ${this.state.desktopSidebarTab === "people"
+                      ? styles.desktopNavTabActive
+                      : ""
+                      }`}
                     onClick={() => {
                       this.setState({ desktopSidebarTab: "people" });
                     }}
@@ -4924,11 +7089,10 @@ export class App extends React.Component<AppProps, AppState> {
 
                   <button
                     type="button"
-                    className={`${styles.desktopNavTab} ${
-                      this.state.desktopSidebarTab === "playlist"
-                        ? styles.desktopNavTabActive
-                        : ""
-                    }`}
+                    className={`${styles.desktopNavTab} ${this.state.desktopSidebarTab === "playlist"
+                      ? styles.desktopNavTabActive
+                      : ""
+                      }`}
                     onClick={() => {
                       this.setState({ desktopSidebarTab: "playlist" });
                     }}
@@ -4944,11 +7108,10 @@ export class App extends React.Component<AppProps, AppState> {
 
                   <button
                     type="button"
-                    className={`${styles.desktopNavTab} ${
-                      this.state.desktopSidebarTab === "settings"
-                        ? styles.desktopNavTabActive
-                        : ""
-                    }`}
+                    className={`${styles.desktopNavTab} ${this.state.desktopSidebarTab === "settings"
+                      ? styles.desktopNavTabActive
+                      : ""
+                      }`}
                     onClick={() => {
                       this.setState({ desktopSidebarTab: "settings" });
                     }}
@@ -4982,8 +7145,11 @@ export class App extends React.Component<AppProps, AppState> {
                       isChatDisabled={this.state.isChatDisabled}
                       owner={this.state.owner}
                       roomLock={this.state.roomLock}
+                      playlist={this.state.playlist}
+                      onPlayMovie={(url) => this.roomSetMedia(url)}
+                      canControl={this.haveLock()}
                       ref={this.chatRef}
-                      hide={!this.state.showChatColumn}
+                      hide={!this.state.showChatColumn || (this.state.desktopSidebarTab ?? "chat") !== "chat"}
                       videoPaused={this.state.roomPaused}
                     />
                   </div>
@@ -5137,7 +7303,7 @@ export class App extends React.Component<AppProps, AppState> {
                     <SettingsModal
                       inline
                       modalOpen={true}
-                      setModalOpen={() => {}}
+                      setModalOpen={() => { }}
                       roomLock={this.state.roomLock}
                       setRoomLock={this.setRoomLock}
                       socket={this.socket}
@@ -5162,14 +7328,20 @@ export class App extends React.Component<AppProps, AppState> {
                       setMediaPath={this.setMediaPath}
                       myName={this.state.myName}
                       updateName={this.updateName}
+                      controlMode={this.state.controlMode}
+                      cohosts={this.state.cohosts}
+                      participants={this.state.participants}
+                      nameMap={this.state.nameMap}
+                      onTerminate={this.terminateRoom}
+                      isHost={this.state.owner ? (this.context.user?.uid === this.state.owner || clientId === this.state.owner) : (!this.state.hostClientId || clientId === this.state.hostClientId)}
                     />
                   </div>
                 </div>
               </div>
             </div>
           </React.Fragment>
-      )}
-    </React.Fragment>
+        )}
+      </React.Fragment>
     );
   }
 }

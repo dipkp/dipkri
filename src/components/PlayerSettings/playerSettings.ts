@@ -20,6 +20,7 @@ export interface PlayerSettingsState {
   dualAudioMode: DualAudioMode; // "stereo" | "left" | "right"
   audioMode: "stereo" | "mono";
   showStatsOverlay: boolean;
+  smartAudioDucking: boolean;
 }
 
 export const PLAYER_SETTINGS_CHANGED_EVENT = "dipkri-player-settings-changed";
@@ -37,6 +38,7 @@ export const getPlayerSettings = (): PlayerSettingsState => {
   let dualAudioMode: DualAudioMode = "stereo";
   let audioMode: "stereo" | "mono" = "stereo";
   let showStatsOverlay = true;
+  let smartAudioDucking = true;
 
   if (typeof window !== "undefined") {
     try {
@@ -102,6 +104,9 @@ export const getPlayerSettings = (): PlayerSettingsState => {
       const savedStats = localStorage.getItem("dipkri-stats-overlay");
       if (savedStats === "false") showStatsOverlay = false;
 
+      const savedDuck = localStorage.getItem("dipkri-smart-ducking");
+      if (savedDuck === "false") smartAudioDucking = false;
+
       const savedT = localStorage.getItem("dipkri-audio-track");
       if (savedT) audioTrack = Number(savedT) || 0;
     } catch {}
@@ -120,6 +125,7 @@ export const getPlayerSettings = (): PlayerSettingsState => {
     dualAudioMode,
     audioMode,
     showStatsOverlay,
+    smartAudioDucking,
   };
 };
 
@@ -133,6 +139,9 @@ export const setPlayerSettings = (
     try {
       if (partial.showStatsOverlay !== undefined) {
         localStorage.setItem("dipkri-stats-overlay", String(partial.showStatsOverlay));
+      }
+      if (partial.smartAudioDucking !== undefined) {
+        localStorage.setItem("dipkri-smart-ducking", String(partial.smartAudioDucking));
       }
       if (partial.liveCaptions !== undefined) {
         localStorage.setItem("dipkri-live-captions", String(partial.liveCaptions));
@@ -180,6 +189,17 @@ export const setPlayerSettings = (
           audioMode: next.audioMode,
         }),
       );
+      if (
+        partial.liveCaptions !== undefined ||
+        partial.captionLanguage !== undefined ||
+        partial.captionSize !== undefined
+      ) {
+        saveSubPrefs({
+          enabled: next.liveCaptions,
+          lang: next.captionLanguage,
+          fontSize: next.captionSize,
+        });
+      }
     } catch {}
 
     window.dispatchEvent(
@@ -187,5 +207,50 @@ export const setPlayerSettings = (
     );
   }
 
+  return next;
+};
+
+export interface SubPrefs {
+  lang: string;
+  fontSize: CaptionSize;
+  offsetMs: number;
+  enabled: boolean;
+}
+
+const SUB_PREFS_KEY = "dipkri_sub_prefs";
+
+export const getSubPrefs = (): SubPrefs => {
+  const defaults: SubPrefs = {
+    lang: "en",
+    fontSize: "medium",
+    offsetMs: 0,
+    enabled: true,
+  };
+  if (typeof window === "undefined") return defaults;
+  try {
+    const raw = localStorage.getItem(SUB_PREFS_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    return {
+      lang: typeof parsed?.lang === "string" && parsed.lang ? parsed.lang : defaults.lang,
+      fontSize:
+        parsed?.fontSize === "small" || parsed?.fontSize === "medium" || parsed?.fontSize === "large"
+          ? parsed.fontSize
+          : defaults.fontSize,
+      offsetMs: typeof parsed?.offsetMs === "number" && Number.isFinite(parsed.offsetMs) ? parsed.offsetMs : 0,
+      enabled: typeof parsed?.enabled === "boolean" ? parsed.enabled : defaults.enabled,
+    };
+  } catch {
+    return defaults;
+  }
+};
+
+export const saveSubPrefs = (partial: Partial<SubPrefs>): SubPrefs => {
+  const next = { ...getSubPrefs(), ...partial };
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem(SUB_PREFS_KEY, JSON.stringify(next));
+    } catch {}
+  }
   return next;
 };

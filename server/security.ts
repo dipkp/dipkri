@@ -3,20 +3,34 @@ import { lookup } from "node:dns/promises";
 import type { NextFunction, Request, Response } from "express";
 
 const BLOCKED_IP_RANGES = [
+  /^0\./,                      // 0.0.0.0/8 ("this network")
   /^127\./,                    // Loopback
   /^10\./,                     // RFC1918 Class A
+  /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./, // CGNAT 100.64.0.0/10
   /^172\.(1[6-9]|2[0-9]|3[0-1])\./,  // RFC1918 Class B
   /^192\.168\./,               // RFC1918 Class C
   /^169\.254\./,               // Link-local (metadata services)
   /^::1$/,                     // IPv6 loopback
-  /^fe80::/,                   // IPv6 link-local
-  /^fd[0-9a-f]{2}:/,           // IPv6 ULA
+  /^::$/,                      // IPv6 unspecified
+  /^::ffff:127\./i,            // IPv4-mapped IPv6 loopback
+  /^::ffff:10\./i,             // IPv4-mapped IPv6 RFC1918
+  /^::ffff:169\.254\./i,       // IPv4-mapped IPv6 link-local
+  /^::ffff:192\.168\./i,       // IPv4-mapped IPv6 RFC1918
+  /^fe[89ab][0-9a-f]:/i,       // IPv6 link-local fe80::/10
+  /^f[cd][0-9a-f]{2}:/i,       // IPv6 ULA fc00::/7
 ];
 
 export async function isBlockedHost(hostname: string): Promise<boolean> {
   try {
-    const { address } = await lookup(hostname, { family: 4 });
-    return BLOCKED_IP_RANGES.some(re => re.test(address));
+    const cleanHost = hostname.replace(/^\[|\]$/g, "");
+    if (BLOCKED_IP_RANGES.some((re) => re.test(cleanHost))) {
+      return true;
+    }
+    const results = await lookup(cleanHost, { all: true });
+    if (!results || results.length === 0) return true;
+    return results.some((r) =>
+      BLOCKED_IP_RANGES.some((re) => re.test(r.address)),
+    );
   } catch {
     return true; // Fail closed on DNS error
   }

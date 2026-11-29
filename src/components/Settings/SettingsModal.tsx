@@ -62,6 +62,11 @@ interface SettingsModalProps {
   myName?: string;
   updateName?: (name: string) => void;
   onTerminate?: () => void;
+  controlMode?: "host" | "cohosts" | "everyone";
+  cohosts?: string[];
+  participants?: User[];
+  nameMap?: StringDict;
+  isHost?: boolean;
 }
 
 export const SettingsModal = ({
@@ -80,6 +85,12 @@ export const SettingsModal = ({
   myName,
   updateName,
   onTerminate,
+  socket,
+  controlMode = "everyone",
+  cohosts = [],
+  participants = [],
+  nameMap = {},
+  isHost = false,
 }: SettingsModalProps) => {
   const [updateTS, setUpdateTS] = useState(0);
   const [nickname, setNickname] = useState(myName || "");
@@ -153,9 +164,78 @@ export const SettingsModal = ({
       )}
 
       {/* 2. Chat & Moderation */}
-      {(setIsChatDisabled || clearChat) && (
+      {(setIsChatDisabled || clearChat || socket) && (
         <>
-          <div className={styles.sectionHeader}>Chat & Moderation</div>
+          <div className={styles.sectionHeader}>Host Control &amp; Moderation</div>
+          {socket && (
+            <div className={styles.settingCard}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 10, width: "100%" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: "14px", color: "#FAFAFA" }}>
+                      Playback Control Mode
+                    </div>
+                    <div style={{ fontSize: "12px", color: "#A1A1AA" }}>
+                      Choose who can play, pause, seek, and switch media.
+                    </div>
+                  </div>
+                  <SegmentedControl
+                    size="xs"
+                    disabled={!isHost}
+                    value={controlMode}
+                    onChange={(val) => {
+                      if (["host", "cohosts", "everyone"].includes(val)) {
+                        socket.emit("CMD:setControlMode", val);
+                      }
+                    }}
+                    data={[
+                      { label: "Host", value: "host" },
+                      { label: "Co-hosts", value: "cohosts" },
+                      { label: "Everyone", value: "everyone" },
+                    ]}
+                  />
+                </div>
+                {isHost && controlMode === "cohosts" && participants.length > 1 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
+                    <div style={{ fontSize: 11.5, color: "#A1A1AA", fontWeight: 600 }}>
+                      Co-hosts
+                    </div>
+                    {participants.map((p) => {
+                      const isCo = cohosts.includes(p.id);
+                      return (
+                        <div
+                          key={p.id}
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            background: "#09090B",
+                            border: "1px solid #202026",
+                            borderRadius: 8,
+                            padding: "6px 10px",
+                          }}
+                        >
+                          <span style={{ fontSize: 12.5, color: "#FAFAFA" }}>
+                            {nameMap[p.id] || p.id}
+                          </span>
+                          <Switch
+                            size="xs"
+                            checked={isCo}
+                            onChange={(e) =>
+                              socket.emit("CMD:setCohost", {
+                                targetId: p.id,
+                                isCohost: e.currentTarget.checked,
+                              })
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
           {setIsChatDisabled && (
             <SettingRow
               toggle

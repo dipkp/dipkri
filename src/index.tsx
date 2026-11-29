@@ -26,6 +26,63 @@ const theme = createTheme({
   white: softWhite,
 });
 
+/**
+ * The Android APK shell loads this same bundle, so mark the document before the
+ * first render: CSS can then drop browser affordances (selection, bounce) and the
+ * React tree can hide website-only sections.
+ */
+export const isNativeAndroid =
+  typeof window !== "undefined" &&
+  (Boolean((window as any).dipkriAndroid) ||
+    /dipkriNative/i.test(navigator.userAgent || ""));
+
+if (isNativeAndroid && typeof document !== "undefined") {
+  document.documentElement.classList.add("native-android");
+  document.body?.classList.add("native-android");
+
+  // Hardware Back: close whatever overlay is open before leaving the screen.
+  (window as any).onNativeBackPressed = () => {
+    const selector = [
+      '.mantine-Modal-content',
+      '.mantine-Drawer-content',
+      '[role="dialog"]',
+      '[data-dipkri-overlay="true"]',
+      '[class*="Drawer"]',
+    ].join(',');
+    // Only an actually visible overlay counts, otherwise a hidden modal wrapper
+    // would swallow every Back press.
+    const overlay = (Array.from(document.querySelectorAll(selector)) as HTMLElement[]).find((el) => {
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return (
+        rect.width > 8 &&
+        rect.height > 8 &&
+        style.display !== "none" &&
+        style.visibility !== "hidden" &&
+        Number(style.opacity || 1) > 0.01
+      );
+    });
+    if (!overlay) return false;
+    const closeBtn = overlay.querySelector<HTMLElement>(
+      '.mantine-Modal-close, .mantine-Drawer-close, [data-dipkri-close], button[aria-label="Close"], [class*="close"]',
+    );
+    if (closeBtn) {
+      closeBtn.click();
+      return true;
+    }
+    // Fall back to Escape: most of the app's drawers listen for it.
+    const esc = new KeyboardEvent("keydown", {
+      key: "Escape",
+      code: "Escape",
+      bubbles: true,
+    });
+    overlay.dispatchEvent(esc);
+    window.dispatchEvent(esc);
+    document.dispatchEvent(esc);
+    return true;
+  };
+}
+
 const Debug = lazy(() => import("./components/Debug/Debug"));
 
 const firebaseConfig = config.VITE_FIREBASE_CONFIG;
@@ -60,10 +117,23 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     console.warn("Caught in dipkri ErrorBoundary:", error, errorInfo);
+    // Send error details to server log for diagnosis
+    try {
+      const payload = {
+        message: error?.message || String(error),
+        stack: error?.stack?.slice(0, 1200),
+        component: errorInfo?.componentStack?.slice(0, 800),
+        url: window.location.href,
+        ua: navigator.userAgent.slice(0, 200),
+        ts: new Date().toISOString(),
+      };
+      navigator.sendBeacon("/api/client-error", JSON.stringify(payload));
+    } catch {}
   }
 
   render() {
     if (this.state.hasError) {
+      const errMsg = this.state.error?.message || "";
       return (
         <div
           style={{
@@ -85,6 +155,11 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
           <p style={{ color: "#9CA3AF", maxWidth: "420px", fontSize: "14px", marginBottom: "20px" }}>
             dipkri recovered from a display error. Tap below to resume watching.
           </p>
+          {errMsg && (
+            <p style={{ color: "#6B7280", maxWidth: "480px", fontSize: "12px", marginBottom: "16px", fontFamily: "monospace", wordBreak: "break-all" }}>
+              {errMsg}
+            </p>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -111,14 +186,17 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 }
 
-class Dipkri extends React.Component {
-  public state = DEFAULT_STATE;
+class Dipkri extends React.Component<{}, typeof DEFAULT_STATE & { authResolved: boolean }> {
+  public state = {
+    ...DEFAULT_STATE,
+    authResolved: !firebaseConfig,
+  };
   async componentDidMount() {
     if (firebaseConfig) {
       firebase.auth().onAuthStateChanged(async (user: firebase.User | null) => {
         if (user) {
           // console.log(user);
-          this.setState({ user });
+          this.setState({ user, authResolved: true });
           const token = await user.getIdToken();
           const response = await window.fetch(
             serverPath + `/metadata?uid=${user.uid}&token=${token}`,
@@ -134,6 +212,7 @@ class Dipkri extends React.Component {
             user: undefined,
             isSubscriber: undefined,
             streamPath: undefined,
+            authResolved: true,
           });
         }
       });
@@ -141,6 +220,7 @@ class Dipkri extends React.Component {
       // Firebase isn't set up so enable subscriber features
       this.setState({
         isSubscriber: true,
+        authResolved: true,
       });
     }
   }
@@ -156,7 +236,7 @@ class Dipkri extends React.Component {
               render={(props) => {
                 return (
                   <React.Fragment>
-                    <TopBar hideNewRoom />
+                    {!isNativeAndroid && this.state.authResolved && !this.state.user && <TopBar hideNewRoom />}
                     <Home />
                     <Footer />
                   </React.Fragment>
@@ -241,7 +321,7 @@ root.render(
   </ErrorBoundary>,
 );
 
-if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+if (typeof window !== "undefined" && "serviceWorker" in navigator && !isNativeAndroid) {
   window.addEventListener("load", () => {
     navigator.serviceWorker
       .register("/sw.min.js")

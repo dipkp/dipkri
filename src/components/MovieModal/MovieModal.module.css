@@ -38,7 +38,9 @@
 
 @media (max-width: 768px) {
   .modalOverlay {
-    padding: 0;
+    /* Full-screen sheet: keep the header below the status bar / notch and the
+       last row above the navigation bar instead of clipping both edges. */
+    padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
   }
   .modalContent {
     height: 100%;
@@ -68,20 +70,18 @@
   width: 32px;
   height: 32px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #6366f1, #a855f7);
+  background: #525DF1;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 16px;
-  box-shadow: 0 0 16px rgba(99, 102, 241, 0.4);
+  box-shadow: none;
 }
 
 .modalTitle {
   font-size: 18px;
   font-weight: 700;
-  background: linear-gradient(135deg, #ffffff, #cbd5e1);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
+  color: #f4f4f5;
   margin: 0;
 }
 
@@ -529,13 +529,74 @@
 
 /* Server Selector */
 .serverSection {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 14px;
-  padding: 16px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 4px 0 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+}
+
+.compactFilterStrip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 2px;
+}
+
+.compactFilterStrip::-webkit-scrollbar {
+  display: none;
+}
+
+.compactChip {
+  flex-shrink: 0;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #94a3b8;
+  transition: all 0.14s ease;
+  white-space: nowrap;
+}
+
+.compactChip span {
+  opacity: 0.72;
+  font-size: 10.5px;
+}
+
+.compactChipCyan {
+  border-color: #06b6d4;
+  background: rgba(6, 182, 212, 0.22);
+  color: #ffffff;
+}
+
+.compactChipIndigo {
+  border-color: #6366f1;
+  background: rgba(99, 102, 241, 0.25);
+  color: #ffffff;
+}
+
+.streamHeaderBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 2px 0;
+}
+
+.streamHeaderTitle {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
 }
 
 .sectionHeading {
@@ -577,10 +638,10 @@
 }
 
 .serverButtonActive {
-  background: linear-gradient(135deg, rgba(99, 102, 241, 0.2), rgba(168, 85, 247, 0.2));
-  border-color: #6366f1;
+  background: rgba(82, 93, 241, 0.18);
+  border-color: #525DF1;
   color: #fff;
-  box-shadow: 0 0 14px rgba(99, 102, 241, 0.3);
+  box-shadow: none;
 }
 
 .serverName {
@@ -903,46 +964,45 @@
 }
 
 .playerModeTabActive {
-  background: linear-gradient(135deg, rgba(99, 102, 241, 0.9), rgba(168, 85, 247, 0.9));
+  background: #525DF1;
   color: #ffffff;
-  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.4);
+  box-shadow: none;
 }
 
 /* Direct Stream Cards */
 .streamListGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 10px;
-  max-height: 260px;
-  overflow-y: auto;
-  padding-right: 4px;
-  padding-bottom: 12px;
-  margin-bottom: 8px;
-}
-
-.streamCard {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 10px;
-  padding: 12px;
-  cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  transition: all 0.2s ease;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 2px;
+  padding-bottom: 6px;
+  margin-bottom: 4px;
+}
+
+.streamCard {
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 10px;
+  padding: 9px 11px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: all 0.15s ease;
   text-align: left;
 }
 
 .streamCard:hover {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(99, 102, 241, 0.4);
-  transform: translateY(-1px);
+  background: rgba(255, 255, 255, 0.075);
+  border-color: rgba(99, 102, 241, 0.45);
 }
 
 .streamCardActive {
-  background: linear-gradient(135deg, rgba(99, 102, 241, 0.22), rgba(168, 85, 247, 0.15));
+  background: rgba(82, 93, 241, 0.16);
   border-color: #6366f1;
-  box-shadow: 0 0 16px rgba(99, 102, 241, 0.3);
+  box-shadow: none;
 }
 
 .streamQualityRow {
@@ -952,23 +1012,48 @@
   gap: 8px;
 }
 
-.streamQualityBadge {
-  font-size: 13px;
-  font-weight: 700;
-  color: #fff;
+.streamBadgesLeft {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.streamQualityBadge {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .streamCodecBadge {
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  padding: 2px 6px;
+  padding: 1px 6px;
   border-radius: 4px;
   font-size: 10px;
+  font-weight: 600;
   color: #94a3b8;
   text-transform: uppercase;
+}
+
+.streamInlineStat {
+  font-size: 11px;
+  color: #cbd5e1;
+  font-weight: 500;
+}
+
+.streamWarnBadge {
+  font-size: 10px;
+  font-weight: 700;
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.12);
+  padding: 1px 5px;
+  border-radius: 4px;
 }
 
 .streamMetaRow {
@@ -1052,14 +1137,24 @@
   }
 
   .stickyBottomActionRow {
-    flex-direction: column;
+    flex-direction: row;
+    flex-wrap: nowrap;
     gap: 8px;
-    padding: 10px 0 2px 0;
+    padding: 8px 0 2px 0;
   }
 
-  .stickyBottomActionRow .playRoomBtn,
+  .stickyBottomActionRow .playRoomBtn {
+    flex: 1;
+    min-width: 0;
+    padding: 9px 12px;
+    font-size: 13px;
+    justify-content: center;
+  }
+
   .stickyBottomActionRow .queueBtn {
-    width: 100%;
+    flex-shrink: 0;
+    padding: 9px 11px;
+    font-size: 12px;
     justify-content: center;
   }
 }

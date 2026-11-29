@@ -17,6 +17,8 @@ import {
   WPIconPlay,
   WPIconPlus,
   WPIconChat,
+  WPIconReaction,
+  WPIconPoll,
 } from "../Icons/CustomIcons";
 
 import {
@@ -66,9 +68,21 @@ export const getCleanVideoTitle = (raw?: string): string => {
   if (ytId) {
     return `YouTube (${ytId})`;
   }
-  // If Magnet
-  if (raw.startsWith("magnet:")) {
-    const dnMatch = raw.match(/[?&]dn=([^&]+)/i);
+  // If Magnet or /stream?torrent=magnet:...
+  if (raw.startsWith("magnet:") || raw.includes("torrent=")) {
+    let magnetUri = raw;
+    if (raw.includes("torrent=")) {
+      try {
+        const u = new URL(raw, typeof window !== "undefined" ? window.location.origin : "http://localhost");
+        magnetUri = u.searchParams.get("torrent") || raw;
+      } catch {
+        const m = raw.match(/torrent=([^&]+)/);
+        if (m) {
+          try { magnetUri = decodeURIComponent(m[1]); } catch {}
+        }
+      }
+    }
+    const dnMatch = magnetUri.match(/[?&]dn=([^&]+)/i);
     if (dnMatch) {
       try {
         return decodeURIComponent(dnMatch[1]).replace(/\+/g, " ");
@@ -141,6 +155,19 @@ interface ChatProps {
   videoPaused?: boolean;
   isKeyboardOpen?: boolean;
   onKeyboardToggle?: (open: boolean) => void;
+  playlist?: PlaylistVideo[];
+  onPlayMovie?: (url: string) => void;
+  canControl?: boolean;
+}
+
+interface RoomPoll {
+  id: string;
+  question: string;
+  options: Array<{ id: string; title: string; url: string; votes: string[] }>;
+  endsAt: number;
+  createdBy: string;
+  ended?: boolean;
+  winner?: { id: string; title: string; url: string; votes: number } | null;
 }
 
 export class Chat extends React.Component<ChatProps> {
@@ -161,11 +188,31 @@ export class Chat extends React.Component<ChatProps> {
       yPosition: 0,
       xPosition: 0,
     },
+    typingUsers: {} as Record<string, string>,
+    activePoll: null as RoomPoll | null,
+    isPollCreatorOpen: false,
+    pollOpt1: "",
+    pollOpt2: "",
+    pollOpt3: "",
+    pollSecondsLeft: 0,
+    whisperTarget: null as { id: string; name: string } | null,
+    whispers: [] as Array<{
+      id: string;
+      fromId: string;
+      fromName: string;
+      toId: string;
+      toName: string;
+      msg: string;
+      timestamp: string;
+    }>,
   };
   messagesRef = React.createRef<HTMLDivElement>();
   chatInputRef = React.createRef<HTMLInputElement>();
   lastSendTime = 0;
   blurTimeout: any = null;
+  typingStopTimer: ReturnType<typeof setTimeout> | null = null;
+  typingExpiryTimers: Record<string, ReturnType<typeof setTimeout>> = {};
+  pollTickInterval: ReturnType<typeof setInterval> | null = null;
   isSending = false;
 
   haveLock = () => {
@@ -182,37 +229,130 @@ export class Chat extends React.Component<ChatProps> {
     if (!this.props.hide) {
       this.props.socket?.emit("CMD:chatSeen");
     }
+    this.props.socket?.on("REC:typing", this.handleIncomingTyping);
+    this.props.socket?.on("REC:pollUpdate", this.handlePollUpdate);
+    this.props.socket?.on("REC:whisper", this.handleIncomingWhisper);
+    if (typeof window !== "undefined") {
+      window.addEventListener("dipkri-whisper-to", this.handleWhisperEvent as EventListener);
+    }
   }
 
   componentWillUnmount() {
     if (this.blurTimeout) {
       clearTimeout(this.blurTimeout);
     }
+    if (this.typingStopTimer) {
+      clearTimeout(this.typingStopTimer);
+    }
+    if (this.pollTickInterval) {
+      clearInterval(this.pollTickInterval);
+    }
+    Object.values(this.typingExpiryTimers).forEach((t) => clearTimeout(t));
+    this.props.socket?.off("REC:typing", this.handleIncomingTyping);
+    this.props.socket?.off("REC:pollUpdate", this.handlePollUpdate);
+    this.props.socket?.off("REC:whisper", this.handleIncomingWhisper);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("dipkri-whisper-to", this.handleWhisperEvent as EventListener);
+    }
     this.messagesRef.current?.removeEventListener("scroll", this.onScroll);
   }
 
+  handleIncomingWhisper = (w: {
+    id: string;
+    fromId: string;
+    fromName: string;
+    toId: string;
+    toName: string;
+    msg: string;
+    timestamp: string;
+  }) => {
+    if (!w?.id) return;
+    this.setState(
+      (prev: any) => ({
+        whispers: [...prev.whispers.slice(-29), w],
+      }),
+      () => this.scrollToBottom(),
+    );
+  };
+
+  handleWhisperEvent = (e: CustomEvent<{ id: string; name: string }>) => {
+    if (e.detail?.id) {
+      this.setState({ whisperTarget: e.detail }, () => {
+        setTimeout(() => this.chatInputRef.current?.focus(), 60);
+      });
+    }
+  };
+
+  handleIncomingTyping = (data: { id: string; name: string; isTyping: boolean }) => {
+    if (!data?.id || data.id === getOrCreateClientId()) return;
+    if (this.typingExpiryTimers[data.id]) {
+      clearTimeout(this.typingExpiryTimers[data.id]);
+      delete this.typingExpiryTimers[data.id];
+    }
+    if (data.isTyping) {
+      this.setState((prev: any) => ({
+        typingUsers: { ...prev.typingUsers, [data.id]: data.name || "Someone" },
+      }));
+      this.typingExpiryTimers[data.id] = setTimeout(() => {
+        this.setState((prev: any) => {
+          const next = { ...prev.typingUsers };
+          delete next[data.id];
+          return { typingUsers: next };
+        });
+      }, 3000);
+    } else {
+      this.setState((prev: any) => {
+        const next = { ...prev.typingUsers };
+        delete next[data.id];
+        return { typingUsers: next };
+      });
+    }
+  };
+
+  handlePollUpdate = (poll: RoomPoll | null) => {
+    if (this.pollTickInterval) {
+      clearInterval(this.pollTickInterval);
+      this.pollTickInterval = null;
+    }
+    const secs = poll && !poll.ended ? Math.max(0, Math.ceil((poll.endsAt - Date.now()) / 1000)) : 0;
+    this.setState({ activePoll: poll, pollSecondsLeft: secs });
+    if (poll && !poll.ended && secs > 0) {
+      this.pollTickInterval = setInterval(() => {
+        const left = Math.max(0, Math.ceil((poll.endsAt - Date.now()) / 1000));
+        this.setState({ pollSecondsLeft: left });
+        if (left <= 0 && this.pollTickInterval) {
+          clearInterval(this.pollTickInterval);
+          this.pollTickInterval = null;
+        }
+      }, 1000);
+    }
+  };
+
   componentDidUpdate(prevProps: ChatProps) {
+    if (this.props.socket !== prevProps.socket) {
+      prevProps.socket?.off("REC:typing", this.handleIncomingTyping);
+      prevProps.socket?.off("REC:pollUpdate", this.handlePollUpdate);
+      prevProps.socket?.off("REC:whisper", this.handleIncomingWhisper);
+      this.props.socket?.on("REC:typing", this.handleIncomingTyping);
+      this.props.socket?.on("REC:pollUpdate", this.handlePollUpdate);
+      this.props.socket?.on("REC:whisper", this.handleIncomingWhisper);
+    }
     if (this.props.scrollTimestamp !== prevProps.scrollTimestamp) {
       if (prevProps.scrollTimestamp === 0 || this.state.isNearBottom) {
         this.scrollToBottom();
       }
     }
-    // Track if chat was previously visible
-    const wasChatVisible = !prevProps.hide && (prevProps.scrollTimestamp > 0 || prevProps.isKeyboardOpen);
-    const isChatVisible = !this.props.hide && (this.props.scrollTimestamp > 0 || this.props.isKeyboardOpen);
+    const wasChatVisible = !prevProps.hide;
+    const isChatVisible = !this.props.hide;
 
     if (this.props.hide !== prevProps.hide) {
       this.scrollToBottom();
       if (!this.props.hide) {
         this.props.socket?.emit("CMD:chatSeen");
       }
-    }
-    // Only emit chatSeen when chat becomes visible or new messages arrive while actively viewing
-    if (isChatVisible && !wasChatVisible) {
-      // Chat became visible (e.g., user switched to chat tab)
+    } else if (isChatVisible && !wasChatVisible) {
       this.props.socket?.emit("CMD:chatSeen");
     } else if (this.props.chat.length !== prevProps.chat.length && isChatVisible) {
-      // New message arrived while chat is already visible
       this.props.socket?.emit("CMD:chatSeen");
     }
     if (!prevProps.isKeyboardOpen && this.props.isKeyboardOpen) {
@@ -261,7 +401,20 @@ export class Chat extends React.Component<ChatProps> {
   };
 
   updateChatMsg = (e: React.ChangeEvent<HTMLInputElement>) => {
-    this.setState({ chatMsg: e.target.value });
+    const val = e.target.value;
+    this.setState({ chatMsg: val });
+    if (this.props.socket) {
+      if (val.trim().length > 0) {
+        this.props.socket.emit("CMD:typing", { isTyping: true });
+        if (this.typingStopTimer) clearTimeout(this.typingStopTimer);
+        this.typingStopTimer = setTimeout(() => {
+          this.props.socket?.emit("CMD:typing", { isTyping: false });
+        }, 2500);
+      } else {
+        if (this.typingStopTimer) clearTimeout(this.typingStopTimer);
+        this.props.socket.emit("CMD:typing", { isTyping: false });
+      }
+    }
   };
 
   sendChatMsg = () => {
@@ -279,6 +432,11 @@ export class Chat extends React.Component<ChatProps> {
     }
 
     this.isSending = true;
+    if (this.typingStopTimer) {
+      clearTimeout(this.typingStopTimer);
+      this.typingStopTimer = null;
+    }
+    this.props.socket?.emit("CMD:typing", { isTyping: false });
     if (this.blurTimeout) {
       clearTimeout(this.blurTimeout);
       this.blurTimeout = null;
@@ -299,6 +457,16 @@ export class Chat extends React.Component<ChatProps> {
         this.isSending = false;
       }, 350);
     };
+
+    if (this.state.whisperTarget) {
+      this.props.socket.emit("CMD:whisper", {
+        toId: this.state.whisperTarget.id,
+        text,
+      });
+      this.setState({ chatMsg: "" }, keepKeyboardAlive);
+      keepKeyboardAlive();
+      return;
+    }
 
     if (this.state.replyTo?.id && this.state.replyTo.timestamp) {
       const chatPayload: ChatPayload = {
@@ -482,6 +650,7 @@ export class Chat extends React.Component<ChatProps> {
                   setReactionMenu={this.setReactionMenu}
                   handleReactionClick={this.handleReactionClick}
                   onReply={this.setReplyTo}
+                  onPlayMovie={this.props.onPlayMovie}
                   openEmojiPicker={(id, timestamp) => {
                     this.setState({
                       isPickerOpen: true,
@@ -605,12 +774,250 @@ export class Chat extends React.Component<ChatProps> {
           </div>
         )}
 
+        {/* V4: Quick Poll Creator */}
+        {this.state.isPollCreatorOpen && (
+          <div
+            style={{
+              background: "#121217",
+              border: "1px solid #202026",
+              borderRadius: 10,
+              padding: "10px 12px",
+              margin: "6px 8px 2px",
+              display: "flex",
+              flexDirection: "column",
+              gap: 6,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: "#FAFAFA" }}>
+                Quick Poll (30s)
+              </span>
+              <button
+                type="button"
+                onClick={() => this.setState({ isPollCreatorOpen: false })}
+                style={{ background: "transparent", border: "none", color: "#A1A1AA", cursor: "pointer" }}
+              >
+                ✕
+              </button>
+            </div>
+            <input
+              type="text"
+              placeholder="Movie Option 1"
+              value={this.state.pollOpt1}
+              onChange={(e) => this.setState({ pollOpt1: e.target.value })}
+              style={{
+                background: "#09090B",
+                border: "1px solid #202026",
+                borderRadius: 6,
+                padding: "6px 8px",
+                color: "#FAFAFA",
+                fontSize: 12,
+              }}
+            />
+            <input
+              type="text"
+              placeholder="Movie Option 2"
+              value={this.state.pollOpt2}
+              onChange={(e) => this.setState({ pollOpt2: e.target.value })}
+              style={{
+                background: "#09090B",
+                border: "1px solid #202026",
+                borderRadius: 6,
+                padding: "6px 8px",
+                color: "#FAFAFA",
+                fontSize: 12,
+              }}
+            />
+            <input
+              type="text"
+              placeholder="Movie Option 3 (optional)"
+              value={this.state.pollOpt3}
+              onChange={(e) => this.setState({ pollOpt3: e.target.value })}
+              style={{
+                background: "#09090B",
+                border: "1px solid #202026",
+                borderRadius: 6,
+                padding: "6px 8px",
+                color: "#FAFAFA",
+                fontSize: 12,
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const opts = [this.state.pollOpt1, this.state.pollOpt2, this.state.pollOpt3]
+                  .map((t) => t.trim())
+                  .filter(Boolean)
+                  .map((title) => {
+                    const match = (this.props.playlist || []).find((p) => p.name === title);
+                    return { title, url: match?.url || "" };
+                  });
+                if (opts.length < 2) return;
+                this.props.socket?.emit("CMD:pollCreate", {
+                  question: "Vote Next Movie",
+                  options: opts,
+                });
+                this.setState({ isPollCreatorOpen: false, pollOpt1: "", pollOpt2: "", pollOpt3: "" });
+              }}
+              style={{
+                background: "#525DF1",
+                color: "#FAFAFA",
+                border: "none",
+                borderRadius: 6,
+                padding: "6px 10px",
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              Start 30s Poll
+            </button>
+          </div>
+        )}
+
+        {/* U3: Private Whispers */}
+        {this.state.whispers.length > 0 && (
+          <div style={{ padding: "4px 10px", display: "flex", flexDirection: "column", gap: 4 }}>
+            {this.state.whispers.slice(-5).map((w) => {
+              const isMine = w.fromId === getOrCreateClientId();
+              return (
+                <div
+                  key={w.id}
+                  style={{
+                    background: "#121217",
+                    border: "1px solid #202026",
+                    borderLeft: "3px solid #525DF1",
+                    borderRadius: 8,
+                    padding: "6px 10px",
+                    fontSize: 12,
+                    color: "#FAFAFA",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 2 }}>
+                    <span
+                      style={{
+                        background: "#525DF1",
+                        color: "#FAFAFA",
+                        fontSize: 10,
+                        fontWeight: 700,
+                        padding: "1px 6px",
+                        borderRadius: 999,
+                      }}
+                    >
+                      Whisper
+                    </span>
+                    <span style={{ color: "#A1A1AA", fontSize: 11 }}>
+                      {isMine ? `To ${w.toName}` : `From ${w.fromName}`}
+                    </span>
+                  </div>
+                  <SpoilerText text={w.msg} />
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* V3: Typing Indicator */}
+        {Object.keys(this.state.typingUsers).length > 0 && (
+          <div
+            style={{
+              padding: "2px 14px 4px",
+              fontSize: 11.5,
+              color: "#A1A1AA",
+              fontStyle: "italic",
+            }}
+          >
+            {Object.values(this.state.typingUsers).slice(0, 2).join(", ")}{" "}
+            {Object.keys(this.state.typingUsers).length > 1 ? "are" : "is"} typing…
+          </div>
+        )}
+
+        {/* U3: Active Whisper Target Pill */}
+        {this.state.whisperTarget && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              padding: "4px 12px",
+              margin: "0 8px 4px",
+              background: "#121217",
+              border: "1px solid #525DF1",
+              borderRadius: 8,
+              fontSize: 12,
+              color: "#FAFAFA",
+            }}
+          >
+            <span>Whisper to <strong>{this.state.whisperTarget.name}</strong></span>
+            <button
+              type="button"
+              onClick={() => this.setState({ whisperTarget: null })}
+              style={{
+                background: "transparent",
+                border: "none",
+                color: "#A1A1AA",
+                cursor: "pointer",
+                fontSize: 13,
+              }}
+              title="Cancel whisper"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
         {/* Authentic WhatsApp Composer Bar */}
         <div
           className={`${styles.whatsappComposer} ${
             this.props.isKeyboardOpen ? styles.composerKeyboardOpen : ""
           }`}
         >
+          {/* V4: Poll Trigger */}
+          <button
+            type="button"
+            tabIndex={-1}
+            className={styles.emojiButton}
+            onPointerDown={(e) => e.preventDefault()}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              const p = this.props.playlist || [];
+              this.setState({
+                isPollCreatorOpen: !this.state.isPollCreatorOpen,
+                pollOpt1: p[0]?.name || "",
+                pollOpt2: p[1]?.name || "",
+                pollOpt3: p[2]?.name || "",
+              });
+            }}
+            title="Vote Next Movie Poll"
+          >
+            <WPIconPoll size={18} />
+          </button>
+          {/* Emoji Picker Button (works for every participant on mobile & desktop) */}
+          <button
+            type="button"
+            tabIndex={-1}
+            className={styles.emojiButton}
+            disabled={this.props.isChatDisabled}
+            onPointerDown={(e) => {
+              e.preventDefault();
+            }}
+            onMouseDown={(e) => {
+              e.preventDefault();
+            }}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (this.props.isChatDisabled) return;
+              this.setState({
+                isPickerOpen: !this.state.isPickerOpen,
+                targetReactionMsg: null,
+              });
+            }}
+            title="Send emoji"
+          >
+            <WPIconReaction size={20} />
+          </button>
+
           {/* Pill Message Input */}
           <div className={styles.composerInputWrapper}>
             <input
@@ -641,7 +1048,7 @@ export class Chat extends React.Component<ChatProps> {
                   if (document.activeElement !== this.chatInputRef.current && !this.isSending) {
                     this.props.onKeyboardToggle?.(false);
                   }
-                }, 300);
+                }, 120);
                 if (typeof window !== "undefined") {
                   setTimeout(() => {
                     window.scrollTo(0, 0);
@@ -662,9 +1069,11 @@ export class Chat extends React.Component<ChatProps> {
               placeholder={
                 this.props.isChatDisabled
                   ? "Chat is disabled by room host"
-                  : this.state.replyTo
-                    ? `Reply to ${this.props.nameMap[this.state.replyTo.id] || "user"}...`
-                    : "Type a message"
+                  : this.state.whisperTarget
+                    ? `Whisper to ${this.state.whisperTarget.name}...`
+                    : this.state.replyTo
+                      ? `Reply to ${this.props.nameMap[this.state.replyTo.id] || "user"}...`
+                      : "Type a message"
               }
             />
           </div>
@@ -707,6 +1116,192 @@ export class Chat extends React.Component<ChatProps> {
   }
 }
 
+const SpoilerPill: React.FC<{ text: string }> = ({ text }) => {
+  const [revealed, setRevealed] = useState(false);
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      onClick={(e) => {
+        e.stopPropagation();
+        setRevealed((r) => !r);
+      }}
+      title={revealed ? "Click to hide spoiler" : "Spoiler — click to reveal"}
+      style={{
+        filter: revealed ? "none" : "blur(5px)",
+        background: "rgba(32, 32, 38, 0.9)",
+        borderRadius: 4,
+        padding: "0 4px",
+        cursor: "pointer",
+        transition: "filter 0.15s ease",
+        userSelect: revealed ? "text" : "none",
+      }}
+    >
+      {text}
+    </span>
+  );
+};
+
+const SpoilerText: React.FC<{ text?: string }> = ({ text }) => {
+  if (!text || !text.includes("||")) return <>{text}</>;
+  const parts = text.split(/(\|\|[^|]+\|\|)/g);
+  return (
+    <>
+      {parts.map((part, idx) => {
+        if (part.startsWith("||") && part.endsWith("||") && part.length > 4) {
+          return <SpoilerPill key={idx} text={part.slice(2, -2)} />;
+        }
+        return <React.Fragment key={idx}>{part}</React.Fragment>;
+      })}
+    </>
+  );
+};
+
+const WhatsAppPollCard: React.FC<{
+  poll: RoomPollData;
+  socket: Socket;
+  canControl: boolean;
+  onPlayMovie?: (url: string) => void;
+}> = ({ poll, socket, canControl, onPlayMovie }) => {
+  const [secsLeft, setSecsLeft] = useState(() =>
+    poll.ended ? 0 : Math.max(0, Math.ceil((poll.endsAt - Date.now()) / 1000)),
+  );
+
+  React.useEffect(() => {
+    if (poll.ended) {
+      setSecsLeft(0);
+      return;
+    }
+    const update = () =>
+      setSecsLeft(Math.max(0, Math.ceil((poll.endsAt - Date.now()) / 1000)));
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [poll.id, poll.endsAt, poll.ended]);
+
+  const totalVotes = poll.options.reduce((s, o) => s + o.votes.length, 0);
+  const selfId = getOrCreateClientId();
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 7,
+        minWidth: 210,
+        maxWidth: 280,
+        paddingTop: 2,
+        paddingBottom: 2,
+      }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+        <span style={{ fontSize: 13.5, fontWeight: 700, color: "#f4f4f5", lineHeight: 1.3 }}>
+          {poll.question}
+        </span>
+        <span
+          style={{
+            fontSize: 10.5,
+            fontWeight: 600,
+            color: poll.ended ? "#71717a" : "#818cf8",
+            flexShrink: 0,
+          }}
+        >
+          {poll.ended ? "Ended" : `${secsLeft}s`}
+        </span>
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+        {poll.options.map((opt) => {
+          const pct = totalVotes > 0 ? Math.round((opt.votes.length / totalVotes) * 100) : 0;
+          const voted = opt.votes.includes(selfId);
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              disabled={Boolean(poll.ended)}
+              onClick={() =>
+                socket.emit("CMD:pollVote", { pollId: poll.id, optionId: opt.id })
+              }
+              style={{
+                position: "relative",
+                overflow: "hidden",
+                textAlign: "left",
+                background: "rgba(9, 9, 11, 0.55)",
+                border: `1px solid ${voted ? "#818cf8" : "rgba(255, 255, 255, 0.1)"}`,
+                borderRadius: 8,
+                padding: "6px 9px",
+                color: "#f4f4f5",
+                fontSize: 12,
+                cursor: poll.ended ? "default" : "pointer",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 8,
+              }}
+            >
+              <span
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: `${pct}%`,
+                  background: voted
+                    ? "rgba(99, 102, 241, 0.32)"
+                    : "rgba(255, 255, 255, 0.08)",
+                  transition: "width 0.2s ease",
+                  pointerEvents: "none",
+                }}
+              />
+              <span style={{ position: "relative", zIndex: 1, display: "flex", alignItems: "center", gap: 6 }}>
+                <span
+                  style={{
+                    width: 14,
+                    height: 14,
+                    borderRadius: "50%",
+                    border: `1.5px solid ${voted ? "#818cf8" : "rgba(255,255,255,0.35)"}`,
+                    background: voted ? "#6366f1" : "transparent",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    fontSize: 9,
+                    color: "#fff",
+                    flexShrink: 0,
+                  }}
+                >
+                  {voted ? "✓" : ""}
+                </span>
+                <span>{opt.title}</span>
+              </span>
+              <span style={{ position: "relative", zIndex: 1, color: "#a1a1aa", fontSize: 11, flexShrink: 0 }}>
+                {opt.votes.length}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {poll.ended && poll.winner && poll.winner.url && canControl && onPlayMovie && (
+        <button
+          type="button"
+          onClick={() => onPlayMovie(poll.winner!.url!)}
+          style={{
+            background: "#6366f1",
+            color: "#ffffff",
+            border: "none",
+            borderRadius: 7,
+            padding: "6px 10px",
+            fontSize: 11.5,
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          ▶ Play Winner: {poll.winner.title}
+        </button>
+      )}
+    </div>
+  );
+};
+
 const ChatMessageItem = ({
   message,
   nameMap,
@@ -721,6 +1316,7 @@ const ChatMessageItem = ({
   handleReactionClick,
   onReply,
   openEmojiPicker,
+  onPlayMovie,
 }: {
   message: ChatMessage;
   nameMap: StringDict;
@@ -741,6 +1337,7 @@ const ChatMessageItem = ({
   handleReactionClick: (value: string, id?: string, timestamp?: string) => void;
   onReply: (id: string, timestamp: string, msg?: string) => void;
   openEmojiPicker?: (id: string, timestamp: string) => void;
+  onPlayMovie?: (url: string) => void;
 }) => {
   const { user } = useContext(MetadataContext);
   const { id, timestamp, cmd, msg, system, isSub, reactions, videoTS, seenBy } = message;
@@ -990,12 +1587,11 @@ const ChatMessageItem = ({
               isChatMessage
               disabled={!Boolean(owner && owner === user?.uid)}
               trigger={
-                <span title={isSub ? "dipkri Plus subscriber" : ""}>
+                <span>
                   {authorName}
                 </span>
               }
             />
-            {isSub && <span className={styles.subscriberBadge}>PRO</span>}
           </div>
         )}
 
@@ -1021,38 +1617,52 @@ const ChatMessageItem = ({
               {nameMap[message.replyToUserId || message.replyToId || ""] || "User"}
             </span>
             <span className={styles.replyQuoteText}>
-              {truncateReply(message.replyToMsg, 50)}
+              {truncateReply(
+                (message.replyToMsg || "").replace(/\|\|.+?\|\|/gs, "[spoiler]"),
+                50,
+              )}
             </span>
           </div>
         )}
 
         {/* Message Content */}
-        <Linkify
-          componentDecorator={(decoratedHref: string, decoratedText: string, key: string) => (
-            <SecureLink href={decoratedHref} key={key} style={{ color: isMe ? "#a7f3d0" : "#53bdeb" }}>
-              {decoratedText}
-            </SecureLink>
-          )}
-        >
-          <span className={`${styles.messageText} ${isEmojiOnly ? styles.emojiOnly : ""}`}>
-            {displayedMsg}
-            {isLongMessage && (
-              <span
-                role="button"
-                tabIndex={0}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsExpanded(!isExpanded);
-                }}
-                className={styles.readMoreLink}
-              >
-                {isExpanded ? " (Show less)" : " Read more"}
+        {message.poll ? (
+          <WhatsAppPollCard
+            poll={message.poll}
+            socket={socket}
+            canControl={canControl}
+            onPlayMovie={onPlayMovie}
+          />
+        ) : (
+          <>
+            <Linkify
+              componentDecorator={(decoratedHref: string, decoratedText: string, key: string) => (
+                <SecureLink href={decoratedHref} key={key} style={{ color: isMe ? "#a7f3d0" : "#53bdeb" }}>
+                  {decoratedText}
+                </SecureLink>
+              )}
+            >
+              <span className={`${styles.messageText} ${isEmojiOnly ? styles.emojiOnly : ""}`}>
+                <SpoilerText text={displayedMsg} />
+                {isLongMessage && (
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsExpanded(!isExpanded);
+                    }}
+                    className={styles.readMoreLink}
+                  >
+                    {isExpanded ? " (Show less)" : " Read more"}
+                  </span>
+                )}
               </span>
-            )}
-          </span>
-        </Linkify>
+            </Linkify>
 
-        {imageMsg}
+            {imageMsg}
+          </>
+        )}
 
         {/* Rich YouTube Video Card Preview inside WhatsApp Bubble */}
         {ytVideoId && (
@@ -1116,7 +1726,7 @@ const ChatMessageItem = ({
               className={isSeen ? styles.doubleTickBlue : styles.doubleTickGray}
               title={isSeen ? "Seen by others" : "Delivered"}
             >
-              <WPIconDoubleCheck size={15} />
+              <WPIconDoubleCheck size={14} />
             </span>
           )}
         </div>

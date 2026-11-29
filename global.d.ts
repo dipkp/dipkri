@@ -13,6 +13,7 @@ interface User {
   isVideoChat?: boolean;
   isMuted?: boolean;
   isScreenShare?: boolean;
+  uid?: string; // Firebase UID if user is logged in
 }
 
 interface Reaction {
@@ -28,6 +29,23 @@ type ChatPayload = {
   replyToTimestamp?: string;
 };
 
+interface RoomPollOption {
+  id: string;
+  title: string;
+  url?: string;
+  votes: string[];
+}
+
+interface RoomPollData {
+  id: string;
+  question: string;
+  options: RoomPollOption[];
+  endsAt: number;
+  createdBy: string;
+  ended?: boolean;
+  winner?: { id: string; title: string; url?: string; votes: number } | null;
+}
+
 interface ChatMessageBase {
   id: string;
   cmd?: string;
@@ -38,6 +56,7 @@ interface ChatMessageBase {
   replyToTimestamp?: string;
   replyToUserId?: string;
   replyToMsg?: string;
+  poll?: RoomPollData;
 }
 
 interface ChatMessage extends ChatMessageBase {
@@ -88,6 +107,8 @@ interface HostState {
   controller?: string;
   playbackRate: number;
   loop: boolean;
+  mediaVersion?: number;
+  hostClientId?: string;
 }
 
 interface PersistentRoom {

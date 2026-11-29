@@ -10,7 +10,22 @@ interface CacheEntry {
   expires: number;
 }
 const cache = new Map<string, CacheEntry>();
-const CACHE_TTL_MS = 15 * 60 * 1000;
+const CACHE_TTL_MS = 30 * 60 * 1000;
+
+async function fetchTmdb(url: string, timeout = 8000) {
+  let lastErr: any;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await axios.get(url, { timeout });
+    } catch (err: any) {
+      lastErr = err;
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastErr;
+}
 
 function getCached(key: string) {
   const item = cache.get(key);
@@ -71,7 +86,7 @@ movieRouter.get("/trending", async (req: Request, res: Response) => {
   try {
     const apiKey = config.TMDB_API_KEY;
     const url = `${TMDB_BASE_URL}/trending/${type}/day?api_key=${apiKey}&page=${page}`;
-    const response = await axios.get(url, { timeout: 8000 });
+    const response = await fetchTmdb(url, 8000);
     const rawResults = response.data?.results || [];
 
     const items = rawResults
@@ -121,7 +136,7 @@ movieRouter.get("/search", async (req: Request, res: Response) => {
     if (type === "tv") endpoint = "/search/tv";
 
     const url = `${TMDB_BASE_URL}${endpoint}?api_key=${apiKey}&query=${encodeURIComponent(query)}&page=${page}&include_adult=false`;
-    const response = await axios.get(url, { timeout: 8000 });
+    const response = await fetchTmdb(url, 8000);
     const rawResults = response.data?.results || [];
 
     const items = rawResults
@@ -169,7 +184,7 @@ movieRouter.get("/details", async (req: Request, res: Response) => {
   try {
     const apiKey = config.TMDB_API_KEY;
     const url = `${TMDB_BASE_URL}/${type}/${id}?api_key=${apiKey}&append_to_response=external_ids`;
-    const response = await axios.get(url, { timeout: 8000 });
+    const response = await fetchTmdb(url, 8000);
     const data = response.data;
 
     const base = formatTmdbItem(data, type);
@@ -225,7 +240,7 @@ movieRouter.get("/season", async (req: Request, res: Response) => {
   try {
     const apiKey = config.TMDB_API_KEY;
     const url = `${TMDB_BASE_URL}/tv/${id}/season/${seasonNumber}?api_key=${apiKey}`;
-    const response = await axios.get(url, { timeout: 8000 });
+    const response = await fetchTmdb(url, 8000);
     const data = response.data;
 
     const episodes = (data.episodes || []).map((ep: any) => ({
@@ -270,7 +285,7 @@ movieRouter.get("/streams", async (req: Request, res: Response) => {
     try {
       const apiKey = config.TMDB_API_KEY;
       const url = `${TMDB_BASE_URL}/${type}/${tmdbId}?api_key=${apiKey}&append_to_response=external_ids`;
-      const response = await axios.get(url, { timeout: 6000 });
+      const response = await fetchTmdb(url, 6000);
       imdbId = response.data?.external_ids?.imdb_id || response.data?.imdb_id || "";
     } catch (e: any) {
       console.warn("[MovieService] Failed to resolve IMDb ID from TMDB:", e?.message || e);
@@ -289,97 +304,149 @@ movieRouter.get("/streams", async (req: Request, res: Response) => {
     return;
   }
 
+const MAX_MOVIE_STREAM_GB = Number(process.env.MAX_MOVIE_STREAM_GB || 10);
+
+function parseSizeToGB(sizeStr: string): number {
+  const m = sizeStr.match(/([\d.]+)\s*(GB|MB|TB)/i);
+  if (!m) return 0;
+  const val = parseFloat(m[1]);
+  if (!Number.isFinite(val)) return 0;
+  const unit = m[2].toUpperCase();
+  if (unit === "TB") return val * 1024;
+  if (unit === "MB") return val / 1024;
+  return val;
+}
+
   try {
-    const stremioEndpoint =
+    const streamPath =
       type === "tv"
-        ? `https://torrentio.strem.fun/stream/series/${imdbId}:${season}:${episode}.json`
-        : `https://torrentio.strem.fun/stream/movie/${imdbId}.json`;
+        ? `stream/series/${imdbId}:${season}:${episode}.json`
+        : `stream/movie/${imdbId}.json`;
+    const stremioEndpoint = `https://torrentio.strem.fun/${streamPath}`;
+    const hindiEndpoint = `https://torrentio.strem.fun/language=hindi/${streamPath}`;
 
-    // Torrentio is often slow on a cold lookup. Retry once instead of handing
-    // the modal an empty list that looks like "no streams".
-    let response: any;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        response = await axios.get(stremioEndpoint, { timeout: 20000 });
-        break;
-      } catch (err: any) {
-        if (attempt === 1) throw err;
-        await new Promise((r) => setTimeout(r, 600));
+    // Torrentio is often slow on a cold lookup. Retry default once; fetch Hindi in parallel.
+    const fetchDefault = async () => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          return await axios.get(stremioEndpoint, { timeout: 20000 });
+        } catch (err: any) {
+          if (attempt === 1) throw err;
+          await new Promise((r) => setTimeout(r, 600));
+        }
       }
+      return null;
+    };
+
+    const [defaultRes, hindiRes] = await Promise.allSettled([
+      fetchDefault(),
+      axios.get(hindiEndpoint, { timeout: 12000 }),
+    ]);
+
+    if (defaultRes.status === "rejected" && hindiRes.status === "rejected") {
+      throw defaultRes.reason;
     }
-    const rawStreams = response?.data?.streams || [];
 
-    const formatted = rawStreams.map((s: any, idx: number) => {
-      const titleStr = s.title || "";
-      const nameStr = s.name || "";
-      const combined = `${nameStr} ${titleStr}`;
+    const combinedRaw: any[] = [
+      ...(defaultRes.status === "fulfilled" ? defaultRes.value?.data?.streams || [] : []),
+      ...(hindiRes.status === "fulfilled" ? hindiRes.value?.data?.streams || [] : []),
+    ];
 
-      const seederMatch = titleStr.match(/👤\s*(\d+)/);
-      const sizeMatch = titleStr.match(/💾\s*([\d.]+\s*[GM]B)/i);
-      const seeders = seederMatch ? parseInt(seederMatch[1], 10) : 0;
-      const size = sizeMatch ? sizeMatch[1] : "";
-
-      const qualityMatch = combined.match(/(2160p|4k|1080p|720p|480p)/i);
-      const quality = qualityMatch ? qualityMatch[1].toUpperCase() : "HD";
-
-      // Detect video codec / rip type
-      let codec = "";
-      if (/x265|hevc/i.test(combined)) codec = "HEVC";
-      else if (/x264|h264|avc/i.test(combined)) codec = "x264";
-
-      // Clean release title for display
-      const titleLines = titleStr.split("\n").map((l: string) => l.trim()).filter(Boolean);
-      const episodeFile = s.behaviorHints?.filename || (titleLines.length > 1 && !titleLines[1].includes("👤") ? titleLines[1] : "");
-      const cleanTitle = (type === "tv" && episodeFile) ? episodeFile : (titleLines[0] || "Stream");
-
-      // Collect announce trackers
-      const trackers = (s.sources || [])
-        .filter((src: string) => src.startsWith("tracker:"))
-        .map((src: string) => src.replace("tracker:", ""));
-      const trackerQuery =
-        trackers.length > 0
-          ? "&tr=" + trackers.map((t: string) => encodeURIComponent(t)).join("&tr=")
-          : "";
-
-      // Media title for display in player
-      const displayTitle = rawTitle || "Movie";
-      const seasonEpSuffix = type === "tv" && season && episode ? ` S${season}E${episode}` : "";
-      const dn = encodeURIComponent(`${displayTitle}${seasonEpSuffix} ${quality}`);
-
-      const seasonParam = type === "tv" && season ? `&season=${season}` : "";
-      const episodeParam = type === "tv" && episode ? `&episode=${episode}` : "";
-      const fileIndexParam = s.fileIdx != null ? `&fileIndex=${s.fileIdx}` : "";
-      const magnet = `magnet:?xt=urn:btih:${s.infoHash}&dn=${dn}&isMovie=1${seasonParam}${episodeParam}${fileIndexParam}${trackerQuery}`;
-
-      const episodeBadge = type === "tv" && season && episode ? `📺 S${season}:E${episode} • ` : "";
-      const label = `${episodeBadge}${quality}${codec ? ` ${codec}` : ""}${size ? ` • ${size}` : ""}${seeders > 0 ? ` (${seeders} seeders)` : ""}`;
-
-      return {
-        id: idx,
-        label,
-        quality,
-        codec,
-        seeders,
-        size,
-        cleanTitle,
-        infoHash: s.infoHash,
-        fileIdx: s.fileIdx,
-        magnet,
-      };
+    const seenKeys = new Set<string>();
+    const rawStreams = combinedRaw.filter((s: any) => {
+      if (!s?.infoHash) return false;
+      const key = `${String(s.infoHash).toLowerCase()}:${s.fileIdx ?? ""}`;
+      if (seenKeys.has(key)) return false;
+      seenKeys.add(key);
+      return true;
     });
 
-    // Sort: boost x264/h264 streams by +60 virtual seeders so universally playable codecs rank first,
+    const formatted = rawStreams
+      .map((s: any, idx: number) => {
+        const titleStr = s.title || "";
+        const nameStr = s.name || "";
+        const combined = `${nameStr} ${titleStr}`;
+
+        const seederMatch = titleStr.match(/👤\s*(\d+)/);
+        const sizeMatch = titleStr.match(/💾\s*([\d.]+\s*[TGM]B)/i);
+        const seeders = seederMatch ? parseInt(seederMatch[1], 10) : 0;
+        const size = sizeMatch ? sizeMatch[1] : "";
+        const sizeGB = parseSizeToGB(size);
+
+        const qualityMatch = combined.match(/(2160p|4k|1080p|720p|480p)/i);
+        const quality = qualityMatch ? qualityMatch[1].toUpperCase() : "HD";
+
+        // Detect video codec / rip type
+        let codec = "";
+        if (/x265|hevc/i.test(combined)) codec = "HEVC";
+        else if (/x264|h264|avc/i.test(combined)) codec = "x264";
+
+        // Clean release title for display
+        const titleLines = titleStr.split("\n").map((l: string) => l.trim()).filter(Boolean);
+        const episodeFile = s.behaviorHints?.filename || (titleLines.length > 1 && !titleLines[1].includes("👤") ? titleLines[1] : "");
+        const cleanTitle = (type === "tv" && episodeFile) ? episodeFile : (titleLines[0] || "Stream");
+
+        // Collect announce trackers
+        const trackers = (s.sources || [])
+          .filter((src: string) => src.startsWith("tracker:"))
+          .map((src: string) => src.replace("tracker:", ""));
+        const trackerQuery =
+          trackers.length > 0
+            ? "&tr=" + trackers.map((t: string) => encodeURIComponent(t)).join("&tr=")
+            : "";
+
+        // Media title for display in player
+        const displayTitle = rawTitle || "Movie";
+        const seasonEpSuffix = type === "tv" && season && episode ? ` S${season}E${episode}` : "";
+        const dn = encodeURIComponent(`${displayTitle}${seasonEpSuffix} ${quality}`);
+
+        const seasonParam = type === "tv" && season ? `&season=${season}` : "";
+        const episodeParam = type === "tv" && episode ? `&episode=${episode}` : "";
+        const fileIndexParam = s.fileIdx != null ? `&fileIndex=${s.fileIdx}` : "";
+        const magnet = `magnet:?xt=urn:btih:${s.infoHash}&dn=${dn}&isMovie=1${seasonParam}${episodeParam}${fileIndexParam}${trackerQuery}`;
+
+        const episodeBadge = type === "tv" && season && episode ? `📺 S${season}:E${episode} • ` : "";
+        const label = `${episodeBadge}${quality}${codec ? ` ${codec}` : ""}${size ? ` • ${size}` : ""}${seeders > 0 ? ` (${seeders} seeders)` : ""}`;
+
+        const isAviFile = /\.(avi)\b|\b(xvid|divx)\b/i.test(`${combined} ${s.behaviorHints?.filename || ""}`);
+
+        return {
+          id: idx,
+          label,
+          quality,
+          codec,
+          seeders,
+          size,
+          sizeGB,
+          isAviFile,
+          cleanTitle,
+          infoHash: s.infoHash,
+          fileIdx: s.fileIdx,
+          magnet,
+        };
+      })
+      .filter((item: any) => item.sizeGB <= 0 || item.sizeGB <= MAX_MOVIE_STREAM_GB);
+
+    const nonAvi = formatted.filter((s: any) => !s.isAviFile);
+    const compatPool = nonAvi.length > 0 ? nonAvi : formatted;
+
+    const hasHealthySwarm = compatPool.some((s: any) => s.seeders >= 5);
+    const filtered = hasHealthySwarm
+      ? compatPool.filter((s: any) => s.seeders >= 5)
+      : compatPool;
+
+    // Sort: boost x264/h264 streams by +150 virtual seeders so universally playable codecs rank first,
     // while keeping massive swarms accessible.
-    formatted.sort((a: any, b: any) => {
-      const aCompat = a.codec === "x264" ? 60 : 0;
-      const bCompat = b.codec === "x264" ? 60 : 0;
+    filtered.sort((a: any, b: any) => {
+      const aCompat = a.codec === "x264" ? 150 : 0;
+      const bCompat = b.codec === "x264" ? 150 : 0;
       return (b.seeders + bCompat) - (a.seeders + aCompat);
     });
 
     // Keep top 20 best streams
     const result = {
       imdbId,
-      streams: formatted.slice(0, 20),
+      streams: filtered.slice(0, 20),
     };
 
     setCached(cacheKey, result);

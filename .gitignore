@@ -29,11 +29,15 @@ yarn-error.log*
 .oh52/
 
 android/local.properties
+android/keystore.properties
 android/.gradle/
 android/build/
 android/app/build/
 *.apk
 *.aab
+*.jks
+*.keystore
+*.p12
 *.patch
 
 desktop/node_modules/

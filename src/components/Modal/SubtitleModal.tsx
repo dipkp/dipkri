@@ -10,6 +10,7 @@ import {
 import { Socket } from "socket.io-client";
 import { openFileSelector, serverPath } from "../../utils/utils";
 import { MetadataContext } from "../../MetadataContext";
+import { getSubPrefs, saveSubPrefs } from "../PlayerSettings/playerSettings";
 import {
   WPIconDownload,
   WPIconSearch,
@@ -44,8 +45,14 @@ interface SubtitleResult {
   };
 }
 
-export function cleanMovieTitle(raw: string): string {
-  if (!raw) return "";
+export interface ParsedMediaQuery {
+  title: string;
+  season: number;
+  episode: number;
+}
+
+export function parseMediaQuery(raw: string): ParsedMediaQuery {
+  if (!raw) return { title: "", season: 0, episode: 0 };
   let str = raw.trim();
 
   // 1. Check if raw is a magnet link or has torrent= in query
@@ -88,23 +95,57 @@ export function cleanMovieTitle(raw: string): string {
   // 3. Strip file extensions
   str = str.replace(/\.(mp4|mkv|avi|webm|mov|flv|ts|m4v|m3u8|mpd|srt|vtt)$/i, "");
 
-  // 4. Strip bracketed release tags like [YTS.MX], [RARBG], [Tel + Tam + Hin], etc.
+  // 4. Extract Season / Episode (e.g. S01E05, 1x05, Season 1 Episode 5, E05 / Ep 05)
+  let season = 0;
+  let episode = 0;
+  const seMatch =
+    str.match(/\bS(\d{1,2})[\s._-]*E(\d{1,3})\b/i) ||
+    str.match(/\b(\d{1,2})x(\d{1,3})\b/i) ||
+    str.match(/\bSeason[\s._-]*(\d{1,2})[\s._-]*(?:Episode|Ep)[\s._-]*(\d{1,3})\b/i);
+  if (seMatch) {
+    season = Number(seMatch[1]) || 0;
+    episode = Number(seMatch[2]) || 0;
+    str = str.slice(0, seMatch.index ?? str.length);
+  } else {
+    const epOnlyMatch = str.match(/\b(?:Episode|Ep)[\s._-]*(\d{1,3})\b/i);
+    if (epOnlyMatch) {
+      season = 1;
+      episode = Number(epOnlyMatch[1]) || 0;
+      str = str.slice(0, epOnlyMatch.index ?? str.length);
+    }
+  }
+
+  // 5. Strip bracketed release tags like [YTS.MX], [RARBG], [Tel + Tam + Hin], etc.
   str = str.replace(/\[.*?\]/g, " ");
 
-  // 5. Strip parenthetical audio / codec / resolution tags like (AAC), (DTS), (720p), (x264)
-  str = str.replace(/\((?:aac|ac3|dts|mp3|eac3|hin|tam|tel|eng|dual|multi|audio|[0-9]{3,4}p)\)/gi, " ");
+  // 6. Strip trailing scene group suffix like -YTS, -RARBG, -PSA, -Vegamovies
+  str = str.replace(/-[A-Za-z0-9._]{2,20}$/, " ");
 
-  // 6. Clean common release tags, resolutions, audio codecs, and scene groups
-  str = str.replace(/\b(1080p|720p|480p|2160p|4k|uhd|bluray|blu-ray|bdrip|brrip|web-dl|webrip|web|hdrip|hdtv|dvdrip|x264|x265|h264|hevc|10bit|aac|ac3|dts|yify|yts|ettv|rarbg|psa|eztv|hq|predvd|camrip|esub|esubs|dual|triple|multi|audio|ddp|ddp5\.1|dd5\.1|atmos|xvid)\b/gi, " ");
+  // 7. Cut off release junk starting at resolution/source/codec markers when preceded by title words
+  const junkStart = str.match(
+    /(?:^|[\s._(-])(?:2160p|1080p|720p|576p|480p|360p|4k|uhd|bluray|blu-ray|bdrip|brrip|web-dl|webdl|webrip|web-rip|hdrip|hdtv|dvdrip|hdcam|camrip|predvd|telesync|x264|x265|h\.?264|h\.?265|hevc|10bit|8bit|remux)\b/i,
+  );
+  if (junkStart && typeof junkStart.index === "number" && junkStart.index > 2) {
+    str = str.slice(0, junkStart.index);
+  }
 
-  // 7. Clean leftover empty parentheses
+  // 8. Strip parenthetical audio / codec / resolution / year tags
+  str = str.replace(/\((?:aac|ac3|dts|mp3|eac3|hin|tam|tel|eng|dual|multi|audio|[0-9]{3,4}p|(?:19|20)\d{2})\)/gi, " ");
+
+  // 9. Clean remaining release tags, codecs, languages, and scene groups
+  str = str.replace(/\b(2160p|1080p|720p|576p|480p|360p|4k|uhd|bluray|blu-ray|bdrip|brrip|web-dl|webdl|webrip|web-rip|web|hdrip|hdtv|dvdrip|hdcam|camrip|predvd|telesync|x264|x265|h264|h265|hevc|av1|10bit|8bit|hdr|hdr10|aac|ac3|eac3|dts|truehd|atmos|ddp5\.1|dd5\.1|yify|yts|ettv|rarbg|psa|eztv|hq|esub|esubs|dual|triple|multi|audio|hindi|english|eng|hin|tam|tel|dubbed|subbed|uncut|extended|unrated|remastered|proper|repack|xvid)\b/gi, " ");
+
+  // 10. Clean leftover empty parentheses & trailing standalone 4-digit release year
   str = str.replace(/\(\s*\)/g, " ");
-
-  // 8. Clean punctuation & extra whitespace
-  str = str.replace(/[._\-–—]/g, " ");
+  str = str.replace(/[._\-–—]+/g, " ");
+  str = str.replace(/\s+(?:19|20)\d{2}\s*$/, "");
   str = str.replace(/\s+/g, " ").trim();
 
-  return str;
+  return { title: str, season, episode };
+}
+
+export function cleanMovieTitle(raw: string): string {
+  return parseMediaQuery(raw).title;
 }
 
 export class SubtitleModal extends React.Component<SubtitleModalProps> {
@@ -116,15 +157,58 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
     downloadingId: null as string | null,
     hasSearched: false,
     searchResults: [] as SubtitleResult[],
-    titleQuery: cleanMovieTitle(
+    titleQuery: parseMediaQuery(
       this.props.getMediaDisplayName(this.props.roomMedia),
-    ),
+    ).title,
     isShowingSubtitles: this.props.getSubtitleMode() === "showing",
-    selectedLanguage: "ALL",
-    season: 1,
-    episode: 1,
+    selectedLanguage: (() => {
+      const prefLang = getSubPrefs().lang;
+      return prefLang ? prefLang.toUpperCase() : "ALL";
+    })(),
+    season: parseMediaQuery(
+      this.props.getMediaDisplayName(this.props.roomMedia),
+    ).season,
+    episode: parseMediaQuery(
+      this.props.getMediaDisplayName(this.props.roomMedia),
+    ).episode,
     showUrlInput: !!this.props.roomSubtitle,
+    secondarySubtitle:
+      typeof localStorage !== "undefined"
+        ? localStorage.getItem("dipkri-secondary-sub") || ""
+        : "",
+    manualSubtitleUrl: this.props.roomSubtitle || "",
   };
+
+  subtitleInputDebounceTimer: number | null = null;
+
+  setSecondarySubtitle = (url: string) => {
+    try {
+      if (url) {
+        localStorage.setItem("dipkri-secondary-sub", url);
+      } else {
+        localStorage.removeItem("dipkri-secondary-sub");
+      }
+    } catch {}
+    this.setState({ secondarySubtitle: url });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("dipkri-secondary-sub-changed", { detail: url }),
+      );
+    }
+  };
+
+  componentWillUnmount() {
+    if (this.subtitleInputDebounceTimer !== null) {
+      clearTimeout(this.subtitleInputDebounceTimer);
+      this.subtitleInputDebounceTimer = null;
+    }
+  }
+
+  componentDidUpdate(prevProps: SubtitleModalProps) {
+    if (prevProps.roomSubtitle !== this.props.roomSubtitle) {
+      this.setState({ manualSubtitleUrl: this.props.roomSubtitle || "" });
+    }
+  }
 
   async componentDidMount() {
     let query = this.state.titleQuery;
@@ -140,9 +224,12 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
             );
             const data = await response.json();
             if (data?.files?.[fileIndex]?.name) {
-              query = cleanMovieTitle(data.files[fileIndex].name);
+              const parsed = parseMediaQuery(data.files[fileIndex].name);
+              query = parsed.title;
               this.setState({
-                titleQuery: query,
+                titleQuery: parsed.title,
+                season: parsed.season,
+                episode: parsed.episode,
               });
             }
           } catch (e) {
@@ -214,18 +301,20 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
       });
       const s = this.state.season;
       const e = this.state.episode;
-      const epPattern = new RegExp(
-        `(s0?${s}[\s._-]*e0?${e}\b|\b${s}x0?${e}\b|episode[\s._-]*0?${e}\b)`,
-        "i",
-      );
-      unique.sort((a, b) => {
-        const aName = a.attributes?.release || a.attributes?.files?.[0]?.file_name || "";
-        const bName = b.attributes?.release || b.attributes?.files?.[0]?.file_name || "";
-        const aMatch = epPattern.test(aName) ? 1 : 0;
-        const bMatch = epPattern.test(bName) ? 1 : 0;
-        if (aMatch !== bMatch) return bMatch - aMatch;
-        return 0;
-      });
+      if (s > 0 && e > 0) {
+        const epPattern = new RegExp(
+          `(s0?${s}[\\s._-]*e0?${e}\\b|\\b${s}x0?${e}\\b|episode[\\s._-]*0?${e}\\b)`,
+          "i",
+        );
+        unique.sort((a, b) => {
+          const aName = a.attributes?.release || a.attributes?.files?.[0]?.file_name || "";
+          const bName = b.attributes?.release || b.attributes?.files?.[0]?.file_name || "";
+          const aMatch = epPattern.test(aName) ? 1 : 0;
+          const bMatch = epPattern.test(bName) ? 1 : 0;
+          if (aMatch !== bMatch) return bMatch - aMatch;
+          return 0;
+        });
+      }
 
       this.setState({ searchResults: unique, loading: false });
     } catch (e) {
@@ -278,6 +367,29 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
     }
   };
 
+  applySecondarySubtitle = async (result: SubtitleResult) => {
+    const fileId = result.attributes.files?.[0]?.file_id;
+    const downloadUrl = (result.attributes as any).downloadUrl || "";
+    if (!fileId && !downloadUrl) return;
+    this.setState({ downloadingId: result.id });
+    try {
+      const q = new URLSearchParams();
+      if (downloadUrl) q.set("downloadUrl", downloadUrl);
+      if (fileId) q.set("file_id", fileId);
+      const resp = await fetch(
+        serverPath + "/downloadSubtitles?" + q.toString(),
+      );
+      const data = await resp.json();
+      if (data?.link) {
+        this.setSecondarySubtitle(serverPath + data.link);
+      }
+    } catch (err) {
+      console.error("Failed to download secondary subtitle:", err);
+    } finally {
+      this.setState({ downloadingId: null });
+    }
+  };
+
   render() {
     const { closeModal, haveLock, roomSubtitle } = this.props;
     const canControl = haveLock();
@@ -300,7 +412,15 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
               this.state.selectedLanguage,
           );
 
-    const isMobile = typeof window !== "undefined" && window.innerWidth < 600;
+    const isMobile =
+      typeof window !== "undefined" &&
+      (window.innerWidth < 600 || window.innerHeight < 520);
+    const fsTarget =
+      typeof document !== "undefined"
+        ? ((document.fullscreenElement ||
+            (document as any).webkitFullscreenElement) as HTMLElement | null) ||
+          document.body
+        : undefined;
 
     return (
       <Modal
@@ -311,10 +431,7 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
         size={isMobile ? "100%" : "lg"}
         zIndex={2001}
         portalProps={{
-          target:
-            typeof document !== "undefined"
-              ? (document.fullscreenElement as HTMLElement) || document.body
-              : undefined,
+          target: fsTarget,
         }}
         title={
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -400,12 +517,34 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
             </div>
           )}
 
+          {/* U7: Secondary Subtitle Banner */}
+          {this.state.secondarySubtitle && (
+            <div className={styles.activeBanner} style={{ borderColor: "#525DF1" }}>
+              <div className={styles.activeInfo}>
+                <span className={styles.activeDot} style={{ background: "#525DF1" }} />
+                <span className={styles.activeTitle} title={this.state.secondarySubtitle}>
+                  Secondary: {cleanMovieTitle(this.state.secondarySubtitle) || this.state.secondarySubtitle}
+                </span>
+              </div>
+              <ActionIcon
+                size="sm"
+                color="gray"
+                variant="subtle"
+                onClick={() => this.setSecondarySubtitle("")}
+                title="Remove secondary subtitle"
+              >
+                <WPIconClose size={14} />
+              </ActionIcon>
+            </div>
+          )}
+
           {/* Search OpenSubtitles Section */}
           <div className={styles.searchSection}>
             <div className={styles.searchBarRow}>
               <TextInput
-                style={{ flex: 1 }}
-                placeholder="Search movie or series title..."
+                size="sm"
+                style={{ flex: 1, minWidth: 0 }}
+                placeholder="Movie or series name..."
                 value={this.state.titleQuery}
                 onChange={(e) => this.setState({ titleQuery: e.target.value })}
                 onKeyDown={(e) => {
@@ -415,42 +554,54 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
                 }}
                 disabled={!canControl}
               />
-              <TextInput
-                type="number"
-                aria-label="Season"
-                title="Season"
-                style={{ width: 62 }}
-                placeholder="S"
-                value={String(this.state.season)}
-                onChange={(e) =>
-                  this.setState({ season: Math.max(0, Number(e.target.value) || 0) })
-                }
-                disabled={!canControl}
-              />
-              <TextInput
-                type="number"
-                aria-label="Episode"
-                title="Episode"
-                style={{ width: 62 }}
-                placeholder="E"
-                value={String(this.state.episode)}
-                onChange={(e) =>
-                  this.setState({ episode: Math.max(0, Number(e.target.value) || 0) })
-                }
-                disabled={!canControl}
-              />
               <Button
+                size="sm"
                 loading={this.state.loading}
                 color="indigo"
+                style={{ flexShrink: 0 }}
                 disabled={!canControl || !this.state.titleQuery.trim()}
                 onClick={this.searchByTitle}
-                leftSection={<WPIconSearch size={15} />}
+                leftSection={<WPIconSearch size={14} />}
               >
                 Search
               </Button>
             </div>
 
             <div className={styles.searchActions}>
+              <div className={styles.seInputGroup}>
+                <TextInput
+                  size="xs"
+                  type="number"
+                  min={0}
+                  aria-label="Season"
+                  title="Season (leave empty for movies)"
+                  leftSection={<span className={styles.sePrefix}>S</span>}
+                  leftSectionWidth={22}
+                  className={styles.seInput}
+                  placeholder="-"
+                  value={this.state.season > 0 ? String(this.state.season) : ""}
+                  onChange={(e) =>
+                    this.setState({ season: Math.max(0, Number(e.target.value) || 0) })
+                  }
+                  disabled={!canControl}
+                />
+                <TextInput
+                  size="xs"
+                  type="number"
+                  min={0}
+                  aria-label="Episode"
+                  title="Episode (leave empty for movies)"
+                  leftSection={<span className={styles.sePrefix}>E</span>}
+                  leftSectionWidth={22}
+                  className={styles.seInput}
+                  placeholder="-"
+                  value={this.state.episode > 0 ? String(this.state.episode) : ""}
+                  onChange={(e) =>
+                    this.setState({ episode: Math.max(0, Number(e.target.value) || 0) })
+                  }
+                  disabled={!canControl}
+                />
+              </div>
               <Button
                 size="xs"
                 loading={this.state.loading}
@@ -460,7 +611,7 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
                 onClick={this.searchByHash}
                 leftSection={<WPIconDatabase size={13} />}
               >
-                Match by Video Hash
+                Match by Hash
               </Button>
             </div>
 
@@ -470,7 +621,10 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
                 <button
                   type="button"
                   className={`${styles.filterChip} ${this.state.selectedLanguage === "ALL" ? styles.filterChipActive : ""}`}
-                  onClick={() => this.setState({ selectedLanguage: "ALL" })}
+                  onClick={() => {
+                    this.setState({ selectedLanguage: "ALL" });
+                    saveSubPrefs({ lang: "en" });
+                  }}
                 >
                   All <span className={styles.chipCount}>({this.state.searchResults.length})</span>
                 </button>
@@ -479,7 +633,10 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
                     key={lang}
                     type="button"
                     className={`${styles.filterChip} ${this.state.selectedLanguage === lang ? styles.filterChipActive : ""}`}
-                    onClick={() => this.setState({ selectedLanguage: lang })}
+                    onClick={() => {
+                      this.setState({ selectedLanguage: lang });
+                      saveSubPrefs({ lang: lang.toLowerCase() });
+                    }}
                   >
                     {lang} <span className={styles.chipCount}>({languageCounts[lang]})</span>
                   </button>
@@ -538,21 +695,36 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
                           Active
                         </Button>
                       ) : (
-                        <Button
-                          size="xs"
-                          color="indigo"
-                          variant="filled"
-                          loading={isDownloading}
-                          disabled={!canControl || isDownloading}
-                          onClick={() => this.applyOpenSubtitle(result)}
-                          leftSection={
-                            isDownloading ? undefined : (
-                              <WPIconDownload size={14} />
-                            )
-                          }
-                        >
-                          Apply
-                        </Button>
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <Button
+                            size="xs"
+                            color="indigo"
+                            variant="filled"
+                            loading={isDownloading}
+                            disabled={!canControl || isDownloading}
+                            onClick={() => this.applyOpenSubtitle(result)}
+                            leftSection={
+                              isDownloading ? undefined : (
+                                <WPIconDownload size={14} />
+                              )
+                            }
+                          >
+                            Apply
+                          </Button>
+                          {(result.attributes.files?.[0]?.file_id || downloadUrl) && (
+                            <Button
+                              size="xs"
+                              color="gray"
+                              variant="light"
+                              loading={isDownloading}
+                              disabled={isDownloading}
+                              onClick={() => this.applySecondarySubtitle(result)}
+                              title="Set as Secondary Subtitle (Dual-Language)"
+                            >
+                              + 2nd
+                            </Button>
+                          )}
+                        </div>
                       )}
                     </div>
                   );
@@ -589,11 +761,49 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
                   style={{ flex: 1 }}
                   size="xs"
                   placeholder="https://.../subtitles.vtt or .srt URL"
-                  value={roomSubtitle || ""}
+                  value={this.state.manualSubtitleUrl}
                   disabled={!canControl}
-                  onChange={(e) =>
-                    this.props.socket.emit("CMD:subtitle", e.target.value)
-                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    // Update local state immediately
+                    this.setState({ manualSubtitleUrl: val });
+                    // Debounce: only emit on Enter/blur or after 300ms
+                    if (this.subtitleInputDebounceTimer !== null) {
+                      clearTimeout(this.subtitleInputDebounceTimer);
+                    }
+                    this.subtitleInputDebounceTimer = window.setTimeout(() => {
+                      let url = val;
+                      // Prepend serverPath for relative URLs
+                      if (url.startsWith("/")) {
+                        url = serverPath + url;
+                      }
+                      this.props.socket.emit("CMD:subtitle", url);
+                    }, 300);
+                  }}
+                  onBlur={(e) => {
+                    if (this.subtitleInputDebounceTimer !== null) {
+                      clearTimeout(this.subtitleInputDebounceTimer);
+                      this.subtitleInputDebounceTimer = null;
+                    }
+                    let url = e.target.value;
+                    if (url.startsWith("/")) {
+                      url = serverPath + url;
+                    }
+                    this.props.socket.emit("CMD:subtitle", url);
+                  }}
+                  onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
+                    if (e.key === "Enter") {
+                      if (this.subtitleInputDebounceTimer !== null) {
+                        clearTimeout(this.subtitleInputDebounceTimer);
+                        this.subtitleInputDebounceTimer = null;
+                      }
+                      let url = e.currentTarget.value;
+                      if (url.startsWith("/")) {
+                        url = serverPath + url;
+                      }
+                      this.props.socket.emit("CMD:subtitle", url);
+                    }
+                  }}
                 />
               </div>
             )}

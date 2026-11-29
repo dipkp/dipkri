@@ -1,7 +1,11 @@
 import React from "react";
 import { Link } from "react-router-dom";
+import { isNativeAndroidShell } from "../../utils/utils";
 
 export const Footer: React.FC = () => {
+  // The APK shell is a native app: no website footer (terms/privacy/faq links).
+  if (isNativeAndroidShell) return null;
+
   return (
     <>
       <style>{`

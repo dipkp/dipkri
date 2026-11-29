@@ -2,7 +2,7 @@ import React from "react";
 import { Modal, Button, Avatar, HoverCard, Text } from "@mantine/core";
 import firebase from "firebase/compat/app";
 import "firebase/compat/auth";
-import { serverPath } from "../../utils/utils";
+import { serverPath, isNativeAndroidShell } from "../../utils/utils";
 import config from "../../config";
 import { MetadataContext } from "../../MetadataContext";
 import {
@@ -91,6 +91,10 @@ export class ProfileModal extends React.Component<{
     const url = `https://discord.com/api/oauth2/authorize?client_id=1071707916719095908&redirect_uri=${encodeURIComponent(
       config.VITE_OAUTH_REDIRECT_HOSTNAME,
     )}%2Fdiscord%2Fauth&response_type=token&scope=identify`;
+    if (isNativeAndroidShell) {
+      window.location.href = url;
+      return;
+    }
     window.open(
       url,
       "_blank",
@@ -174,7 +178,8 @@ export class ProfileModal extends React.Component<{
             component="a"
             leftSection={<IconBrandGravatar />}
             href="https://gravatar.com"
-            target="_blank"
+            target={isNativeAndroidShell ? undefined : "_blank"}
+            rel={isNativeAndroidShell ? undefined : "noopener noreferrer"}
             color="blue"
           >
             Edit Gravatar

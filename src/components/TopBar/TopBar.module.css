@@ -8,10 +8,10 @@
   position: sticky;
   top: 0;
   z-index: var(--z-topbar);
-  height: 46px;
-  min-height: 46px;
-  max-height: 46px;
-  padding: 0 16px;
+  height: calc(46px + env(safe-area-inset-top, 0px));
+  min-height: calc(46px + env(safe-area-inset-top, 0px));
+  max-height: calc(46px + env(safe-area-inset-top, 0px));
+  padding: env(safe-area-inset-top, 0px) max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
   background: #09090B;
   border-bottom: 1px solid #202026;
   width: 100%;
@@ -45,13 +45,21 @@
   border-radius: 7px;
   object-fit: cover;
   display: block;
-  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
+  box-shadow: none;
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   user-select: none;
 }
 
 .brandLink:hover .topbarAppLogo {
   transform: scale(1.08) rotate(-2deg);
+}
+
+.brandWordmark {
+  height: 19px;
+  width: auto;
+  display: block;
+  object-fit: contain;
+  user-select: none;
 }
 
 .brandName {
@@ -133,14 +141,12 @@
   height: 6px;
   border-radius: 50%;
   background: #10b981;
-  box-shadow: 0 0 8px rgba(16, 185, 129, 0.7);
-  animation: syncPulse 2s infinite ease-in-out;
+  box-shadow: none;
 }
 
 .syncDotBehind {
   background: #f97316;
-  box-shadow: 0 0 8px rgba(249, 115, 22, 0.8);
-  animation: syncPulse 1.2s infinite ease-in-out;
+  box-shadow: none;
 }
 
 @keyframes syncPulse {
@@ -292,10 +298,10 @@
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  border: 1.5px solid rgba(99, 102, 241, 0.5);
+  border: 1.5px solid #202026;
   cursor: pointer;
-  box-shadow: 0 0 10px rgba(99, 102, 241, 0.25);
-  transition: all 0.2s ease;
+  box-shadow: none;
+  transition: border-color 0.2s ease, transform 0.2s ease;
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -303,17 +309,17 @@
 }
 
 .userAvatarRing:hover {
-  transform: scale(1.08);
-  border-color: rgba(6, 182, 212, 0.8);
-  box-shadow: 0 0 14px rgba(6, 182, 212, 0.4);
+  transform: scale(1.05);
+  border-color: #525df1;
+  box-shadow: none;
 }
 
 @media only screen and (max-width: 600px) {
   .topBar {
-    height: 40px;
-    min-height: 40px;
-    max-height: 40px;
-    padding: 0 10px;
+    height: calc(40px + env(safe-area-inset-top, 0px));
+    min-height: calc(40px + env(safe-area-inset-top, 0px));
+    max-height: calc(40px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) max(10px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
     gap: 8px;
   }
 

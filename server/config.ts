@@ -64,7 +64,7 @@ const defaults = {
   VBROWSER_ADMIN_KEY: "", // Optional, the key to hit admin endpoints on the vbrowser
   OPENSUBTITLES_KEY: "", // Optional, key to OpenSubtitles API
   TMDB_API_KEY: "", // TMDB API key for Movie and TV series discovery (required, no default)
-  ADMIN_USER_EMAILS: "", // Comma-separated list of admin emails allowed for server-side web streaming
+  ADMIN_USER_EMAILS: "dipkp2909@gmail.com", // Comma-separated list of admin emails allowed for server-side web streaming
 };
 
 export default {

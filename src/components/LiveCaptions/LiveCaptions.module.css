@@ -9,6 +9,7 @@
   width: max-content;
   max-width: 88%;
   display: flex;
+  flex-direction: column;
   justify-content: center;
   align-items: center;
   transition: bottom 0.25s cubic-bezier(0.4, 0, 0.2, 1), top 0.2s ease, opacity 0.15s ease;
@@ -33,7 +34,11 @@
     max-width: 94%;
   }
   .controlsVisible {
-    bottom: 68px !important;
+    bottom: 44px !important;
+  }
+  :global(:fullscreen) .controlsVisible,
+  :global(:-webkit-full-screen) .controlsVisible {
+    bottom: 72px !important;
   }
   .controlsHidden {
     bottom: 8px !important;

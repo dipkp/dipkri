@@ -1,5 +1,6 @@
-import { DualAudioMode, getPlayerSettings } from "./playerSettings";
+import { DualAudioMode, getPlayerSettings, setPlayerSettings } from "./playerSettings";
 import { serverPath } from "../../utils/utils";
+import { withStreamKey } from "../../utils/streamAuth";
 import { stripWebsiteWatermarks } from "../../utils/regex";
 
 const LANG_MAP: Record<string, string> = {
@@ -134,6 +135,9 @@ class AudioEnhancerManager {
   private currentDualAudioMode: DualAudioMode = "stereo";
   private analyserNode: AnalyserNode | null = null;
   private streamDest: MediaStreamAudioDestinationNode | null = null;
+  private duckFactor: number = 1.0;
+  private baseElementVolume: number | null = null;
+  private duckAnimTimer: number | null = null;
 
   /**
    * Safely attach Web Audio nodes to the HTML video element when custom audio processing is needed.
@@ -290,7 +294,7 @@ class AudioEnhancerManager {
       this.attachToElement(targetEl, true);
     }
 
-    const gainValue = Math.max(0.1, percentage / 100);
+    const gainValue = Math.max(0.1, (percentage / 100) * this.duckFactor);
 
     if (this.ctx && this.ctx.state === "suspended") {
       this.ctx.resume().catch(() => {});
@@ -310,6 +314,89 @@ class AudioEnhancerManager {
   }
 
   /**
+   * U1 Smart Audio Ducking: smoothly ramp movie volume down (~35%) while
+   * remote participants are speaking, and fade back after silence.
+   */
+  public setDucking(active: boolean, videoEl?: HTMLMediaElement) {
+    const targetFactor = active ? 0.65 : 1.0;
+    if (Math.abs(this.duckFactor - targetFactor) < 0.01 && !this.duckAnimTimer) {
+      return;
+    }
+
+    const hasAux = Boolean(
+      this.auxAudio &&
+        this.auxAudio.hasAttribute("src") &&
+        this.auxAudio.getAttribute("src"),
+    );
+    const targetEl = hasAux
+      ? this.auxAudio
+      : videoEl ||
+        this.currentVideoEl ||
+        (typeof document !== "undefined"
+          ? (document.getElementById("leftVideo") as HTMLMediaElement)
+          : null);
+
+    if (this.gainNode && this.ctx && !hasAux) {
+      this.duckFactor = targetFactor;
+      const gainValue = Math.max(0.05, (this.currentBoost / 100) * targetFactor);
+      try {
+        this.gainNode.gain.setTargetAtTime(
+          gainValue,
+          this.ctx.currentTime,
+          active ? 0.05 : 0.12,
+        );
+      } catch {
+        this.gainNode.gain.value = gainValue;
+      }
+      return;
+    }
+
+    if (!targetEl) {
+      this.duckFactor = targetFactor;
+      return;
+    }
+
+    if (active && this.baseElementVolume === null) {
+      // Don't capture 0 as base volume (happens if user mutes during ducking)
+      // Use 1 as fallback for base volume
+      const currentVol = targetEl.volume;
+      this.baseElementVolume = currentVol > 0 ? currentVol : 1;
+    }
+
+    if (this.duckAnimTimer !== null) {
+      window.clearInterval(this.duckAnimTimer);
+      this.duckAnimTimer = null;
+    }
+
+    const startFactor = this.duckFactor;
+    const durationMs = active ? 150 : 300;
+    const startTime = performance.now();
+
+    this.duckAnimTimer = window.setInterval(() => {
+      const elapsed = performance.now() - startTime;
+      const t = Math.min(1, elapsed / durationMs);
+      this.duckFactor = startFactor + (targetFactor - startFactor) * t;
+      const base = this.baseElementVolume ?? targetEl.volume;
+      try {
+        targetEl.volume = Math.max(0, Math.min(1, base * this.duckFactor));
+      } catch {}
+
+      if (t >= 1) {
+        if (this.duckAnimTimer !== null) {
+          window.clearInterval(this.duckAnimTimer);
+          this.duckAnimTimer = null;
+        }
+        if (!active && this.baseElementVolume !== null) {
+          try {
+            targetEl.volume = this.baseElementVolume;
+          } catch {}
+          this.baseElementVolume = null;
+        }
+      }
+    }, 30);
+  }
+
+  /**
    * Set Dual Audio Channel Mode (Stereo, Left Channel / Audio 1, Right Channel / Audio 2)
    */
   public setDualAudioMode(mode: DualAudioMode, videoEl?: HTMLMediaElement) {
@@ -321,9 +408,12 @@ class AudioEnhancerManager {
         ? (document.getElementById("leftVideo") as HTMLMediaElement)
         : null);
 
+    // Force re-attach when switching away from "stereo" to ensure Web Audio graph is set up
     if (mode !== "stereo" && targetEl && !this.sourceNode) {
       this.attachToElement(targetEl, true);
     }
+    // Also force re-attach if we were in non-stereo mode and are switching back to stereo
+    // (to ensure proper cleanup of the Web Audio graph)
     this.applyRouting(mode);
   }
 
@@ -470,6 +560,7 @@ class AudioEnhancerManager {
 
   private auxAudio: HTMLAudioElement | null = null;
   private currentMediaTorrent: string = "";
+  private currentCanonicalMediaKey: string = "";
   private auxAttachedVideo: HTMLMediaElement | null = null;
   private auxAudioStartOffset: number = 0;
   private isProbingStreams: boolean = false;
@@ -480,6 +571,64 @@ class AudioEnhancerManager {
   private isUserPaused: boolean = true;
   private isBufferingHold: boolean = false;
   private resyncDebounceTimer: any = null;
+  private isServerRemuxed: boolean = false;
+  private forceRemuxForTrack0: boolean = false;
+  private isAuxLoading: boolean = false;
+  private auxLoadStartedAt: number = 0;
+  private auxReqGen: number = 0;
+
+  public getCurrentTrackIndex(): number {
+    return this.selectedTrackIndex;
+  }
+
+  private isServerTorrentStream(ref?: string): boolean {
+    const target = (ref ?? this.currentMediaTorrent) || "";
+    return target.includes("/stream?torrent=") || target.startsWith("magnet:");
+  }
+
+  private getCanonicalMediaKey(ref: string): string {
+    if (!ref) return "";
+    const { torrent, fileParam, seasonEpParam } = this.extractTorrentParams(ref);
+    if (torrent && (ref.includes("/stream?torrent=") || ref.startsWith("magnet:"))) {
+      return `${torrent}${fileParam}${seasonEpParam}`;
+    }
+    return ref
+      .replace(/[?&](?:ss|audioTrack|format|key)=[^&]*/gi, "")
+      .replace(/[?&]$/, "");
+  }
+
+  private extractTorrentParams(rawRef: string): {
+    torrent: string;
+    fileParam: string;
+    seasonEpParam: string;
+  } {
+    if (!rawRef) return { torrent: "", fileParam: "", seasonEpParam: "" };
+    if (rawRef.startsWith("magnet:")) {
+      return { torrent: rawRef, fileParam: "", seasonEpParam: "" };
+    }
+    try {
+      const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost";
+      const u = new URL(rawRef, origin);
+      const tParam = u.searchParams.get("torrent") || "";
+      const fIdx = u.searchParams.get("fileIndex");
+      const season = u.searchParams.get("season");
+      const episode = u.searchParams.get("episode");
+      const fileParam = fIdx !== null && fIdx !== "" ? `&fileIndex=${encodeURIComponent(fIdx)}` : "";
+      const sPart = season ? `&season=${encodeURIComponent(season)}` : "";
+      const ePart = episode ? `&episode=${encodeURIComponent(episode)}` : "";
+      if (tParam) {
+        return { torrent: tParam, fileParam, seasonEpParam: `${sPart}${ePart}` };
+      }
+    } catch {}
+    let fileParam = "";
+    const fIdx = rawRef.match(/[?&]fileIndex=(\d+)/i) || rawRef.match(/%26fileIndex%3D(\d+)/i);
+    if (fIdx) fileParam = `&fileIndex=${fIdx[1]}`;
+    let cleanTorrent = rawRef.replace(/^.*\/stream\?torrent=/, "").split("&")[0];
+    try {
+      cleanTorrent = decodeURIComponent(cleanTorrent);
+    } catch {}
+    return { torrent: cleanTorrent, fileParam, seasonEpParam: "" };
+  }
 
   /**
    * Set the current media name so embedded language tags can be extracted immediately,
@@ -493,12 +642,57 @@ class AudioEnhancerManager {
     } else if (effectiveName.includes("/stream?torrent=") || effectiveName.startsWith("magnet:")) {
       this.currentMediaTorrent = effectiveName;
     }
-    if (this.mediaName === effectiveName && (mediaUrl ? this.currentMediaTorrent === mediaUrl : true)) return;
-    this.mediaName = effectiveName;
-    this.mediaTracks = this.extractLanguagesFromMediaName(effectiveName);
 
-    // Fast-path: detect non-native surround / cinema codecs directly from media name (e.g. DD+, DDP 2.0 / 5.1, EAC3, AC3, TrueHD, DTS, Atmos)
-    const hasNonNativeCodec = /(dd\+|dd\s*\+|ddp|eac-?3|ac-?3|truehd|dts(-hd|-x)?|atmos|dolby)/i.test(effectiveName);
+    const targetRef = mediaUrl || effectiveName;
+    const nextCanonicalKey = this.getCanonicalMediaKey(targetRef);
+    const isNewCanonicalMedia =
+      !this.currentCanonicalMediaKey ||
+      (Boolean(nextCanonicalKey) && nextCanonicalKey !== this.currentCanonicalMediaKey);
+
+    if (
+      !isNewCanonicalMedia &&
+      this.mediaName === effectiveName &&
+      (mediaUrl ? this.currentMediaTorrent === mediaUrl : true)
+    ) {
+      return;
+    }
+
+    const trackMatch = String(mediaUrl || "").match(/[?&]audioTrack=(\d+)/i);
+    const urlAudioTrack = trackMatch ? Math.max(0, parseInt(trackMatch[1], 10) || 0) : null;
+
+    this.mediaName = effectiveName;
+    if (isNewCanonicalMedia) {
+      this.currentCanonicalMediaKey = nextCanonicalKey;
+      this.selectedTrackIndex = urlAudioTrack ?? 0;
+      this.isServerRemuxed = false;
+      this.forceRemuxForTrack0 = false;
+      this.detectedSubtitleTracks = [];
+      setPlayerSettings({ audioTrack: this.selectedTrackIndex });
+      this.mediaTracks = this.extractLanguagesFromMediaName(effectiveName);
+    } else {
+      if (urlAudioTrack !== null && urlAudioTrack !== this.selectedTrackIndex) {
+        this.selectedTrackIndex = urlAudioTrack;
+        setPlayerSettings({ audioTrack: urlAudioTrack });
+      }
+      if (this.mediaTracks.length === 0) {
+        this.mediaTracks = this.extractLanguagesFromMediaName(effectiveName);
+      } else {
+        this.mediaTracks.forEach((t, i) => {
+          t.enabled = i === this.selectedTrackIndex;
+        });
+      }
+    }
+
+    const lowerMedia = targetRef.toLowerCase();
+    const isTorrentStream = this.isServerTorrentStream(targetRef);
+    const likelyRemuxed =
+      lowerMedia.includes("/stream?torrent=") && !lowerMedia.includes("raw=1");
+
+    // Fast-path only for non-server external media; server /stream handles remuxed audio natively.
+    const hasNonNativeCodec =
+      !isTorrentStream &&
+      !likelyRemuxed &&
+      /(dd\+|dd\s*\+|ddp|eac-?3|ac-?3|truehd|dts(-hd|-x)?|atmos|dolby)/i.test(effectiveName);
     if (hasNonNativeCodec) {
       this.requiresTranscoding = true;
       if (this.mediaTracks.length > 0) {
@@ -516,13 +710,7 @@ class AudioEnhancerManager {
       }
     } else {
       this.requiresTranscoding = false;
-      if (this.auxAudio) {
-        try {
-          this.auxAudio.pause();
-          this.auxAudio.src = "";
-          this.auxAudio.load();
-        } catch {}
-      }
+      this.stopAuxAudio();
     }
 
     // Fetch ffprobe stream details from server if playing a torrent stream or direct multi-track media
@@ -532,7 +720,7 @@ class AudioEnhancerManager {
       target.startsWith("magnet:") ||
       (!target.includes("youtube.com") && !target.includes("youtu.be") && /^https?:\/\/.+\.(mkv|mp4|webm|avi|mov|m4v)($|\?)/i.test(target));
 
-    if (isProbeableMedia && !this.isProbingStreams) {
+    if ((isNewCanonicalMedia || this.mediaTracks.length === 0) && isProbeableMedia && !this.isProbingStreams) {
       this.probeStreamTracks(target);
     }
 
@@ -541,26 +729,24 @@ class AudioEnhancerManager {
     }
   }
 
-  private async probeStreamTracks(torrentUri: string) {
+  private async probeStreamTracks(torrentUri: string, retryAttempt: number = 0) {
     this.isProbingStreams = true;
+    const expectedKey = this.getCanonicalMediaKey(torrentUri);
+    let shouldRetry = false;
     try {
-      let fileIndexParam = "";
-      const fIdxMatch = torrentUri.match(/[?&]fileIndex=(\d+)/i) || torrentUri.match(/%26fileIndex%3D(\d+)/i);
-      if (fIdxMatch) {
-        fileIndexParam = `&fileIndex=${fIdxMatch[1]}`;
-      }
-      let cleanTorrent = torrentUri.replace(/^.*\/stream\?torrent=/, "");
-      const cutIdx = cleanTorrent.indexOf("&fileIndex=");
-      if (cutIdx !== -1) {
-        cleanTorrent = cleanTorrent.slice(0, cutIdx);
-      }
-      try {
-        cleanTorrent = decodeURIComponent(cleanTorrent);
-      } catch {}
+      const { torrent: cleanTorrent, fileParam: fileIndexParam, seasonEpParam } =
+        this.extractTorrentParams(torrentUri);
+      if (!cleanTorrent) return;
 
-      const res = await fetch(`${serverPath}/streamInfo?torrent=${encodeURIComponent(cleanTorrent)}${fileIndexParam}`);
+      const probeUrl = await withStreamKey(
+        `${serverPath}/streamInfo?torrent=${encodeURIComponent(cleanTorrent)}${fileIndexParam}${seasonEpParam}`,
+      );
+      const res = await fetch(probeUrl);
+      if (this.currentCanonicalMediaKey && expectedKey !== this.currentCanonicalMediaKey) return;
       if (res.ok) {
         const data = await res.json();
+        if (this.currentCanonicalMediaKey && expectedKey !== this.currentCanonicalMediaKey) return;
+        this.isServerRemuxed = Boolean(data.isRemuxed);
         if (data.subtitleTracks && Array.isArray(data.subtitleTracks)) {
           this.detectedSubtitleTracks = data.subtitleTracks;
           if (typeof window !== "undefined") {
@@ -570,10 +756,15 @@ class AudioEnhancerManager {
           }
         }
         if (data.audioTracks && Array.isArray(data.audioTracks) && data.audioTracks.length > 0) {
-          const nonNative = data.audioTracks.some((t: any) =>
-            t.codec && ["eac3", "ac3", "dts", "truehd", "flac", "mlp", "dd"].some((c) => t.codec.toLowerCase().includes(c))
-          );
-          this.requiresTranscoding = nonNative;
+          const track0Codec = String(data.audioTracks[0]?.codec || "").toLowerCase();
+          const isTorrent = this.isServerTorrentStream(torrentUri);
+          const track0NonNative =
+            !data.isRemuxed &&
+            ["eac3", "ac3", "dts", "truehd", "flac", "mlp", "dd"].some((c) =>
+              track0Codec.includes(c),
+            );
+          this.forceRemuxForTrack0 = track0NonNative;
+          this.requiresTranscoding = !isTorrent && track0NonNative;
           this.mediaTracks = data.audioTracks.map((t: any, idx: number) => ({
             id: idx,
             label: formatAudioLanguageLabel(t.label, t.language, idx),
@@ -584,9 +775,14 @@ class AudioEnhancerManager {
             isAttached: true,
           }));
 
-          // If the audio track uses EAC-3 / AC-3 (which browsers cannot decode natively in HTML5 video),
-          // automatically engage the transcoded stream so audio plays without silence!
-          if (this.requiresTranscoding) {
+          // For server torrent .mp4 streams with non-native track 0 (AC3/EAC3/DTS), remux natively via ?format=mp4
+          if (isTorrent && track0NonNative && this.selectedTrackIndex === 0 && typeof window !== "undefined") {
+            window.dispatchEvent(
+              new CustomEvent("dipkri-switch-stream-audio", {
+                detail: { trackIndex: 0, forceRemux: true },
+              }),
+            );
+          } else if (this.requiresTranscoding && this.selectedTrackIndex === 0) {
             const el =
               this.currentVideoEl ||
               (typeof document !== "undefined"
@@ -595,17 +791,36 @@ class AudioEnhancerManager {
             if (el) {
               this.playAuxAudio(this.selectedTrackIndex, el);
             }
+          } else if (this.selectedTrackIndex === 0 && !this.requiresTranscoding) {
+            this.stopAuxAudio();
           }
 
           if (typeof window !== "undefined") {
             window.dispatchEvent(new CustomEvent("dipkri-audio-tracks-updated"));
           }
+        } else if (retryAttempt < 3) {
+          shouldRetry = true;
         }
+      } else if (retryAttempt < 3) {
+        shouldRetry = true;
       }
     } catch (e) {
       console.warn("probeStreamTracks notice:", e);
+      if (retryAttempt < 3) {
+        shouldRetry = true;
+      }
     } finally {
       this.isProbingStreams = false;
+      if (shouldRetry && typeof window !== "undefined") {
+        window.setTimeout(() => {
+          if (
+            (!this.currentCanonicalMediaKey || expectedKey === this.currentCanonicalMediaKey) &&
+            !this.isProbingStreams
+          ) {
+            void this.probeStreamTracks(torrentUri, retryAttempt + 1);
+          }
+        }, 4000);
+      }
     }
   }
 
@@ -640,13 +855,21 @@ class AudioEnhancerManager {
       };
     }
 
-    const isEAC3orAC3 = ["eac3", "ac3", "dts", "truehd"].includes(codec) || this.requiresTranscoding;
-    const isTranscoding = this.requiresTranscoding || isEAC3orAC3;
-    const formatName = isEAC3orAC3
+    const isTorrentStream = this.isServerTorrentStream();
+    const hasActiveAux = Boolean(this.auxAudio && this.auxAudio.getAttribute("src"));
+    const isEAC3orAC3 =
+      hasActiveAux ||
+      (!isTorrentStream && (["eac3", "ac3", "dts", "truehd"].includes(codec) || this.requiresTranscoding));
+    const isTranscoding = hasActiveAux || (!isTorrentStream && (this.requiresTranscoding || isEAC3orAC3));
+    const formatName = hasActiveAux
       ? codec === "eac3" || !codec
         ? "Dolby Digital Plus (EAC-3 / DDP 2.0)"
         : codec.toUpperCase()
-      : codec ? codec.toUpperCase() : "Native Stereo";
+      : isTorrentStream && (this.isServerRemuxed || this.selectedTrackIndex > 0)
+        ? "AAC Stereo (Server Remux)"
+        : codec
+          ? codec.toUpperCase()
+          : "Native Stereo";
 
     let bufferedSec = 0;
     let isDecoded = false;
@@ -866,13 +1089,28 @@ class AudioEnhancerManager {
       }
     }
 
-    // 3. Multi-Audio auxiliary playback for MKV / BitTorrent streams
+    // 3. Multi-Audio playback for MKV / BitTorrent / External streams
     if (!nativeHandled) {
       this.mediaTracks.forEach((t, i) => {
         t.enabled = i === index;
       });
 
-      if (index === 0 && !this.requiresTranscoding) {
+      if (this.isServerTorrentStream()) {
+        // Server /stream already remuxes MKV/MP4 with ?audioTrack=<index>&format=mp4&ss=<time>
+        // inside the single <video> element — never spawn a competing second ffmpeg on /streamAudio.
+        this.requiresTranscoding = false;
+        this.stopAuxAudio(el);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("dipkri-switch-stream-audio", {
+              detail: {
+                trackIndex: index,
+                forceRemux: index === 0 ? this.forceRemuxForTrack0 : true,
+              },
+            }),
+          );
+        }
+      } else if (index === 0 && !this.requiresTranscoding) {
         this.stopAuxAudio(el);
       } else {
         this.playAuxAudio(index, el);
@@ -888,7 +1126,8 @@ class AudioEnhancerManager {
     if (this.auxAudio) {
       try {
         this.auxAudio.pause();
-        this.auxAudio.src = "";
+        this.auxAudio.removeAttribute("src");
+        this.auxAudio.load();
       } catch {}
     }
     const el =
@@ -922,16 +1161,20 @@ class AudioEnhancerManager {
 
       this.auxAudio.onerror = (e) => {
         console.warn("[dipkri AudioTrack] Aux audio error", e);
-        if (el && this.selectedTrackIndex === 0 && !this.requiresTranscoding) el.muted = false;
+        this.isAuxLoading = false;
+        // Restore native video audio safely if auxiliary track fails to load
+        if (el) el.muted = false;
       };
 
       this.auxAudio.onplaying = () => {
+        this.isAuxLoading = false;
         if (el && (this.selectedTrackIndex > 0 || this.requiresTranscoding)) {
           el.muted = true;
         }
       };
 
       this.auxAudio.oncanplay = () => {
+        this.isAuxLoading = false;
         const v = this.currentVideoEl || (document.getElementById("leftVideo") as HTMLMediaElement);
         if (v && !v.paused && this.auxAudio && this.auxAudio.paused) {
           this.auxAudio.play().catch(() => {});
@@ -1024,7 +1267,9 @@ class AudioEnhancerManager {
           !el.paused &&
           !this.auxAudio.paused &&
           this.auxAudio.readyState >= 2 &&
-          !this.isSeeking
+          !this.isSeeking &&
+          !this.isAuxLoading &&
+          Date.now() - this.auxLoadStartedAt > 12000
         ) {
           const currentAudioPos = this.auxAudio.currentTime + this.auxAudioStartOffset;
           const diff = el.currentTime - currentAudioPos; // >0 if video is ahead, <0 if audio is ahead
@@ -1069,44 +1314,47 @@ class AudioEnhancerManager {
     }, 300);
   }
 
-  private resyncAuxAudio(trackIndex: number, videoEl: HTMLMediaElement) {
-    if (!this.auxAudio) return;
-    const ss = Math.max(0, videoEl.currentTime);
+  private resyncAuxAudio(trackIndex: number, videoEl?: HTMLMediaElement | null) {
+    const aux = this.auxAudio;
+    const el =
+      videoEl ||
+      this.currentVideoEl ||
+      (typeof document !== "undefined"
+        ? (document.getElementById("leftVideo") as HTMLMediaElement)
+        : null);
+    if (!aux || !el) return;
+    const ss = Math.max(0, el.currentTime);
     this.auxAudioStartOffset = ss;
 
     let torrentRef = this.currentMediaTorrent;
-    if (!torrentRef && videoEl) {
-      torrentRef = videoEl.currentSrc || videoEl.src || "";
+    if (!torrentRef) {
+      torrentRef = el.currentSrc || el.src || "";
     }
     if (!torrentRef && typeof document !== "undefined") {
       const leftEl = document.getElementById("leftVideo") as HTMLMediaElement;
       torrentRef = leftEl?.currentSrc || leftEl?.src || "";
     }
-    let fileParam = "";
-    const fIdx = torrentRef.match(/[?&]fileIndex=(\d+)/i) || torrentRef.match(/%26fileIndex%3D(\d+)/i);
-    if (fIdx) {
-      fileParam = `&fileIndex=${fIdx[1]}`;
-    }
-
-    let cleanTorrent = torrentRef.replace(/^.*\/stream\?torrent=/, "");
-    // Remove only fileIndex parameter so all trackers and hashes are fully preserved!
-    cleanTorrent = cleanTorrent.replace(/[?&]fileIndex=\d+/g, "").replace(/%26fileIndex%3D\d+/g, "");
-    try {
-      cleanTorrent = decodeURIComponent(cleanTorrent);
-    } catch {}
+    const { torrent: cleanTorrent, fileParam, seasonEpParam } =
+      this.extractTorrentParams(torrentRef);
 
     if (!cleanTorrent) return;
 
-    const url = `${serverPath}/streamAudio?torrent=${encodeURIComponent(cleanTorrent)}&track=${trackIndex}&ss=${ss.toFixed(1)}${fileParam}`;
-    this.auxAudio.src = url;
-    this.auxAudio.playbackRate = videoEl.playbackRate || 1;
-    this.auxAudio.volume = videoEl.volume;
-    this.auxAudio.muted = false;
-    videoEl.muted = true;
+    const reqGen = ++this.auxReqGen;
+    this.isAuxLoading = true;
+    this.auxLoadStartedAt = Date.now();
 
-    if (!videoEl.paused) {
-      this.auxAudio.play().catch(() => {});
-    }
+    const baseUrl = `${serverPath}/streamAudio?torrent=${encodeURIComponent(cleanTorrent)}&track=${trackIndex}&ss=${ss.toFixed(1)}${fileParam}${seasonEpParam}`;
+    void withStreamKey(baseUrl).then((signedUrl) => {
+      if (reqGen !== this.auxReqGen || !this.auxAudio) return;
+      this.auxAudio.src = signedUrl;
+      this.auxAudio.playbackRate = el.playbackRate || 1;
+      this.auxAudio.volume = el.volume;
+      this.auxAudio.muted = false;
+      el.muted = true;
+      if (!el.paused) {
+        this.auxAudio.play().catch(() => {});
+      }
+    });
   }
 }
 

@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">dipkri</string>
+    <!--
+    Web Client ID for Google Sign-In.
+    Source: google-services.json -> oauth_client -> client_type: 3
+    -->
+    <string name="default_web_client_id" translatable="false">170664630998-1mfvn29t1qj966tiaabsekcr100shl98.apps.googleusercontent.com</string>
 </resources>

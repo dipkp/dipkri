@@ -51,7 +51,7 @@
   --glass-blur-sm: 8px;
 
   /* Z-Index Hierarchy — Clean layers, no collisions */
-  --z-bubbles: 30;           /* Floating webcam bubbles — below controls */
+  --z-bubbles: 48;           /* Floating webcam bubbles — above video overlays, below controls */
   --z-captions: 32;          /* LiveCaptions — above bubbles, below controls */
   --z-controls: 40;          /* Bottom controls bar — main player UI */
   --z-top-overlays: 42;      /* Top-left title/magnet, top-right emoji bar */
@@ -360,9 +360,9 @@ a:hover {
 .mantine-Textarea-input:focus-within,
 .mantine-Input-input:focus-within,
 .mantine-PasswordInput-input:focus-within {
-  border-color: var(--accent-primary) !important;
-  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25) !important;
-  background-color: rgba(255, 255, 255, 0.08) !important;
+  border-color: #525DF1 !important;
+  box-shadow: 0 0 0 1px #525DF1 !important;
+  background-color: #121217 !important;
 }
 
 /* Media Search / Link ComboBox: Desktop & Mobile Responsive Styling */
@@ -392,14 +392,14 @@ a:hover {
   height: 28px;
   padding: 0 9px;
   border-radius: 7px;
-  border: 1px solid rgba(56, 189, 248, 0.75);
-  background: linear-gradient(135deg, #0284c7, #38bdf8);
-  color: #ffffff;
+  border: 1px solid #202026;
+  background: #121217;
+  color: #f4f4f5;
   font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
-  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.45);
+  box-shadow: none;
 }
 
 .dipkri-combobox-pill-play {
@@ -409,14 +409,14 @@ a:hover {
   height: 28px;
   padding: 0 10px;
   border-radius: 7px;
-  border: 1px solid rgba(34, 197, 94, 0.75);
-  background: linear-gradient(135deg, #16a34a, #22c55e);
+  border: 1px solid #525DF1;
+  background: #525DF1;
   color: #ffffff;
   font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
-  box-shadow: 0 2px 8px rgba(22, 163, 74, 0.45);
+  box-shadow: none;
 }
 
 .dipkri-combobox-mobile-clear {
@@ -497,17 +497,17 @@ a:hover {
   }
 
   .dipkri-combobox-mobile-btn-queue {
-    background: linear-gradient(135deg, #0284c7, #38bdf8);
-    color: #ffffff;
-    border: 1px solid rgba(56, 189, 248, 0.7);
-    box-shadow: 0 2px 8px rgba(2, 132, 199, 0.4);
+    background: #121217;
+    color: #f4f4f5;
+    border: 1px solid #202026;
+    box-shadow: none;
   }
 
   .dipkri-combobox-mobile-btn-play {
-    background: linear-gradient(135deg, #16a34a, #22c55e);
+    background: #525DF1;
     color: #ffffff;
-    border: 1px solid rgba(34, 197, 94, 0.7);
-    box-shadow: 0 2px 8px rgba(22, 163, 74, 0.4);
+    border: 1px solid #525DF1;
+    box-shadow: none;
   }
 }
 
@@ -596,10 +596,10 @@ a:hover {
 
 @keyframes pulse-glow {
   0%, 100% {
-    box-shadow: 0 0 15px rgba(99, 102, 241, 0.2);
+    box-shadow: none;
   }
   50% {
-    box-shadow: 0 0 30px rgba(99, 102, 241, 0.45);
+    box-shadow: none;
   }
 }
 
@@ -707,4 +707,58 @@ button,
 [role="button"],
 a {
   touch-action: manipulation;
+}
+
+/* ==========================================================================
+   Native Android shell (APK): behave like an installed app, not a browser
+   ========================================================================== */
+html.native-android,
+body.native-android {
+  overscroll-behavior: none;
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+body.native-android,
+body.native-android * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body.native-android input,
+body.native-android textarea,
+body.native-android [contenteditable="true"],
+body.native-android [contenteditable="true"] * {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+body.native-android img,
+body.native-android a {
+  -webkit-user-drag: none;
+}
+/* Native shell: modals and drawers must clear the status bar / cutout and keep
+   their header reachable instead of being clipped at the top edge. */
+body.native-android .mantine-Modal-content,
+body.native-android .mantine-Drawer-content {
+  margin-top: calc(8px + env(safe-area-inset-top, 0px));
+  margin-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  max-height: calc(100dvh - 16px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow: hidden;
+}
+
+body.native-android .mantine-Modal-body,
+body.native-android .mantine-Drawer-body {
+  max-height: calc(100dvh - 112px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+body.native-android .mantine-Modal-header,
+body.native-android .mantine-Drawer-header {
+  flex-shrink: 0;
 }

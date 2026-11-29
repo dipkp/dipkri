@@ -17,7 +17,7 @@ import twitch from "twitch-m3u8";
 import { type QueryResult } from "pg";
 import { Docker } from "./vm/docker.ts";
 import { resolveMediaUrl } from "./utils/regex.ts";
-import { getOrAddTorrent, getPlayableEpisodeFiles } from "./torrent.ts";
+import { getOrAddTorrent, getPlayableEpisodeFiles, removeTorrent } from "./torrent.ts";
 
 // Stateless pool instance to use for VMs if full management isn't needed
 let stateless: Docker | undefined = undefined;
@@ -49,12 +49,14 @@ export class Room {
   public playbackRate = 1;
   public paused = false;
   public loop = false;
+  public mediaVersion = 0;
   private chat: ChatMessage[] = [];
   private nameMap: StringDict = {};
   private pictureMap: StringDict = {};
   public vBrowser: AssignedVM | undefined = undefined;
   public creator: string | undefined = undefined; // email of the user who created the room (just used for stats)
   public creatorUid: string | undefined = undefined; // uid of the creator - the only one who may control playback
+  public hostClientId: string = ""; // active host clientId (supports guest/anonymous and disconnect transfer)
   public lock: string | undefined = undefined; // uid of the user who locked the room
   public playlist: PlaylistVideo[] = [];
 
@@ -69,17 +71,52 @@ export class Room {
   public isChatDisabled: boolean | undefined = undefined;
   public lastUpdateTime: Date = new Date();
   private preventTSUpdate = false;
+  private bufferingClients = new Map<string, string>();
+  private pausedForBuffering = false;
+  public controlMode: "host" | "cohosts" | "everyone" = "everyone";
+  public cohosts = new Set<string>();
+  private activePoll: {
+    id: string;
+    question: string;
+    options: Array<{ id: string; title: string; url: string; votes: string[] }>;
+    endsAt: number;
+    createdBy: string;
+    ended?: boolean;
+    winner?: { id: string; title: string; url: string; votes: number } | null;
+  } | null = null;
+  private pollTimer?: NodeJS.Timeout;
+  private intermission: {
+    active: boolean;
+    endsAt: number;
+    durationSec: number;
+    readyIds: string[];
+    startedBy: string;
+  } | null = null;
+  private intermissionTimer?: NodeJS.Timeout;
+  private roulettePool: Array<{
+    id: string;
+    clientId: string;
+    userName: string;
+    title: string;
+    url: string;
+  }> = [];
+  private recentReactions: Array<{ emoji: string; ts: number }> = [];
+  private hotMoments: Array<{
+    timestamp: number;
+    topEmoji: string;
+    count: number;
+  }> = [];
   // Not really a queue since there's no ordering, we just retry as long as this is set
   // If we want a real queue then we need external processing of the jobs and a way to update the room from outside
   public vBrowserQueue:
     | {
-        roomId: string;
-        queueTime: Date;
-        isLarge: boolean;
-        region: string;
-        uid: string;
-        clientId: string;
-      }
+      roomId: string;
+      queueTime: Date;
+      isLarge: boolean;
+      region: string;
+      uid: string;
+      clientId: string;
+    }
     | undefined = undefined;
 
   constructor(
@@ -99,6 +136,8 @@ export class Room {
     }
 
     this.tsInterval = setInterval(async () => {
+      // Guard: prevent emission during room destruction or when no video is loaded
+      if (this.preventTSUpdate || !this.video) return;
       // console.log(roomId, this.video, this.roster, this.tsMap, this.nameMap);
       // Clean up the data of users who aren't in the room anymore
       const memberIds = this.roster.map((p) => p.id);
@@ -114,7 +153,8 @@ export class Room {
     }, 1000);
 
     io.of(roomId).use(async (socket, next) => {
-      if (postgres) {
+      try {
+        if (postgres) {
         const result = await postgres.query(
           `SELECT password, owner, "isSubRoom" FROM room where "roomId" = $1`,
           [this.roomId],
@@ -200,16 +240,25 @@ export class Room {
       // Keep track of the current socketID associated with this client (only used for signaling and kicking)
       this.socketIdMap[clientId] = socket.id;
       if (!this.roster.find(user => user.id === clientId)) {
-        this.roster.push({ id: clientId });
+        this.roster.push({ id: clientId, uid: socket.uid || undefined });
       }
 
-      next();
+        next();
+      } catch (err) {
+        next(err as Error);
+      }
     });
     io.of(roomId).on("connection", async (socket: Socket) => {
       const clientId = socket.handshake.query?.clientId;
       if (typeof clientId !== "string") {
         // We already validated in middleware above, this is just to satisfy TS
         return;
+      }
+      if (!this.creatorUid) {
+        this.creatorUid = clientId;
+      }
+      if (!this.hostClientId) {
+        this.hostClientId = clientId;
       }
 
       redisCount("connectStarts");
@@ -220,6 +269,23 @@ export class Room {
       socket.emit("REC:pictureMap", this.pictureMap);
       socket.emit("REC:tsMap", this.tsMap);
       socket.emit("REC:lock", this.lock);
+      socket.emit("REC:controlMode", this.controlMode);
+      socket.emit("REC:cohosts", Array.from(this.cohosts));
+      if (this.activePoll) {
+        socket.emit("REC:pollUpdate", this.activePoll);
+      }
+      if (this.intermission?.active) {
+        socket.emit("REC:intermission", this.intermission);
+      }
+      if (this.roulettePool.length > 0) {
+        socket.emit("REC:rouletteUpdate", {
+          pool: this.roulettePool,
+          spinning: false,
+        });
+      }
+      if (this.hotMoments.length > 0) {
+        socket.emit("REC:hotMoments", this.hotMoments);
+      }
       socket.emit("chatinit", this.chat);
       socket.emit("playlist", this.playlist);
       this.getRoomState(socket);
@@ -229,29 +295,49 @@ export class Room {
       socket.uid = "";
       socket.isSub = false;
 
+      const isRoomHost = () =>
+        (Boolean(this.creatorUid) &&
+          (socket.uid === this.creatorUid || socket.clientId === this.creatorUid)) ||
+        (Boolean(this.hostClientId) && socket.clientId === this.hostClientId);
+
       // Check if this socket matches this.lock UID
       const validateLock = () => {
         return !this.lock || socket.uid === this.lock;
       };
 
-      // Playback belongs to the host. Rooms created before this field existed
-      // (they die on restart anyway) stay open so nobody loses control mid-film.
       const validateHost = () => {
-        if (!this.creatorUid || socket.uid === this.creatorUid) {
+        if (this.controlMode === "host") {
+          if (isRoomHost()) return true;
+          socket.emit("errorMessage", "Only the host can control playback.");
+          return false;
+        }
+        if (this.controlMode === "cohosts") {
+          if (isRoomHost() || this.cohosts.has(socket.clientId)) return true;
+          socket.emit("errorMessage", "Only the host or co-hosts can control playback.");
+          return false;
+        }
+        if (this.controlMode === "everyone") {
           return true;
         }
         socket.emit("errorMessage", "Only the host can control playback.");
         return false;
       };
 
-      // Check if this socket matches the room owner UID
+      // Check if this socket matches the room owner UID (fail closed to isRoomHost if no DB owner)
       const validateOwner = async () => {
-        const result = await postgres?.query(
-          'SELECT owner FROM room where "roomId" = $1',
-          [this.roomId],
-        );
-        const owner = result?.rows[0]?.owner;
-        return !owner || socket.uid === owner;
+        try {
+          const result = await postgres?.query(
+            'SELECT owner FROM room where "roomId" = $1',
+            [this.roomId],
+          );
+          const owner = result?.rows[0]?.owner;
+          if (owner) {
+            return Boolean(socket.uid && socket.uid === owner);
+          }
+        } catch (e) {
+          console.warn("validateOwner query failed:", e);
+        }
+        return isRoomHost();
       };
 
       socket.on("CMD:name", (data: unknown) =>
@@ -261,19 +347,28 @@ export class Room {
         this.changeUserPicture(socket, String(data)),
       );
       socket.on("CMD:uid", async (raw: unknown) => {
-        let data = raw as { uid: string; token: string };
-        // Called when the user logs in, sets the socket's auth state
-        if (!data || !data.uid || !data.token) {
-          return;
-        }
-        const decoded = await validateUserToken(data.uid, data.token);
-        if (decoded?.uid) {
-          // This socket is now confirmed to be this UID
-          socket.uid = decoded?.uid;
-        }
-        const isSubscriber = await getIsSubscriberByUid(decoded?.uid);
-        if (isSubscriber) {
-          socket.isSub = true;
+        try {
+          let data = raw as { uid: string; token: string };
+          // Called when the user logs in, sets the socket's auth state
+          if (!data || !data.uid || !data.token) {
+            return;
+          }
+          const decoded = await validateUserToken(data.uid, data.token);
+          if (decoded?.uid) {
+            // This socket is now confirmed to be this UID
+            socket.uid = decoded?.uid;
+            // Update roster entry with the verified UID
+            const rosterEntry = this.roster.find((u) => u.id === socket.clientId);
+            if (rosterEntry) {
+              rosterEntry.uid = decoded.uid;
+            }
+          }
+          const isSubscriber = await getIsSubscriberByUid(decoded?.uid);
+          if (isSubscriber) {
+            socket.isSub = true;
+          }
+        } catch (e) {
+          console.warn("CMD:uid failed:", e);
         }
       });
       socket.on("CMD:host", (data: unknown) => {
@@ -284,20 +379,193 @@ export class Room {
             socket.emit("errorMessage", "Couldn't load that video.");
           });
       });
-      socket.on("CMD:play", () => {
-        validateLock() && validateHost() && this.playVideo(socket);
+      socket.on("CMD:play", (data: unknown) => {
+        if (!(validateLock() && validateHost())) return;
+        const time =
+          data && typeof data === "object" && Number.isFinite(Number((data as any).time))
+            ? Number((data as any).time)
+            : undefined;
+        this.playVideo(socket, time);
       });
-      socket.on("CMD:pause", () => {
-        validateLock() && validateHost() && this.pauseVideo(socket);
+      socket.on("CMD:pause", (data: unknown) => {
+        if (!(validateLock() && validateHost())) return;
+        const time =
+          data && typeof data === "object" && Number.isFinite(Number((data as any).time))
+            ? Number((data as any).time)
+            : undefined;
+        this.pauseVideo(socket, time);
       });
       socket.on("CMD:seek", (data: unknown) => {
-        validateLock() && validateHost() && this.seekVideo(socket, Number(data));
+        if (!(validateLock() && validateHost())) return;
+        if (typeof data === "number") {
+          if (Number.isFinite(data)) {
+            this.seekVideo(socket, data);
+          }
+        } else if (data && typeof data === "object") {
+          const obj = data as { time?: unknown; seekId?: unknown };
+          const time = Number(obj.time);
+          if (Number.isFinite(time)) {
+            this.seekVideo(socket, {
+              time,
+              seekId: typeof obj.seekId === "string" ? obj.seekId : undefined,
+            });
+          }
+        }
       });
       socket.on("CMD:playbackRate", (data: unknown) => {
         validateLock() && validateHost() && this.setPlaybackRate(socket, Number(data));
       });
       socket.on("CMD:loop", (data: unknown) => {
         validateLock() && validateHost() && this.setLoop(Boolean(data));
+      });
+      socket.on("CMD:buffering", (data: unknown) => {
+        if (!(validateLock() && validateHost())) return;
+        const obj = (data && typeof data === "object" ? data : {}) as {
+          isBuffering?: unknown;
+          name?: unknown;
+        };
+        const isBuffering = Boolean(obj.isBuffering);
+        const displayName =
+          typeof obj.name === "string" && obj.name.trim()
+            ? obj.name.trim().slice(0, 40)
+            : this.nameMap[socket.clientId] || "Someone";
+        if (isBuffering) {
+          this.bufferingClients.set(socket.clientId, displayName);
+          if (!this.paused && !this.pausedForBuffering) {
+            this.pausedForBuffering = true;
+            this.pauseVideo(socket, undefined, true);
+          }
+        } else {
+          this.bufferingClients.delete(socket.clientId);
+          if (this.bufferingClients.size === 0 && this.pausedForBuffering) {
+            this.pausedForBuffering = false;
+            this.playVideo(socket, undefined, true);
+          }
+        }
+        this.io.of(this.roomId).emit("REC:buffering", {
+          users: Array.from(this.bufferingClients.values()),
+        });
+      });
+      socket.on("CMD:forceResume", () => {
+        if (!(validateLock() && validateHost())) return;
+        this.bufferingClients.clear();
+        this.pausedForBuffering = false;
+        this.io.of(this.roomId).emit("REC:buffering", { users: [] });
+        this.playVideo(socket, undefined, true);
+      });
+      socket.on("CMD:setControlMode", (raw: unknown) => {
+        if (!isRoomHost()) {
+          socket.emit("errorMessage", "Only the host can change control mode.");
+          return;
+        }
+        const mode = String(raw);
+        if (mode === "host" || mode === "cohosts" || mode === "everyone") {
+          this.controlMode = mode;
+          this.io.of(this.roomId).emit("REC:controlMode", this.controlMode);
+        }
+      });
+      socket.on("CMD:setCohost", (raw: unknown) => {
+        if (!isRoomHost()) {
+          socket.emit("errorMessage", "Only the host can manage co-hosts.");
+          return;
+        }
+        const obj = (raw && typeof raw === "object" ? raw : {}) as {
+          targetId?: unknown;
+          isCohost?: unknown;
+        };
+        const targetId = typeof obj.targetId === "string" ? obj.targetId : "";
+        if (!targetId) return;
+        if (obj.isCohost) {
+          this.cohosts.add(targetId);
+        } else {
+          this.cohosts.delete(targetId);
+        }
+        this.io.of(this.roomId).emit("REC:cohosts", Array.from(this.cohosts));
+      });
+      socket.on("CMD:typing", (raw: unknown) => {
+        const obj = (raw && typeof raw === "object" ? raw : {}) as { isTyping?: unknown };
+        socket.broadcast.emit("REC:typing", {
+          id: socket.clientId,
+          name: this.nameMap[socket.clientId] || "Someone",
+          isTyping: Boolean(obj.isTyping),
+        });
+      });
+      socket.on("CMD:pollCreate", (raw: unknown) => {
+        const obj = (raw && typeof raw === "object" ? raw : {}) as {
+          question?: unknown;
+          options?: Array<{ title?: unknown; url?: unknown }>;
+        };
+        const rawOpts = Array.isArray(obj.options) ? obj.options.slice(0, 4) : [];
+        const options = rawOpts
+          .map((o, i) => ({
+            id: `opt_${i}_${Date.now()}`,
+            title: String(o?.title || "").trim().slice(0, 80),
+            url: String(o?.url || "").trim().slice(0, 2000),
+            votes: [] as string[],
+          }))
+          .filter((o) => o.title.length > 0);
+        if (options.length < 2) return;
+        if (this.pollTimer) clearTimeout(this.pollTimer);
+        const pollId = `poll_${Date.now()}`;
+        this.activePoll = {
+          id: pollId,
+          question: String(obj.question || "Vote Next Movie").trim().slice(0, 80),
+          options,
+          endsAt: Date.now() + 30_000,
+          createdBy: socket.clientId,
+          ended: false,
+          winner: null,
+        };
+        this.addChatMessage(socket, {
+          id: socket.clientId,
+          msg: `📊 ${this.activePoll.question}`,
+          poll: this.activePoll,
+        });
+        this.pollTimer = setTimeout(() => {
+          if (!this.activePoll || this.activePoll.id !== pollId) return;
+          const sorted = [...this.activePoll.options].sort(
+            (a, b) => b.votes.length - a.votes.length,
+          );
+          const top = sorted[0];
+          const endedPoll = {
+            ...this.activePoll,
+            ended: true,
+            winner: top
+              ? { id: top.id, title: top.title, url: top.url, votes: top.votes.length }
+              : null,
+          };
+          const chatPollMsg = this.chat.find((m) => m.poll?.id === pollId);
+          if (chatPollMsg) {
+            chatPollMsg.poll = endedPoll;
+          }
+          this.activePoll = null;
+          this.io.of(this.roomId).emit("REC:pollUpdate", endedPoll);
+        }, 30_000);
+      });
+      socket.on("CMD:pollVote", (raw: unknown) => {
+        const obj = (raw && typeof raw === "object" ? raw : {}) as {
+          pollId?: unknown;
+          optionId?: unknown;
+        };
+        const pollId = obj.pollId ? String(obj.pollId) : this.activePoll?.id;
+        const targetPoll =
+          (this.activePoll && (!pollId || this.activePoll.id === pollId)
+            ? this.activePoll
+            : this.chat.find((m) => m.poll?.id === pollId)?.poll) || null;
+        if (!targetPoll || targetPoll.ended) return;
+        const optionId = String(obj.optionId || "");
+        if (!targetPoll.options.some((o) => o.id === optionId)) return;
+        targetPoll.options.forEach((o) => {
+          o.votes = o.votes.filter((id) => id !== socket.clientId);
+          if (o.id === optionId) {
+            o.votes.push(socket.clientId);
+          }
+        });
+        const chatPollMsg = this.chat.find((m) => m.poll?.id === targetPoll.id);
+        if (chatPollMsg && chatPollMsg.poll && chatPollMsg.poll !== targetPoll) {
+          chatPollMsg.poll = { ...targetPoll, options: targetPoll.options.map((o) => ({ ...o, votes: [...o.votes] })) };
+        }
+        this.io.of(this.roomId).emit("REC:pollUpdate", targetPoll);
       });
       socket.on("CMD:ts", (data: unknown) =>
         this.setTimestamp(socket, Number(data)),
@@ -310,12 +578,193 @@ export class Room {
       );
       socket.on("CMD:reaction", (data: unknown) => {
         if (typeof data === "string" && data.length <= 16) {
+          const now = Date.now();
           this.io.of(this.roomId).emit("REC:reaction", {
             emoji: data,
             senderId: socket.clientId,
-            ts: Date.now(),
+            ts: now,
           });
+          // U6: Detect >= 3 reactions within 5s window as a Hot Moment
+          this.recentReactions.push({ emoji: data, ts: now });
+          this.recentReactions = this.recentReactions.filter(
+            (r) => now - r.ts <= 5000,
+          );
+          if (this.recentReactions.length >= 3) {
+            const counts = new Map<string, number>();
+            for (const r of this.recentReactions) {
+              counts.set(r.emoji, (counts.get(r.emoji) || 0) + 1);
+            }
+            let topEmoji = data;
+            let maxCount = 0;
+            counts.forEach((c, emoji) => {
+              if (c > maxCount) {
+                maxCount = c;
+                topEmoji = emoji;
+              }
+            });
+            const tsSec = Math.max(0, Math.round(this.videoTS || 0));
+            const last = this.hotMoments[this.hotMoments.length - 1];
+            if (!last || Math.abs(last.timestamp - tsSec) >= 8) {
+              this.hotMoments.push({
+                timestamp: tsSec,
+                topEmoji,
+                count: this.recentReactions.length,
+              });
+              if (this.hotMoments.length > 30) {
+                this.hotMoments.shift();
+              }
+              this.io.of(this.roomId).emit("REC:hotMoments", this.hotMoments);
+            }
+            this.recentReactions = [];
+          }
         }
+      });
+      // U2: Snack / Intermission Break Mode
+      socket.on("CMD:intermission", (data: unknown) => {
+        if (!(validateLock() && validateHost())) return;
+        const payload =
+          data && typeof data === "object"
+            ? (data as { action?: string; durationSec?: number })
+            : {};
+        if (payload.action === "resume") {
+          if (this.intermissionTimer) {
+            clearTimeout(this.intermissionTimer);
+            this.intermissionTimer = undefined;
+          }
+          this.intermission = null;
+          this.io.of(this.roomId).emit("REC:intermission", {
+            active: false,
+            endsAt: 0,
+            durationSec: 0,
+            readyIds: [],
+            startedBy: "",
+          });
+          this.playVideo(socket, undefined, true);
+          return;
+        }
+        const durationSec = Math.min(
+          600,
+          Math.max(30, Number(payload.durationSec) || 120),
+        );
+        this.pauseVideo(socket, undefined, true);
+        if (this.intermissionTimer) {
+          clearTimeout(this.intermissionTimer);
+        }
+        this.intermission = {
+          active: true,
+          endsAt: Date.now() + durationSec * 1000,
+          durationSec,
+          readyIds: [socket.clientId],
+          startedBy: socket.clientId,
+        };
+        this.io.of(this.roomId).emit("REC:intermission", this.intermission);
+        this.intermissionTimer = setTimeout(() => {
+          this.intermission = null;
+          this.intermissionTimer = undefined;
+          this.io.of(this.roomId).emit("REC:intermission", {
+            active: false,
+            endsAt: 0,
+            durationSec: 0,
+            readyIds: [],
+            startedBy: "",
+          });
+          this.playVideo(socket, undefined, true);
+        }, durationSec * 1000);
+      });
+      socket.on("CMD:intermissionReady", () => {
+        if (!this.intermission?.active) return;
+        if (!this.intermission.readyIds.includes(socket.clientId)) {
+          this.intermission.readyIds.push(socket.clientId);
+        }
+        this.io.of(this.roomId).emit("REC:intermission", this.intermission);
+        const allReady =
+          this.roster.length > 0 &&
+          this.roster.every((u) => this.intermission!.readyIds.includes(u.id));
+        if (allReady) {
+          if (this.intermissionTimer) {
+            clearTimeout(this.intermissionTimer);
+            this.intermissionTimer = undefined;
+          }
+          this.intermission = null;
+          this.io.of(this.roomId).emit("REC:intermission", {
+            active: false,
+            endsAt: 0,
+            durationSec: 0,
+            readyIds: [],
+            startedBy: "",
+          });
+          this.playVideo(socket, undefined, true);
+        }
+      });
+      // U3: Private Room Whispers (routed exclusively to sender & recipient)
+      socket.on("CMD:whisper", (data: unknown) => {
+        const payload =
+          data && typeof data === "object"
+            ? (data as { toId?: string; text?: string })
+            : {};
+        const toId = typeof payload.toId === "string" ? payload.toId.trim() : "";
+        const text = typeof payload.text === "string" ? payload.text.trim() : "";
+        if (!toId || !text) return;
+        const whisperMsg = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          fromId: socket.clientId,
+          fromName: this.nameMap[socket.clientId] || socket.clientId,
+          toId,
+          toName: this.nameMap[toId] || toId,
+          msg: text.slice(0, 1000),
+          timestamp: new Date().toISOString(),
+        };
+        socket.emit("REC:whisper", whisperMsg);
+        const targetSocketId = this.socketIdMap[toId];
+        if (targetSocketId && targetSocketId !== socket.id) {
+          this.io.of(this.roomId).to(targetSocketId).emit("REC:whisper", whisperMsg);
+        }
+      });
+      // U4: Watch Roulette
+      socket.on("CMD:rouletteAdd", (data: unknown) => {
+        const payload =
+          data && typeof data === "object"
+            ? (data as { title?: string; url?: string })
+            : {};
+        const title =
+          typeof payload.title === "string" ? payload.title.trim().slice(0, 120) : "";
+        const url =
+          typeof payload.url === "string" ? payload.url.trim().slice(0, 2000) : "";
+        if (!title || !url) return;
+        this.roulettePool = this.roulettePool.filter(
+          (item) => item.clientId !== socket.clientId,
+        );
+        this.roulettePool.push({
+          id: `${Date.now()}-${socket.clientId}`,
+          clientId: socket.clientId,
+          userName: this.nameMap[socket.clientId] || socket.clientId,
+          title,
+          url,
+        });
+        this.io.of(this.roomId).emit("REC:rouletteUpdate", {
+          pool: this.roulettePool,
+          spinning: false,
+        });
+      });
+      socket.on("CMD:rouletteSpin", () => {
+        if (!(validateLock() && validateHost()) || this.roulettePool.length === 0) return;
+        const seed = Math.floor(Math.random() * 1_000_000);
+        const winnerIndex = seed % this.roulettePool.length;
+        this.io.of(this.roomId).emit("REC:rouletteUpdate", {
+          pool: this.roulettePool,
+          spinning: true,
+          winnerIndex,
+          seed,
+          startedAt: Date.now(),
+        });
+      });
+      socket.on("CMD:rouletteClear", () => {
+        if (!(validateLock() && validateHost())) return;
+        this.roulettePool = [];
+        this.io.of(this.roomId).emit("REC:rouletteUpdate", {
+          pool: [],
+          spinning: false,
+        });
       });
       socket.on("CMD:addReaction", (data: unknown) =>
         this.addReaction(socket, data),
@@ -326,50 +775,82 @@ export class Room {
       socket.on("CMD:joinVideo", () => this.joinVideo(socket));
       socket.on("CMD:leaveVideo", () => this.leaveVideo(socket));
       socket.on("CMD:joinScreenShare", (data) => {
-        validateLock() && this.joinScreenSharing(socket, data);
+        validateLock() && validateHost() && this.joinScreenSharing(socket, data);
       });
       socket.on("CMD:userMute", (data: unknown) =>
         this.setUserMute(socket, data),
       );
       socket.on("CMD:leaveScreenShare", () => this.leaveScreenSharing(socket));
+      socket.on("CMD:startVBrowser", (data: unknown) => {
+        if (!(validateLock() && validateHost())) return;
+        this.startVBrowser(socket, data).catch((e: any) =>
+          console.warn("startVBrowser failed:", e?.message ?? e),
+        );
+      });
+      socket.on("CMD:stopVBrowser", () => {
+        if (!(validateLock() && validateHost())) return;
+        this.stopVBrowser().catch((e: any) =>
+          console.warn("stopVBrowser failed:", e?.message ?? e),
+        );
+      });
       socket.on("CMD:changeController", (data: unknown) => {
-        validateLock() && this.changeController(String(data));
+        validateLock() && validateHost() && this.changeController(String(data));
       });
       socket.on("CMD:subtitle", (data: unknown) => {
-        validateLock() && this.addSubtitles(String(data));
+        validateLock() && validateHost() && this.addSubtitles(String(data));
       });
       socket.on("CMD:lock", async (data: unknown) => {
-        const hasLock = validateLock();
-        const isOwner = await validateOwner();
-        (hasLock || isOwner) && this.lockRoom(socket, data);
+        try {
+          const hasLock = validateLock();
+          const isOwner = await validateOwner();
+          (hasLock || isOwner) && this.lockRoom(socket, data);
+        } catch (e) {
+          console.warn("CMD:lock failed:", e);
+        }
       });
       socket.on("CMD:askHost", () => {
         socket.emit("REC:host", this.getHostState());
       });
       socket.on("CMD:getRoomState", () => this.getRoomState(socket));
       socket.on("CMD:setRoomState", async (data: unknown) => {
-        (await validateOwner()) && this.setRoomState(socket, data);
+        try {
+          (await validateOwner()) && this.setRoomState(socket, data);
+        } catch (e) {
+          console.warn("CMD:setRoomState failed:", e);
+        }
       });
       socket.on("CMD:setRoomOwner", async (data: unknown) => {
-        (await validateOwner()) && this.setRoomOwner(socket, data);
+        try {
+          (await validateOwner()) && this.setRoomOwner(socket, data);
+        } catch (e) {
+          console.warn("CMD:setRoomOwner failed:", e);
+        }
       });
       socket.on("CMD:playlistNext", (data: unknown) => {
-        validateLock() && this.playlistNext(data);
+        validateLock() && validateHost() && this.playlistNext(data);
       });
       socket.on("CMD:playlistAdd", (data: unknown) => {
-        validateLock() && this.playlistAdd(socket, String(data));
+        validateLock() && validateHost() && this.playlistAdd(socket, String(data));
       });
       socket.on("CMD:playlistMove", (data: unknown) => {
-        validateLock() && this.playlistMove(data);
+        validateLock() && validateHost() && this.playlistMove(data);
       });
       socket.on("CMD:playlistDelete", (data: unknown) => {
-        validateLock() && this.playlistDelete(Number(data));
+        validateLock() && validateHost() && this.playlistDelete(Number(data));
       });
       socket.on("CMD:kickUser", async (data: unknown) => {
-        (await validateOwner()) && this.kickUser(data);
+        try {
+          (await validateOwner()) && this.kickUser(data);
+        } catch (e) {
+          console.warn("CMD:kickUser failed:", e);
+        }
       });
       socket.on("CMD:deleteChatMessages", async (data: unknown) => {
-        (await validateOwner()) && this.deleteChatMessages(data);
+        try {
+          (await validateOwner()) && this.deleteChatMessages(data);
+        } catch (e) {
+          console.warn("CMD:deleteChatMessages failed:", e);
+        }
       });
       socket.on("CMD:chatSeen", () => {
         this.markChatSeen(socket);
@@ -479,9 +960,24 @@ export class Room {
   };
 
   public destroy = () => {
+    // Prevent any pending tsInterval ticks from emitting after destruction
+    this.preventTSUpdate = true;
     if (this.tsInterval) {
       clearInterval(this.tsInterval);
+      this.tsInterval = undefined;
     }
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = undefined;
+    }
+    if (this.intermissionTimer) {
+      clearTimeout(this.intermissionTimer);
+      this.intermissionTimer = undefined;
+    }
+    this.vBrowserQueue = undefined;
+    try {
+      this.io.of(this.roomId).removeAllListeners();
+    } catch {}
   };
 
   public getRosterForStats = () => {
@@ -525,6 +1021,8 @@ export class Room {
       isVBrowserLarge: Boolean(this.vBrowser && this.vBrowser.large),
       controller: this.vBrowser?.controllerClient ?? "",
       loop: this.loop,
+      mediaVersion: this.mediaVersion,
+      hostClientId: this.hostClientId,
     };
   };
 
@@ -567,19 +1065,26 @@ export class Room {
     }
   };
 
-  private cmdHost = (socket: Socket | null, data: string) => {
+  private cmdHost = (socket: Socket | null, data: string, initialTS?: number) => {
     if (data && data.length > 50000) {
       return;
     }
     this.video = data;
-    this.videoTS = 0;
+    this.mediaVersion += 1;
+    this.videoTS = typeof initialTS === "number" && Number.isFinite(initialTS) && initialTS >= 0 ? initialTS : 0;
     this.paused = false;
     this.subtitle = "";
     this.loop = false;
     this.playbackRate = 1;
     this.tsMap = {};
+    this.bufferingClients.clear();
+    this.pausedForBuffering = false;
+    this.recentReactions = [];
+    this.hotMoments = [];
     this.preventTSUpdate = true;
     setTimeout(() => (this.preventTSUpdate = false), 1000);
+    this.io.of(this.roomId).emit("REC:buffering", { users: [] });
+    this.io.of(this.roomId).emit("REC:hotMoments", []);
     this.io.of(this.roomId).emit("REC:tsMap", this.tsMap);
     this.io.of(this.roomId).emit("REC:host", this.getHostState());
     if (socket && data) {
@@ -640,6 +1145,17 @@ export class Room {
       return;
     }
     data = resolveMediaUrl(data);
+    if (
+      this.video &&
+      this.video !== data &&
+      (this.video.startsWith("magnet:") || this.video.includes("torrent="))
+    ) {
+      const oldHash = this.video.match(/btih:([a-fA-F0-9]{40}|[A-Za-z2-7]{32})/i)?.[1]?.toLowerCase();
+      const newHash = data?.match(/btih:([a-fA-F0-9]{40}|[A-Za-z2-7]{32})/i)?.[1]?.toLowerCase();
+      if (!oldHash || oldHash !== newHash) {
+        removeTorrent(this.video, "media switched");
+      }
+    }
     redisCount("urlStarts");
     if (config.STREAM_PATH && data?.startsWith(config.STREAM_PATH)) {
       redisCount("streamStarts");
@@ -698,26 +1214,31 @@ export class Room {
     } else if (data?.startsWith("magnet:") || data?.includes("/stream?torrent=")) {
       const match = data.match(/fileIndex=(\d+)/);
       const fileIndex = match ? match[1] : undefined;
+      const ssMatch = data.match(/[&?]ss=([\d.]+)/);
+      const ssParam = ssMatch ? `&ss=${ssMatch[1]}` : "";
       let cleanMagnet = data;
       if (data.includes("/stream?torrent=")) {
         cleanMagnet = data.replace(/^.*\/stream\?torrent=/, "");
-        cleanMagnet = cleanMagnet.replace(/[&?]fileIndex=\d+/g, "").replace(/%26fileIndex%3D\d+/g, "");
+        cleanMagnet = cleanMagnet
+          .replace(/[&?](?:fileIndex=\d+|ss=[\d.]+|format=[a-z0-9]+|raw=1)/gi, "")
+          .replace(/%26(?:fileIndex%3D\d+|ss%3D[\d.]+|format%3D[a-z0-9]+|raw%3D1)/gi, "");
         try {
           cleanMagnet = decodeURIComponent(cleanMagnet);
-        } catch {}
+        } catch { }
       } else {
         cleanMagnet = data.replace(/[&?]fileIndex=\d+/g, "");
       }
 
+      const initialTS = ssMatch ? Number(ssMatch[1]) || 0 : 0;
       if (fileIndex != null) {
-        data = `/stream?torrent=${encodeURIComponent(cleanMagnet)}&fileIndex=${fileIndex}`;
-        this.cmdHost(socket, data);
+        data = `/stream?torrent=${encodeURIComponent(cleanMagnet)}&fileIndex=${fileIndex}${ssParam}`;
+        this.cmdHost(socket, data, initialTS);
         return;
       } else {
         // Multi-episode season pack auto-queue:
         // Host immediately so the player starts buffering the primary stream with 0ms latency!
-        data = `/stream?torrent=${encodeURIComponent(cleanMagnet)}`;
-        this.cmdHost(socket, data);
+        data = `/stream?torrent=${encodeURIComponent(cleanMagnet)}${ssParam}`;
+        this.cmdHost(socket, data, initialTS);
 
         // Resolve multi-episode season packs in the background asynchronously
         (async () => {
@@ -794,7 +1315,7 @@ export class Room {
           cleanMagnet = cleanMagnet.replace(/[&?]fileIndex=\d+/g, "").replace(/%26fileIndex%3D\d+/g, "");
           try {
             cleanMagnet = decodeURIComponent(cleanMagnet);
-          } catch {}
+          } catch { }
         } else {
           cleanMagnet = data.replace(/[&?]fileIndex=\d+/g, "");
         }
@@ -810,7 +1331,7 @@ export class Room {
                 // eslint-disable-next-line security/detect-unsafe-regex -- bounded: label <=63 chars, <=4 labels
                 .replace(/^(?:\[[^\]]{1,100}\]|\([^\)]{1,100}\)|(?:www\.)?[a-z0-9-]{1,63}(?:\.[a-z]{2,8}){1,4})\s*[-_–—:]*\s*/gi, "")
                 // eslint-disable-next-line security/detect-unsafe-regex -- fixed keyword list
-                    .replace(/\b(?:1TamilMV|TamilMV|TamilBlasters|TamilRockers|TamilYogi|Movierulz|Bolly4u|KatmovieHD|Vegamovies|YTS|YIFY|PSA|GalaxyRG|TGx|ETRG|RARBG|Extratorrent|TorrentCounter|Cinemavilla|Kuttymovies|Pagalworld|PaglaMovies|Isaimini|MadrasRockers|MalluMv|JioRockers|BalaRockers|1TamilBlasters|capital)\b\s*[-_–—:]*\s*/gi, "")
+                .replace(/\b(?:1TamilMV|TamilMV|TamilBlasters|TamilRockers|TamilYogi|Movierulz|Bolly4u|KatmovieHD|Vegamovies|YTS|YIFY|PSA|GalaxyRG|TGx|ETRG|RARBG|Extratorrent|TorrentCounter|Cinemavilla|Kuttymovies|Pagalworld|PaglaMovies|Isaimini|MadrasRockers|MalluMv|JioRockers|BalaRockers|1TamilBlasters|capital)\b\s*[-_–—:]*\s*/gi, "")
                 .replace(/[\._\-]/g, " ")
                 .replace(/\s+/g, " ")
                 .trim();
@@ -857,7 +1378,7 @@ export class Room {
       // eslint-disable-next-line security/detect-unsafe-regex -- bounded: label <=63 chars, <=4 labels
       magnetName = magnetName.replace(/^(?:\[[^\]]{1,100}\]|\([^\)]{1,100}\)|(?:www\.)?[a-z0-9-]{1,63}(?:\.[a-z]{2,8}){1,4})\s*[-_–—:]*\s*/gi, "");
       magnetName = magnetName// eslint-disable-next-line security/detect-unsafe-regex -- fixed keyword list
-                    .replace(/\b(?:1TamilMV|TamilMV|TamilBlasters|TamilRockers|TamilYogi|Movierulz|Bolly4u|KatmovieHD|Vegamovies|YTS|YIFY|PSA|GalaxyRG|TGx|ETRG|RARBG|Extratorrent|TorrentCounter|Cinemavilla|Kuttymovies|Pagalworld|PaglaMovies|Isaimini|MadrasRockers|MalluMv|JioRockers|BalaRockers|1TamilBlasters|capital)\b\s*[-_–—:]*\s*/gi, "");
+        .replace(/\b(?:1TamilMV|TamilMV|TamilBlasters|TamilRockers|TamilYogi|Movierulz|Bolly4u|KatmovieHD|Vegamovies|YTS|YIFY|PSA|GalaxyRG|TGx|ETRG|RARBG|Extratorrent|TorrentCounter|Cinemavilla|Kuttymovies|Pagalworld|PaglaMovies|Isaimini|MadrasRockers|MalluMv|JioRockers|BalaRockers|1TamilBlasters|capital)\b\s*[-_–—:]*\s*/gi, "");
       magnetName = magnetName.replace(/[\._\-]/g, " ").replace(/\s+/g, " ").trim();
     }
     const item = {
@@ -915,26 +1436,43 @@ export class Room {
     }
   };
 
-  private playVideo = (socket: Socket) => {
-    socket.broadcast.emit("REC:play", this.video);
+  private playVideo = (socket: Socket, time?: number, includeSender = false) => {
+    if (typeof time === "number" && Number.isFinite(time) && time >= 0) {
+      this.videoTS = time;
+      this.tsMap[socket.clientId] = time;
+    }
+    if (includeSender) {
+      this.io.of(this.roomId).emit("REC:play", { video: this.video, time });
+    } else {
+      socket.broadcast.emit("REC:play", { video: this.video, time });
+    }
     const chatMsg = {
       id: socket.clientId,
       cmd: "play",
-      msg: this.tsMap[socket.clientId]?.toString(),
+      msg: (time ?? this.tsMap[socket.clientId])?.toString(),
     };
     this.paused = false;
     this.addChatMessage(socket, chatMsg);
   };
 
-  private pauseVideo = (socket: Socket) => {
-    socket.broadcast.emit("REC:pause");
+  private pauseVideo = (socket: Socket, time?: number, includeSender = false) => {
+    if (typeof time === "number" && Number.isFinite(time) && time >= 0) {
+      this.videoTS = time;
+      this.tsMap[socket.clientId] = time;
+    }
+    if (includeSender) {
+      this.io.of(this.roomId).emit("REC:pause", { time });
+    } else {
+      socket.broadcast.emit("REC:pause", { time });
+    }
     const chatMsg = {
       id: socket.clientId,
       cmd: "pause",
-      msg: this.tsMap[socket.clientId]?.toString(),
+      msg: (time ?? this.tsMap[socket.clientId])?.toString(),
     };
     this.paused = true;
     if (
+      time === undefined &&
       socket?.clientId &&
       typeof this.tsMap[socket.clientId] === "number" &&
       this.tsMap[socket.clientId] > 0
@@ -995,16 +1533,21 @@ export class Room {
     // Only the host may move the room's clock. A guest who scrubs locally still
     // reports their own offset (tsMap below) but can no longer pull everyone to
     // their position - that was the hole left by the first host-check pass.
-    const isHost = !this.creatorUid || socket.uid === this.creatorUid;
+    const isHost =
+      (Boolean(this.hostClientId) && socket.clientId === this.hostClientId) ||
+      (Boolean(this.creatorUid) &&
+        (socket.uid === this.creatorUid || socket.clientId === this.creatorUid));
     if (isHost && (data < 0 || data > this.videoTS || this.roster.length <= 1)) {
       this.videoTS = data;
     }
-    // Normalize the received TS based on how long since the last tsMap emit
-    // Later sends will have higher values so subtract the difference
-    // Add 1 as we will emit 1 second from the last one
-    const timeSinceTsMap = Date.now() - this.lastTsMap;
-    // console.log(socket.clientId, 'offset', offset, 'ms');
-    this.tsMap[socket.clientId] = data - timeSinceTsMap / 1000 + 1;
+    if (this.paused) {
+      this.tsMap[socket.clientId] = data;
+    } else {
+      // Project forward to the next tsInterval emit (~1s after lastTsMap) using current playbackRate
+      const timeSinceTsMap = Math.max(0, Math.min(1500, Date.now() - this.lastTsMap));
+      const rate = typeof this.playbackRate === "number" && this.playbackRate > 0 ? this.playbackRate : 1;
+      this.tsMap[socket.clientId] = data + ((1000 - timeSinceTsMap) / 1000) * rate;
+    }
   };
 
   private isValidChatMessage = (msg: string | undefined) => {
@@ -1610,21 +2153,59 @@ export class Room {
       }
       delete this.tsMap[clientId];
       delete this.socketIdMap[clientId];
+      if (this.bufferingClients.delete(clientId)) {
+        this.io.of(this.roomId).emit("REC:buffering", {
+          users: Array.from(this.bufferingClients.values()),
+        });
+        if (this.bufferingClients.size === 0 && this.pausedForBuffering) {
+          this.pausedForBuffering = false;
+          this.playVideo(socket, undefined, true);
+        }
+      }
 
       // Host transfer: if the disconnected user was the host, promote next available user
-      if (this.creatorUid === clientId && this.roster.length > 0) {
-        const newHost = this.roster[0];
-        this.creatorUid = newHost.id;
-        // If the new host has a uid (logged in), use it; otherwise keep as clientId
-        this.io.of(this.roomId).emit("REC:host", this.getHostState());
-        this.io.of(this.roomId).emit("roster", this.getRosterForApp());
-        // Persist new host to Postgres
-        if (postgres) {
-          postgres.query(
-            `UPDATE room SET owner = $1 WHERE "roomId" = $2`,
-            [this.creatorUid, this.roomId]
-          ).catch((e: any) => console.warn("Failed to update room owner:", e?.message));
+      const wasHost =
+        clientId === this.hostClientId ||
+        clientId === this.creatorUid ||
+        (Boolean(socket.uid) && socket.uid === this.creatorUid);
+      if (wasHost && this.roster.length > 0) {
+        // Prefer co-hosts, then oldest roster member by join order (roster is in join order)
+        let newHost: User | undefined;
+        // First, check co-hosts who are still in the room
+        for (const cohostId of this.cohosts) {
+          const cohost = this.roster.find((u) => u.id === cohostId);
+          if (cohost) {
+            newHost = cohost;
+            break;
+          }
         }
+        // Fallback: oldest roster member (first in roster = oldest)
+        if (!newHost && this.roster.length > 0) {
+          newHost = this.roster[0];
+        }
+        if (newHost) {
+          this.hostClientId = newHost.id;
+          // Only update creatorUid if new host has a verified Firebase UID
+          // Otherwise keep the existing creatorUid (Firebase UID) and only update hostClientId
+          if (newHost.uid) {
+            this.creatorUid = newHost.uid;
+          }
+          this.io.of(this.roomId).emit("REC:host", this.getHostState());
+          this.io.of(this.roomId).emit("roster", this.getRosterForApp());
+          // Persist new host to Postgres
+          if (postgres) {
+            postgres.query(
+              `UPDATE room SET owner = $1 WHERE "roomId" = $2`,
+              [this.creatorUid, this.roomId]
+            ).catch((e: any) => console.warn("Failed to update room owner:", e?.message));
+          }
+        }
+      }
+    }
+    // Clean up stale socketIdMap entries for disconnected sockets
+    for (const [cid, sid] of Object.entries(this.socketIdMap)) {
+      if (!this.io.of(this.roomId).sockets.has(sid)) {
+        delete this.socketIdMap[cid];
       }
     }
     // Keep namemap/picturemap so old chat messages still render correctly after disconnect

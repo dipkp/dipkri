@@ -1,170 +1,239 @@
-/* MobileEnhancements.module.css - Modern, sleek smartphone controls & floating reactions */
+/* MobileEnhancements.module.css - Sleek smartphone controls & butter-smooth landscape reactions */
 
 .topRightControlsContainer {
   position: absolute;
-  top: 10px;
-  right: 10px;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  right: calc(10px + env(safe-area-inset-right, 0px));
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
-  z-index: var(--z-top-overlays);
+  /* Sits above the Controls gesture layer (.playerOverlayWrapper is 50) */
+  z-index: 51;
   pointer-events: auto !important;
+  max-width: calc(100% - 20px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+}
+
+.topRightLocked {
+  opacity: 0;
+  pointer-events: none !important;
 }
 
 @media (min-width: 601px) {
   .topRightControlsContainer {
-    top: 12px;
-    right: 14px;
+    top: max(12px, env(safe-area-inset-top, 0px));
+    right: max(14px, env(safe-area-inset-right, 0px));
     gap: 8px;
+  }
+}
+
+/* Reaction bar is STRICTLY hidden in portrait mode */
+@media (orientation: portrait) {
+  .floatingReactionsBar {
+    display: none !important;
   }
 }
 
 @media (max-width: 600px) and (orientation: portrait) {
   .topRightControlsContainer {
-    display: none !important;
+    top: calc(6px + env(safe-area-inset-top, 0px));
+    right: calc(6px + env(safe-area-inset-right, 0px));
+    gap: 4px;
   }
 }
 
 :global(:fullscreen) .topRightControlsContainer,
 :global(:-webkit-full-screen) .topRightControlsContainer {
   display: flex !important;
-  top: 14px;
-  right: 14px;
-  z-index: 100 !important;
+  top: max(12px, env(safe-area-inset-top, 0px));
+  right: max(14px, env(safe-area-inset-right, 0px));
+  z-index: 49 !important;
 }
 
-
+/* Fullscreen chat / video drawer owns top-right corner when open */
+:global([data-dipkri-fs-drawer="open"]) ~ .topRightControlsContainer {
+  display: none !important;
+}
 
 .floatingReactionsBar {
   position: relative;
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 2px;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  gap: 3px;
   pointer-events: auto;
-  background: rgba(9, 9, 11, 0.75);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  padding: 2px 5px;
-  border-radius: var(--radius-sm, 4px);
-  border: 1px solid var(--border-subtle, #202026);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-  transition: transform 0.2s ease, opacity 0.2s ease;
+  touch-action: manipulation;
+  background: rgba(12, 14, 22, 0.56);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  padding: 4px 8px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.38);
+  transition: background 0.2s ease, opacity 0.2s ease;
 }
 
-@media (min-width: 601px) {
-  .floatingReactionsBar {
-    padding: 3px 8px;
-    gap: 4px;
+@media (orientation: landscape) {
+  .topRightControlsContainer {
+    top: max(10px, env(safe-area-inset-top, 0px));
+    right: max(12px, env(safe-area-inset-right, 0px));
   }
 }
 
 @media (orientation: landscape) and (max-height: 520px) {
   .floatingReactionsBar {
-    padding: 2px 4px;
+    padding: 3px 6px;
     gap: 2px;
   }
   .reactionBtn {
-    width: 32px !important;
-    height: 32px !important;
+    width: 30px !important;
+    height: 30px !important;
     font-size: 16px !important;
   }
 }
 
 .reactionBtn {
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   background: transparent;
   border: none;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 15px;
+  font-size: 16px;
   cursor: pointer;
-  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.15s ease;
+  pointer-events: auto;
+  position: relative;
+  z-index: 1;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
   padding: 0;
+  overflow: visible;
 }
 
-@media (max-width: 600px) {
-  .reactionBtn {
-    width: 36px;
-    height: 36px;
-    font-size: 17px;
+.reactionEmojiGlyph {
+  display: inline-block;
+  line-height: 1;
+  will-change: transform;
+}
+
+@media (hover: hover) {
+  .reactionBtn:hover {
+    background: rgba(255, 255, 255, 0.14);
   }
-}
-
-.reactionBtn:hover {
-  transform: scale(1.35);
-  background: rgba(255, 255, 255, 0.18);
+  .reactionBtn:hover .reactionEmojiGlyph {
+    transform: scale(1.16);
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  }
 }
 
 .reactionBtn:active {
-  transform: scale(0.9);
+  transform: scale(0.88);
 }
 
+/* Smooth glass halo ripple on tap - zero layout shift, zero "step up" jump */
 .activeReactionBtn {
-  transform: scale(1.5) !important;
-  background: rgba(255, 255, 255, 0.35) !important;
-  box-shadow: 0 0 18px rgba(255, 255, 255, 0.8);
-  animation: reactionBtnPulse 0.35s ease-out;
+  background: rgba(255, 255, 255, 0.14);
 }
 
-@keyframes reactionBtnPulse {
-  0% { transform: scale(1); }
-  50% { transform: scale(1.6); }
-  100% { transform: scale(1.4); }
+.activeReactionBtn .reactionEmojiGlyph {
+  animation: reactionGlyphGlide 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Floating flying emojis - Lot of likes burst fountain */
-.emojiBurstContainer {
+.activeReactionBtn::after {
+  content: "";
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  inset: -2px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
   pointer-events: none;
-  overflow: visible;
-  z-index: 100;
+  animation: reactionHaloWave 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.floatingEmoji {
-  position: absolute;
-  bottom: 25px;
-  opacity: 0;
-  will-change: transform, opacity;
-  animation-name: sexyFloatingEmojiFountain;
-  animation-timing-function: cubic-bezier(0.18, 0.89, 0.32, 1.15);
-  animation-fill-mode: forwards;
-  filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.85));
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
-  line-height: 1;
+@keyframes reactionGlyphGlide {
+  0% { transform: scale(0.86); }
+  45% { transform: scale(1.18); }
+  100% { transform: scale(1); }
 }
 
-@keyframes sexyFloatingEmojiFountain {
+@keyframes reactionHaloWave {
   0% {
-    opacity: 0;
-    transform: translateY(0) scale(0.3) rotate(0deg);
-  }
-  12% {
-    opacity: 1;
-    transform: translateY(-45px) scale(1.35) rotate(var(--rot, 10deg));
-  }
-  42% {
-    opacity: 1;
-    transform: translateY(-150px) translateX(var(--drift1, 15px)) scale(1.18) rotate(calc(var(--rot, 10deg) * -0.9));
-  }
-  72% {
-    opacity: 0.95;
-    transform: translateY(-260px) translateX(var(--drift2, -15px)) scale(1.02) rotate(calc(var(--rot, 10deg) * 0.7));
+    opacity: 0.8;
+    transform: scale(0.85);
   }
   100% {
     opacity: 0;
-    transform: translateY(-380px) translateX(calc(var(--drift1, 15px) * 1.6)) scale(0.65) rotate(calc(var(--rot, 10deg) * -1.2));
+    transform: scale(1.75);
+  }
+}
+
+/* Continuous 60fps floating emojis: decoupled smooth vertical track + smooth harmonic X sway */
+.emojiBurstContainer {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 1500;
+}
+
+.floatingEmojiTrack {
+  position: absolute;
+  bottom: 12px;
+  opacity: 0;
+  will-change: transform, opacity;
+  animation-name: emojiRiseSmooth;
+  animation-timing-function: cubic-bezier(0.22, 0.61, 0.36, 1);
+  animation-fill-mode: forwards;
+  pointer-events: none;
+}
+
+.floatingEmojiSway {
+  display: inline-block;
+  line-height: 1;
+  will-change: transform;
+  animation-name: emojiSwayX;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+@keyframes emojiRiseSmooth {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.5);
+  }
+  14% {
+    opacity: 0.96;
+    transform: translate3d(0, -10vh, 0) scale(1.06);
+  }
+  78% {
+    opacity: 0.86;
+    transform: translate3d(0, calc(-0.78 * var(--rise, 78vh)), 0) scale(0.95);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, calc(-1 * var(--rise, 78vh)), 0) scale(0.76);
+  }
+}
+
+@keyframes emojiSwayX {
+  0% {
+    transform: translate3d(calc(var(--sway, 14px) * -1), 0, 0) rotate(calc(var(--rot, 8deg) * -1));
+  }
+  100% {
+    transform: translate3d(var(--sway, 14px), 0, 0) rotate(var(--rot, 8deg));
   }
 }
 
@@ -201,12 +270,11 @@
 @media (max-width: 600px) {
   .mobileTabBar {
     display: flex;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
     background: #09090B;
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
     border-radius: var(--radius-lg, 12px);
-    padding: 4px;
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px)) 4px;
     margin: 8px 0;
     border: 1px solid var(--border-subtle, #202026);
     gap: 4px;
@@ -257,7 +325,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 0 8px rgba(239, 68, 68, 0.7);
+  box-shadow: none;
   animation: badgePop 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
   line-height: 1;
 }

@@ -204,7 +204,14 @@ ipcMain.handle("dipkri:sidecar", (event) => {
   const frame = event.senderFrame;
   if (!mainWindow || event.sender !== mainWindow.webContents) return denied;
   if (!frame || event.sender.mainFrame !== frame) return denied;
-  if (!isAppUrl(frame.url)) return denied;
+  // Allow transient about:blank during navigation if the main window is on our origin
+  const frameUrl = frame.url;
+  if (frameUrl === "about:blank") {
+    const mainUrl = mainWindow.webContents.getURL();
+    if (!isAppUrl(mainUrl)) return denied;
+  } else if (!isAppUrl(frameUrl)) {
+    return denied;
+  }
 
   return { url: sidecarUrl(), token: SIDECAR_TOKEN, ready: sidecarReady };
 });

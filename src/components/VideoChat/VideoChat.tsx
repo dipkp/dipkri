@@ -107,9 +107,40 @@ export class VideoChat extends React.Component<VideoChatProps> {
   declare context: React.ContextType<typeof MetadataContext>;
 
   socket = this.props.socket;
+  private disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private mediaErrorTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastTsRenderAt = 0;
+  public state = {
+    mediaError: "",
+  };
+
+  shouldComponentUpdate(nextProps: VideoChatProps, nextState: { mediaError: string }) {
+    if (
+      nextState.mediaError !== this.state.mediaError ||
+      nextProps.participants !== this.props.participants ||
+      nextProps.nameMap !== this.props.nameMap ||
+      nextProps.pictureMap !== this.props.pictureMap ||
+      nextProps.rosterUpdateTS !== this.props.rosterUpdateTS ||
+      nextProps.socket !== this.props.socket ||
+      nextProps.owner !== this.props.owner
+    ) {
+      return true;
+    }
+    if (nextProps.tsMap !== this.props.tsMap) {
+      const now = Date.now();
+      if (now - this.lastTsRenderAt >= 5000) {
+        this.lastTsRenderAt = now;
+        return true;
+      }
+      return false;
+    }
+    return true;
+  }
 
   componentDidMount() {
-    this.socket.on("signal", this.handleSignal);
+    this.socket = this.props.socket;
+    this.props.socket?.on("signal", this.handleSignal);
     if (typeof window !== "undefined") {
       window.addEventListener("dipkri-stream-update", this.handleStreamUpdate);
     }
@@ -130,7 +161,21 @@ export class VideoChat extends React.Component<VideoChatProps> {
     pc.ontrack = null;
     pc.onnegotiationneeded = null;
     pc.oniceconnectionstatechange = null;
+    pc.onconnectionstatechange = null;
     pc.onsignalingstatechange = null;
+
+    const dTimer = this.disconnectTimers.get(id);
+    if (dTimer) {
+      clearTimeout(dTimer);
+      this.disconnectTimers.delete(id);
+    }
+    if (!keepRetry) {
+      const rTimer = this.retryTimers.get(id);
+      if (rTimer) {
+        clearTimeout(rTimer);
+        this.retryTimers.delete(id);
+      }
+    }
 
     // Stop all remote stream tracks
     const remoteStreams = window.dipkri.remoteStreams || {};
@@ -149,7 +194,9 @@ export class VideoChat extends React.Component<VideoChatProps> {
     // Close the peer connection
     try {
       pc.close();
-    } catch {}
+    } catch (e) {
+      console.warn("[VideoChat] Peer close warning:", e);
+    }
 
     // Clean up maps
     delete window.dipkri.videoPCs[id];
@@ -159,26 +206,36 @@ export class VideoChat extends React.Component<VideoChatProps> {
   };
 
   componentWillUnmount() {
-    this.socket.off("signal", this.handleSignal);
+    this.props.socket?.off("signal", this.handleSignal);
+    this.socket?.off("signal", this.handleSignal);
     if (typeof window !== "undefined") {
       window.removeEventListener("dipkri-stream-update", this.handleStreamUpdate);
     }
-    // Release camera/mic and every peer connection; otherwise the device stays
-    // captured after the panel closes.
-    const ourStream = window.dipkri.ourStream;
-    if (ourStream) {
-      ourStream.getTracks().forEach((track) => track.stop());
-      window.dipkri.ourStream = undefined;
-      try {
-        this.socket.emit("CMD:leaveVideo");
-      } catch {}
+    if (this.mediaErrorTimer) {
+      clearTimeout(this.mediaErrorTimer);
+      this.mediaErrorTimer = null;
     }
-    // Clean up all peer connections using shared helper
-    Object.keys(window.dipkri.videoPCs).forEach((key) => {
-      this.cleanupPeerConnection(key);
-    });
-    if (window.dipkri.remoteStreams) {
-      window.dipkri.remoteStreams = {};
+    this.disconnectTimers.forEach((t) => clearTimeout(t));
+    this.disconnectTimers.clear();
+    this.retryTimers.forEach((t) => clearTimeout(t));
+    this.retryTimers.clear();
+    // Only tear down our camera/mic and peer connections when leaving the room,
+    // NOT when switching between mobile and desktop responsive VideoChat instances.
+    if ((window as any).__dipkriLeavingRoom) {
+      const ourStream = window.dipkri.ourStream;
+      if (ourStream) {
+        ourStream.getTracks().forEach((track) => track.stop());
+        window.dipkri.ourStream = undefined;
+        try {
+          (this.props.socket || this.socket)?.emit("CMD:leaveVideo");
+        } catch {}
+      }
+      Object.keys(window.dipkri.videoPCs).forEach((key) => {
+        this.cleanupPeerConnection(key);
+      });
+      if (window.dipkri.remoteStreams) {
+        window.dipkri.remoteStreams = {};
+      }
     }
   }
 
@@ -187,13 +244,23 @@ export class VideoChat extends React.Component<VideoChatProps> {
   };
 
   componentDidUpdate(prevProps: VideoChatProps) {
-    if (this.props.rosterUpdateTS !== prevProps.rosterUpdateTS) {
+    if (this.props.socket && this.props.socket !== prevProps.socket) {
+      prevProps.socket?.off("signal", this.handleSignal);
+      this.socket = this.props.socket;
+      this.props.socket.on("signal", this.handleSignal);
+    }
+    if (
+      this.props.rosterUpdateTS !== prevProps.rosterUpdateTS ||
+      this.props.participants !== prevProps.participants
+    ) {
       this.updateWebRTC();
     }
   }
 
   emitUserMute = () => {
-    this.socket.emit("CMD:userMute", { isMuted: !this.getAudioWebRTC() });
+    (this.props.socket || this.socket)?.emit("CMD:userMute", {
+      isMuted: !this.getAudioWebRTC(),
+    });
   };
 
   handleSignal = async (data: any) => {
@@ -233,13 +300,18 @@ export class VideoChat extends React.Component<VideoChatProps> {
         // Ensure our local tracks are attached so the answer includes our outgoing video/audio
         if (window.dipkri.ourStream) {
           const senders = pc.getSenders();
+          let added = false;
           window.dipkri.ourStream.getTracks().forEach((track) => {
             if (!senders.some((s) => s.track === track)) {
               try {
                 pc!.addTrack(track, window.dipkri.ourStream!);
+                added = true;
               } catch (e) {}
             }
           });
+          if (added) {
+            this.applyWebcamBitrateCap(pc);
+          }
         }
 
         const isPolite = selfId > from;
@@ -312,9 +384,9 @@ export class VideoChat extends React.Component<VideoChatProps> {
           autoGainControl: true,
         },
         video: {
-          width: { ideal: 640 },
-          height: { ideal: 480 },
-          frameRate: { ideal: 30, max: 30 },
+          width: { ideal: 480, max: 640 },
+          height: { ideal: 360, max: 480 },
+          frameRate: { ideal: 18, max: 24 },
         },
       });
     } catch (e) {
@@ -334,14 +406,19 @@ export class VideoChat extends React.Component<VideoChatProps> {
     }
 
     if (!stream) {
-      window.alert(
-        "Camera and microphone are blocked. Allow access in the browser's site settings, then press Join again.",
-      );
+      this.setState({
+        mediaError:
+          "Camera and microphone are blocked. Allow access in site settings, then press Join again.",
+      });
+      if (this.mediaErrorTimer) clearTimeout(this.mediaErrorTimer);
+      this.mediaErrorTimer = setTimeout(() => {
+        this.setState({ mediaError: "" });
+      }, 6000);
       return;
     }
 
     window.dipkri.ourStream = stream;
-    this.socket.emit("CMD:joinVideo");
+    (this.props.socket || this.socket)?.emit("CMD:joinVideo");
     this.emitUserMute();
 
     const selfId = getOrCreateClientId();
@@ -375,12 +452,9 @@ export class VideoChat extends React.Component<VideoChatProps> {
     }
     this.retryAttempts.clear();
     Object.keys(videoPCs).forEach((key) => {
-      try {
-        videoPCs[key].close();
-      } catch {}
-      delete videoPCs[key];
+      this.cleanupPeerConnection(key);
     });
-    this.socket.emit("CMD:leaveVideo");
+    (this.props.socket || this.socket)?.emit("CMD:leaveVideo");
 
     const selfId = getOrCreateClientId();
     if (typeof window !== "undefined") {
@@ -473,21 +547,28 @@ export class VideoChat extends React.Component<VideoChatProps> {
         stream.addTrack(event.track);
       }
 
-      if (videoRefs[id]) {
-        if (videoRefs[id].srcObject !== stream) {
-          videoRefs[id].srcObject = stream;
+      const notifyTrackChange = () => {
+        if (videoRefs[id]) {
+          if (videoRefs[id].srcObject !== stream) {
+            videoRefs[id].srcObject = stream;
+          }
+          videoRefs[id].play().catch(() => {});
         }
-        videoRefs[id].play().catch(() => {});
-      }
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("dipkri-stream-update", {
+              detail: { id, stream },
+            }),
+          );
+        }
+        this.forceUpdate();
+      };
 
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(
-          new CustomEvent("dipkri-stream-update", {
-            detail: { id, stream },
-          }),
-        );
-      }
-      this.forceUpdate();
+      event.track.addEventListener("unmute", notifyTrackChange);
+      event.track.addEventListener("mute", notifyTrackChange);
+      event.track.addEventListener("ended", notifyTrackChange);
+
+      notifyTrackChange();
     };
 
     // Adding a track after the first negotiation (e.g. camera enabled after an
@@ -504,17 +585,89 @@ export class VideoChat extends React.Component<VideoChatProps> {
       }
     };
 
-    pc.oniceconnectionstatechange = () => {
-      if (pc.iceConnectionState !== "failed") return;
+    const clearDisconnectTimer = () => {
+      const existing = this.disconnectTimers.get(id);
+      if (existing) {
+        clearTimeout(existing);
+        this.disconnectTimers.delete(id);
+      }
+    };
+
+    let retryScheduled = false;
+    const scheduleIceRetry = () => {
+      if (retryScheduled || this.retryTimers.has(id)) return;
+      retryScheduled = true;
+      clearDisconnectTimer();
       this.cleanupPeerConnection(id, true);
       const attempt = (this.retryAttempts.get(id) || 0) + 1;
       this.retryAttempts.set(id, attempt);
-      if (attempt > 4) return; // give up quietly rather than looping forever
+      if (attempt > 4) return;
       const delay = Math.min(2000 * attempt, 15000);
-      setTimeout(() => this.updateWebRTC(), delay);
+      const t = setTimeout(() => {
+        this.retryTimers.delete(id);
+        this.updateWebRTC();
+      }, delay);
+      this.retryTimers.set(id, t);
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
+        clearDisconnectTimer();
+        this.retryAttempts.delete(id);
+        return;
+      }
+      if (pc.iceConnectionState === "disconnected") {
+        clearDisconnectTimer();
+        const t = setTimeout(() => {
+          this.disconnectTimers.delete(id);
+          if (pc.iceConnectionState === "disconnected") {
+            // restartIce() may not be supported (e.g., Safari); fall back to recreate
+            if (typeof pc.restartIce === "function") {
+              try {
+                pc.restartIce();
+              } catch {}
+            } else {
+              // Fallback: tear down and recreate the peer connection
+              this.cleanupPeerConnection(id, true);
+              this.updateWebRTC();
+            }
+          }
+        }, 4000);
+        this.disconnectTimers.set(id, t);
+        return;
+      }
+      if (pc.iceConnectionState === "failed") {
+        clearDisconnectTimer();
+        scheduleIceRetry();
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "connected") {
+        clearDisconnectTimer();
+      } else if (pc.connectionState === "failed") {
+        scheduleIceRetry();
+      }
     };
 
     return pc;
+  };
+
+  applyWebcamBitrateCap = async (pc: RTCPeerConnection) => {
+    try {
+      for (const sender of pc.getSenders()) {
+        if (sender.track?.kind !== "video") continue;
+        try {
+          const params = sender.getParameters();
+          if (!params.encodings || params.encodings.length === 0) {
+            params.encodings = [{}];
+          }
+          params.encodings[0].maxBitrate = 400_000;
+          params.encodings[0].maxFramerate = 24;
+          await sender.setParameters(params);
+        } catch {}
+      }
+    } catch {}
   };
 
   updateWebRTC = () => {
@@ -543,15 +696,23 @@ export class VideoChat extends React.Component<VideoChatProps> {
       let pc: RTCPeerConnection | undefined = videoPCs[id];
       if (!pc || pc.connectionState === "closed" || pc.connectionState === "failed") {
         pc = this.createPeerConnection(id);
+        if (pc) {
+          this.applyWebcamBitrateCap(pc);
+        }
       } else if (ourStream && pc) {
         const senders = pc.getSenders();
+        let addedTrack = false;
         ourStream.getTracks().forEach((track) => {
           if (!senders.some((s) => s.track === track)) {
             try {
               pc!.addTrack(track, ourStream);
+              addedTrack = true;
             } catch (e) {}
           }
         });
+        if (addedTrack) {
+          this.applyWebcamBitrateCap(pc);
+        }
       }
       if (!pc) return;
 
@@ -574,8 +735,7 @@ export class VideoChat extends React.Component<VideoChatProps> {
   };
 
   sendSignal = async (to: string, data: any) => {
-    console.log("send", to, data);
-    this.socket.emit("signal", { to, msg: data });
+    (this.props.socket || this.socket)?.emit("signal", { to, msg: data });
   };
 
   render() {
@@ -595,6 +755,21 @@ export class VideoChat extends React.Component<VideoChatProps> {
           boxSizing: "border-box",
         }}
       >
+        {this.state.mediaError && (
+          <div
+            style={{
+              gridColumn: "1 / -1",
+              background: "#121217",
+              border: "1px solid #ef4444",
+              color: "#FAFAFA",
+              borderRadius: 8,
+              padding: "8px 10px",
+              fontSize: 12,
+            }}
+          >
+            {this.state.mediaError}
+          </div>
+        )}
         {participants.map((p) => {
           const isSelf = p.id === selfId;
           const isUserInVideo = p.isVideoChat;
@@ -788,7 +963,8 @@ export class VideoChat extends React.Component<VideoChatProps> {
                   }}
                   autoPlay
                   playsInline
-                  muted={isSelf}
+                  // Remote audio is handled by RemoteAudioRenderer so <video> stays muted and never gets autoplay-blocked
+                  muted
                   data-id={p.id}
                 />
               ) : (

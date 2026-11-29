@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "170664630998",
+    "project_id": "dipkri-watchparty",
+    "storage_bucket": "dipkri-watchparty.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:170664630998:android:0e07564b5c556d707a4777",
+        "android_client_info": {
+          "package_name": "org.dipkri.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "170664630998-8s7rns0tcvv0u3sdptj0qh1a9ds6vhlu.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "org.dipkri.app",
+            "certificate_hash": "4d008f6fcbef27bdcb65b054fc4d0b172129254b"
+          }
+        },
+        {
+          "client_id": "170664630998-1mfvn29t1qj966tiaabsekcr100shl98.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAe__mOr-a1uNxXw8eWO6Pmm3WyT_2hz_4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "170664630998-1mfvn29t1qj966tiaabsekcr100shl98.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -25,7 +25,11 @@ import {
   BubbleSize,
   WebcamSettingsState,
 } from "../VideoChat/webcamSettings";
-import { audioEnhancer } from "../PlayerSettings/audioEnhancer";
+import { audioEnhancer } from "../PlayerSettings/audioEnhancer";
+import {
+  getPlayerSettings,
+  setPlayerSettings,
+} from "../PlayerSettings/playerSettings";
 import styles from "./PlayerSettingsMenu.module.css";
 
 export type SubmenuType =
@@ -92,6 +96,9 @@ export interface PlayerSettingsMenuProps {
   total?: number;
   speed?: number;
   connections?: number;
+  downloadPercent?: number;
+  bufferedSeconds?: number;
+  serverPercent?: number;
   convertProgress?: number;
   showStatsOverlay?: boolean;
   onToggleStatsOverlay?: () => void;
@@ -136,6 +143,9 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
   total = 0,
   speed = 0,
   connections = 0,
+  downloadPercent,
+  bufferedSeconds = 0,
+  serverPercent,
   convertProgress,
   showStatsOverlay = true,
   onToggleStatsOverlay,
@@ -202,6 +212,10 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
     }
   };
 
+  const [smartDucking, setSmartDucking] = useState<boolean>(
+    () => getPlayerSettings().smartAudioDucking,
+  );
+
   // Quality label helper
   const getQualityLabel = (q: string): string => {
     switch (q.toLowerCase()) {
@@ -570,7 +584,13 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
   // 2. TORRENT & MAGNET SUBMENU
   // ---------------------------------------------------------------------------
   if (currentMenu === "torrent") {
-    const percent = total ? Math.min((downloaded / total) * 100, 100).toFixed(1) : undefined;
+    const playerPct = typeof downloadPercent === "number" ? downloadPercent : 0;
+    const serverPct =
+      typeof serverPercent === "number"
+        ? serverPercent
+        : total
+          ? Math.min((downloaded / total) * 100, 100)
+          : undefined;
     return (
       <div
         className={`${styles.menuContainer} ${isBottomSheet ? styles.menuContainerBottomSheet : ""}`}
@@ -624,9 +644,19 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
           <div className={styles.menuSectionTitle}>Torrent Info</div>
           <div className={styles.statsCard}>
             <div className={styles.statsRow}>
-              <span className={styles.statsLabel}>Downloaded:</span>
+              <span className={styles.statsLabel}>Player Buffer:</span>
               <span className={styles.statsValue}>
-                {percent ? `${percent}%` : "Connecting to peers..."}
+                {bufferedSeconds > 0
+                  ? `${playerPct.toFixed(1)}% (${Math.round(bufferedSeconds)}s)`
+                  : `${playerPct.toFixed(1)}%`}
+              </span>
+            </div>
+            <div className={styles.statsRow}>
+              <span className={styles.statsLabel}>Server Download:</span>
+              <span className={styles.statsValue}>
+                {serverPct !== undefined && (total > 0 || serverPct > 0)
+                  ? `${serverPct.toFixed(1)}%${serverPct >= 99.5 ? " (Ready)" : ""}`
+                  : "Connecting to peers..."}
               </span>
             </div>
             <div className={styles.statsRow}>
@@ -1446,6 +1476,38 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
           </div>
         </div>
 
+        {/* Item 4b: U1 Smart Audio Ducking */}
+        <div
+          className={styles.menuRow}
+          onClick={() => {
+            const next = !smartDucking;
+            setSmartDucking(next);
+            setPlayerSettings({ smartAudioDucking: next });
+          }}
+        >
+          <div className={styles.rowLeft}>
+            <div className={styles.rowIcon}>
+              <WPIconVolumeOn size={18} />
+            </div>
+            <span className={styles.rowLabel}>Smart Voice Ducking</span>
+          </div>
+          <div className={styles.rowRight}>
+            <span
+              style={{
+                padding: "2px 8px",
+                borderRadius: "999px",
+                fontSize: "11px",
+                fontWeight: 600,
+                background: smartDucking ? "#525DF1" : "#202026",
+                color: smartDucking ? "#FAFAFA" : "#A1A1AA",
+                border: "1px solid #202026",
+              }}
+            >
+              {smartDucking ? "ON" : "OFF"}
+            </span>
+          </div>
+        </div>
+
         {/* Item 5: Subtitle Offset (Inline Slider) */}
         <div className={styles.menuRow}>
           <div className={styles.rowLeft}>
@@ -1567,7 +1629,11 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
             </div>
             <div className={styles.rowRight}>
               <span className={styles.rowValue}>
-                {total ? `${Math.min((downloaded / total) * 100, 100).toFixed(0)}%` : "Active"}
+                {typeof downloadPercent === "number" && (total > 0 || downloadPercent > 0)
+                  ? `${downloadPercent > 0 && downloadPercent < 1 ? downloadPercent.toFixed(1) : downloadPercent.toFixed(0)}%`
+                  : total
+                    ? `${Math.min((downloaded / total) * 100, 100).toFixed(0)}%`
+                    : "Active"}
               </span>
               <div className={styles.chevronIcon}>
                 <WPIconChevronRight size={16} />

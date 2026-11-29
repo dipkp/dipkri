@@ -9,7 +9,7 @@
   background-color: #09090B;
   overflow: hidden;
   border-radius: 12px;
-  border: 1px solid #202026;
+  border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 @media (max-width: 768px) {
@@ -52,39 +52,37 @@
   background: var(--accent-primary, #6366f1);
 }
 
-/* Date Separator Chip - Glassmorphism */
+/* Date Separator Chip - Minimalist */
 .dateSeparator {
   align-self: center;
-  background: var(--bg-glass, rgba(255, 255, 255, 0.06));
-  backdrop-filter: blur(var(--glass-blur-sm, 8px));
-  -webkit-backdrop-filter: blur(var(--glass-blur-sm, 8px));
-  color: var(--text-secondary, #9CA3AF);
+  background: rgba(255, 255, 255, 0.04);
+  color: #71717a;
   font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  padding: 4px 12px;
-  border-radius: 8px;
+  padding: 3px 10px;
+  border-radius: 9999px;
   margin: 6px auto;
-  border: 1px solid var(--border-glass, rgba(255, 255, 255, 0.08));
+  border: none;
   text-transform: uppercase;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.6px;
   user-select: none;
 }
 
-/* System Event Chip */
+/* System Event Chip - Minimalist */
 .systemMessage {
   align-self: center;
-  background: #121217 !important;
-  color: #a1a1aa !important;
+  background: rgba(255, 255, 255, 0.03) !important;
+  color: #71717a !important;
   font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif;
   font-size: 11px !important;
   font-weight: 500;
   padding: 3px 10px !important;
   border-radius: 9999px !important;
-  margin: 5px auto;
+  margin: 4px auto;
   text-align: center;
   max-width: 88%;
-  border: 1px solid #202026 !important;
+  border: none !important;
   line-height: 1.45;
   user-select: none;
   display: inline-flex;
@@ -326,20 +324,20 @@
   }
 }
 
-/* Outgoing Bubble - Matte Obsidian Minimalist */
+/* Outgoing Bubble - Modern Minimalist Indigo Tint */
 .bubble.outgoing {
-  background: #525df1 !important;
-  color: #ffffff !important;
-  border-radius: 10px !important;
-  border: none !important;
+  background: rgba(99, 102, 241, 0.22) !important;
+  color: #f4f4f5 !important;
+  border-radius: 14px 14px 4px 14px !important;
+  border: 1px solid rgba(99, 102, 241, 0.34) !important;
   box-shadow: none !important;
 }
 
-/* Incoming Bubble - Flat Charcoal Minimalist */
+/* Incoming Bubble - Flat Minimalist Surface */
 .bubble.incoming {
-  background: #121217 !important;
-  border: 1px solid #202026 !important;
-  border-radius: 10px !important;
+  background: #131318 !important;
+  border: 1px solid rgba(255, 255, 255, 0.07) !important;
+  border-radius: 14px 14px 14px 4px !important;
   color: #f4f4f5 !important;
   box-shadow: none !important;
   backdrop-filter: none !important;
@@ -450,22 +448,22 @@
 }
 
 .bubble.outgoing .messageMeta {
-  color: rgba(255, 255, 255, 0.8);
+  color: rgba(244, 244, 245, 0.58);
 }
 
 .doubleTick,
 .doubleTickBlue {
-  color: var(--accent-primary, #6366f1);
+  color: #38bdf8;
   display: inline-flex;
   align-items: center;
-  margin-left: 1px;
+  margin-left: 2px;
 }
 
 .doubleTickGray {
-  color: var(--text-secondary, #9CA3AF);
+  color: rgba(244, 244, 245, 0.45);
   display: inline-flex;
   align-items: center;
-  margin-left: 1px;
+  margin-left: 2px;
 }
 
 
@@ -522,7 +520,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  border-top: 1px solid #202026 !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.06) !important;
   border-left: none !important;
   border-right: none !important;
   border-bottom: none !important;
