@@ -130,7 +130,29 @@ const sweeper = setInterval(() => {
 }, 60_000);
 sweeper.unref?.();
 
-export interface RateLimitOptions {
+// Redis client for distributed rate limiting (the project uses ioredis)
+let redisClient: any = null;
+let redisReady = false;
+
+export function initRateLimitRedis(client: any): void {
+  redisClient = client;
+  redisReady = true;
+}
+
+/**
+ * True only when the ioredis connection is actually usable right now.
+ * ioredis exposes `.status` ("ready" | "connecting" | "reconnecting" | ...).
+ * Calling EVAL while not ready throws per request, so we gate on this.
+ */
+function redisIsUsable(): boolean {
+  if (!redisReady || !redisClient) return false;
+  const status = redisClient.status;
+  if (typeof status === "string") return status === "ready";
+  // Fallback for node-redis style clients
+  return Boolean(redisClient.isReady);
+}
+
+interface RateLimitOptions {
   /** Window length in milliseconds. */
   windowMs: number;
   /** Allowed requests per key per window. */
@@ -140,20 +162,69 @@ export interface RateLimitOptions {
 }
 
 /**
- * Fixed-window in-memory limiter. Good enough for a single process; swap the
- * store for Redis when the app runs on several nodes.
+ * Fixed-window limiter with Redis backend for distributed deployments.
+ * Falls back to in-memory Map if Redis is not available.
  */
 export function rateLimit({ windowMs, limit, name }: RateLimitOptions) {
-  return function limiter(req: Request, res: Response, next: NextFunction): void {
+  return async function limiter(req: Request, res: Response, next: NextFunction): Promise<void> {
     if (req.method === "OPTIONS") return next();
 
     const ip = req.ip || req.socket?.remoteAddress || "unknown";
-    const key = `${name}:${ip}`;
+    const key = `ratelimit:${name}:${ip}`;
     const now = Date.now();
+
+    if (redisIsUsable()) {
+      try {
+        const luaScript = `
+          local current = redis.call("GET", KEYS[1])
+          if current == false then
+            redis.call("SET", KEYS[1], 1, "PX", ARGV[1])
+            return {1, ARGV[2] - 1}
+          end
+          local count = tonumber(current)
+          if count >= tonumber(ARGV[2]) then
+            local ttl = redis.call("PTTL", KEYS[1])
+            return {0, math.max(0, ARGV[2] - count), ttl}
+          end
+          local newCount = redis.call("INCR", KEYS[1])
+          if newCount == 1 then
+            redis.call("PEXPIRE", KEYS[1], ARGV[1])
+          end
+          return {1, ARGV[2] - newCount}
+        `;
+        const result = await redisClient.eval(
+          luaScript,
+          1,
+          key,
+          String(windowMs),
+          String(limit),
+        );
+
+        const allowed = result[0] === 1;
+        const remaining = result[1];
+        const ttl = result[2] || windowMs;
+
+        res.setHeader("X-RateLimit-Limit", String(limit));
+        res.setHeader("X-RateLimit-Remaining", String(remaining));
+        res.setHeader("X-RateLimit-Reset", String(Math.ceil((now + ttl) / 1000)));
+
+        if (!allowed) {
+          res.setHeader("Retry-After", String(Math.ceil(ttl / 1000)));
+          res.status(429).json({ error: "too many requests", retryAfter: Math.ceil(ttl / 1000) });
+          return;
+        }
+        return next();
+      } catch (err) {
+        console.warn("[rateLimit] Redis error, falling back to in-memory:", err);
+        // Fall through to in-memory
+      }
+    }
+
+    // Fallback: in-memory fixed window
     const bucket = buckets.get(key);
 
-    if (!bucket || bucket.resetAt <= now) {
-      buckets.set(key, { count: 1, resetAt: now + windowMs });
+    if (!bucket || bucket.resetAt <= Date.now()) {
+      buckets.set(key, { count: 1, resetAt: Date.now() + windowMs });
       res.setHeader("X-RateLimit-Limit", String(limit));
       res.setHeader("X-RateLimit-Remaining", String(limit - 1));
       return next();
@@ -165,7 +236,7 @@ export function rateLimit({ windowMs, limit, name }: RateLimitOptions) {
     res.setHeader("X-RateLimit-Remaining", String(remaining));
 
     if (bucket.count > limit) {
-      const retryAfter = Math.ceil((bucket.resetAt - now) / 1000);
+      const retryAfter = Math.ceil((bucket.resetAt - Date.now()) / 1000);
       res.setHeader("Retry-After", String(retryAfter));
       res.status(429).json({ error: "too many requests", retryAfter });
       return;

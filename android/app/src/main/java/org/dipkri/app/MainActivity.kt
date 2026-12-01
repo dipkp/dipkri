@@ -11,8 +11,10 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.content.Context
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.util.Rational
 import android.view.View
 import android.view.ViewGroup
@@ -71,6 +73,9 @@ class MainActivity : AppCompatActivity() {
     private var jsFullscreenMode: Boolean = false
     private var pipAllowed: Boolean = false
     private var lastStayInRoomToastAt: Long = 0L
+
+    // Wake Lock for background audio playback
+    private var wakeLock: PowerManager.WakeLock? = null
 
     private val mediaPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -535,6 +540,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        // Release the wake lock first: a leaked PARTIAL_WAKE_LOCK keeps the CPU
+        // awake after the activity is gone.
+        releaseWakeLock()
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
         pendingPermissionRequest?.deny()
@@ -788,11 +796,48 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+
+        @JavascriptInterface
+        fun setVideoPlaying(playing: Boolean) {
+            runOnUiThread {
+                if (!isTrustedOrigin()) return@runOnUiThread
+                if (playing) {
+                    acquireWakeLock()
+                } else {
+                    releaseWakeLock()
+                }
+            }
+        }
     }
 
     companion object {
         const val APP_URL = "https://dipkri.duckdns.org"
         const val APP_ORIGIN = "https://dipkri.duckdns.org"
         const val APP_HOST = "dipkri.duckdns.org"
+    }
+
+    private fun acquireWakeLock() {
+        try {
+            val existing = wakeLock
+            if (existing != null && existing.isHeld) return
+            val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val lock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dipkri:background-audio")
+            // Safety net: never hold the lock for more than 4 hours, even if the
+            // JS side never sends setVideoPlaying(false).
+            lock.acquire(4 * 60 * 60 * 1000L)
+            wakeLock = lock
+        } catch (e: Throwable) {
+            android.util.Log.w("DipkriMain", "acquireWakeLock failed", e)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        val lock = wakeLock ?: return
+        wakeLock = null
+        try {
+            if (lock.isHeld) lock.release()
+        } catch (e: Throwable) {
+            android.util.Log.w("DipkriMain", "releaseWakeLock failed", e)
+        }
     }
 }

@@ -33,6 +33,7 @@ import {
   VIDEO_MAX_HEIGHT_CSS,
   softWhite,
   getSavedPasswords,
+  fetchIceServers,
   isNativeAndroidShell,
 } from "../../utils/utils";
 import { generateName } from "../../utils/generateName";
@@ -1005,6 +1006,8 @@ export class App extends React.Component<AppProps, AppState> {
 
   async componentDidMount() {
     (window as any).__dipkriLeavingRoom = false;
+    // Load STUN/TURN config before VideoChat creates any PeerConnection.
+    void fetchIceServers();
     (window as any).__dipkriHandleBack = () => this.handleRoomBackPress();
     document.onfullscreenchange = this.onFullScreenChange;
     // Android Chrome / WebView uses webkit-prefixed fullscreen events
@@ -1089,6 +1092,10 @@ export class App extends React.Component<AppProps, AppState> {
     this.getActiveVideoChat()?.stopWebRTC();
     this.nativeResetCache();
     this.nativeFullscreenOrientation(false);
+    // Never leave the Android wake lock held after the room screen is gone.
+    try {
+      (window as any).dipkriAndroid?.setVideoPlaying?.(false);
+    } catch { }
     try {
       this.authUnsubscribe?.();
     } catch (e) {
@@ -1556,6 +1563,10 @@ export class App extends React.Component<AppProps, AppState> {
             }
           }
           if (!currentMedia) {
+            // Room media cleared: drop the wake lock, there is nothing playing.
+            try {
+              (window as any).dipkriAndroid?.setVideoPlaying?.(false);
+            } catch { }
             this.setLoadingFalse();
             this.setState({ startupStage: null });
             return;
@@ -4093,12 +4104,18 @@ export class App extends React.Component<AppProps, AppState> {
         }
       },
     );
+    try {
+      (window as any).dipkriAndroid?.setVideoPlaying?.(true);
+    } catch { }
   };
 
   localPause = () => {
     this.setState({ roomPaused: true }, async () => {
       this.Player().pauseVideo();
     });
+    try {
+      (window as any).dipkriAndroid?.setVideoPlaying?.(false);
+    } catch { }
   };
 
   localSetMute = (muted: boolean) => {
@@ -4744,6 +4761,9 @@ export class App extends React.Component<AppProps, AppState> {
   };
 
   onVideoEnded = (url: string) => {
+    try {
+      (window as any).dipkriAndroid?.setVideoPlaying?.(false);
+    } catch { }
     this.localPause();
     // check if looping is on, if so set time back to 0 and restart
     if (this.state.roomLoop) {

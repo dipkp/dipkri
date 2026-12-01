@@ -460,7 +460,7 @@ export const iceServers = (): RTCIceServer[] => {
   if (typeof window !== "undefined" && (window as any).dipkri_iceServers) {
     return (window as any).dipkri_iceServers;
   }
-  return [
+  const servers: RTCIceServer[] = [
     // Verified fast STUN servers (removed timed-out openrelay.metered.ca entries that stalled ICE gathering)
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
@@ -469,7 +469,28 @@ export const iceServers = (): RTCIceServer[] => {
     { urls: "stun:global.stun.twilio.com:3478" },
     { urls: "stun:relay1.expressturn.com:3478" },
   ];
+
+  return servers;
 };
+
+// Fetch ICE servers from the backend and cache them on window.dipkri_iceServers.
+// Called on startup / before VideoChat creates PeerConnections, so TURN creds
+// never have to live in the Vite bundle.
+export async function fetchIceServers(): Promise<void> {
+  if (typeof window === "undefined") return;
+  if ((window as any).dipkri_iceServers) return; // already loaded
+  try {
+    const response = await fetch(serverPath + "/api/ice-servers");
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const data = await response.json();
+    if (data && Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+      (window as any).dipkri_iceServers = data.iceServers;
+    }
+  } catch (e) {
+    // Silent fallback: iceServers() returns the built-in STUN list
+    console.warn("[ice-servers] fetch failed, using built-in STUN list:", e);
+  }
+}
 
 
 /** Production backend used by the Android APK shell. */

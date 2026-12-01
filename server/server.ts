@@ -25,6 +25,7 @@ import { Server } from "socket.io";
 import { searchYoutube, youtubePlaylist } from "./utils/youtube.ts";
 import { Room } from "./room.ts";
 import { redis, redisCount } from "./utils/redis.ts";
+import { initRateLimitRedis } from "./security.ts";
 import {
   getCustomerByUid,
   createSelfServicePortal,
@@ -51,6 +52,11 @@ import {
   handleTorrentSubtitle,
 } from "./torrent.ts";
 import { movieRouter } from "./movieService.ts";
+
+// Initialize Redis for distributed rate limiting (after all imports)
+if (redis) {
+  initRateLimitRedis(redis);
+}
 
 if (process.env.NODE_ENV === "development") {
   axios.interceptors.request.use(
@@ -221,6 +227,47 @@ app.post("/api/client-error", (req, res) => {
     console.error("[ClientError]", JSON.stringify(body));
   } catch {}
   res.status(204).end();
+});
+
+// ICE servers endpoint: serves STUN + TURN configuration from server-side env
+// Client fetches this on startup/room join to avoid exposing TURN credentials in Vite bundle
+app.get("/api/ice-servers", (_req, res) => {
+  const servers: RTCIceServer[] = [
+    // Verified fast STUN servers
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun2.l.google.com:19302" },
+    { urls: "stun:stun.cloudflare.com:3478" },
+    { urls: "stun:global.stun.twilio.com:3478" },
+    { urls: "stun:relay1.expressturn.com:3478" },
+  ];
+
+  // Optional JSON override: ICE_SERVERS_JSON=[{"urls":["turn:host:port?transport=udp"],"username":"...","credential":"..."}]
+  if (process.env.ICE_SERVERS_JSON) {
+    try {
+      const parsed = JSON.parse(process.env.ICE_SERVERS_JSON);
+      if (Array.isArray(parsed)) {
+        for (const s of parsed) {
+          if (s && s.urls) servers.push(s);
+        }
+      }    } catch (e) {
+      console.warn("[ice-servers] Failed to parse ICE_SERVERS_JSON:", e);
+    }
+  }
+
+  // Add TURN servers from individual env vars: TURN_URL_1..10, TURN_USERNAME_i, TURN_CREDENTIAL_i
+  for (let i = 1; i <= 10; i++) {
+    const url = process.env[`TURN_URL_${i}`];
+    if (!url) continue;
+    const username = process.env[`TURN_USERNAME_${i}`];
+    const credential = process.env[`TURN_CREDENTIAL_${i}`];
+    const turnServer: RTCIceServer = { urls: url };
+    if (username) turnServer.username = username;
+    if (credential) turnServer.credential = credential;
+    servers.push(turnServer);
+  }
+
+  res.json({ iceServers: servers });
 });
 
 // In-memory fallback cache for subtitles when Redis is not available.
@@ -933,8 +980,9 @@ app.get("/metadata", async (req, res) => {
 // Adding the admin key must not lock out guests on its own: enforcement is a
 // deliberate flip (SEC_STREAM_AUTH=on) after the guest story is decided.
 const STREAM_AUTH_CONFIGURED = Boolean(config.FIREBASE_ADMIN_SDK_CONFIG);
-// Disabled so guest playback and direct browser stream elements are never blocked with 401
-const STREAM_AUTH_ON = false;
+// STREAM_AUTH_ON can be enabled via environment variable SEC_STREAM_AUTH=on
+// Disabled by default so guest playback and direct browser stream elements are never blocked with 401
+const STREAM_AUTH_ON = (process.env.SEC_STREAM_AUTH === "on");
 
 function isEmailAdmin(email?: string): boolean {
   if (!email) return false;
