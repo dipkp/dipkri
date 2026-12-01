@@ -47,7 +47,7 @@
   display: flex !important;
   top: max(12px, env(safe-area-inset-top, 0px));
   right: max(14px, env(safe-area-inset-right, 0px));
-  z-index: 49 !important;
+  z-index: 1001 !important;
 }
 
 /* Fullscreen chat / video drawer owns top-right corner when open */

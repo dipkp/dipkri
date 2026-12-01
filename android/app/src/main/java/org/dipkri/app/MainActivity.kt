@@ -165,6 +165,10 @@ class MainActivity : AppCompatActivity() {
             view.setPadding(0, 0, 0, imeBottom)
             insets
         }
+        // Ensure WebView receives safe-area insets for CSS env(safe-area-inset-*) variables
+        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+            insets
+        }
         syncSystemBarsForCurrentState()
 
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
@@ -576,6 +580,15 @@ class MainActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         syncSystemBarsForCurrentState()
+        // Force WebView to re-apply safe-area insets for CSS env(safe-area-inset-*)
+        // after orientation change
+        webView.post {
+            ViewCompat.requestApplyInsets(webView)
+        }
+        // Delayed retry in case insets haven't propagated yet
+        webView.postDelayed({
+            ViewCompat.requestApplyInsets(webView)
+        }, 250)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -792,6 +805,11 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                         syncSystemBarsForCurrentState()
+                    }
+                    // Force WebView to re-apply safe-area insets for CSS env(safe-area-inset-*)
+                    // after exiting fullscreen
+                    webView.post {
+                        ViewCompat.requestApplyInsets(webView)
                     }
                 }
             }

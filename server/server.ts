@@ -774,6 +774,9 @@ app.post("/terminateRoom", async (req, res) => {
           system: true,
           msg: "This watch party has been terminated by the host.",
         });
+        // Tell clients this is a room-end, not a network drop, so they navigate
+        // home instead of showing a stuck "Disconnected from server" modal.
+        io.of(key).emit("REC:roomTerminated");
         io.of(key).disconnectSockets(true);
       } catch {}
       const terminatedVideo = (room as any)?.video;

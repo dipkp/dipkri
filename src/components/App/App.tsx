@@ -1305,10 +1305,17 @@ export class App extends React.Component<AppProps, AppState> {
           localStorage.removeItem("wp_active_party");
         } catch { }
         this.clearReconnectOverlay();
+        (window as any).__dipkriLeavingRoom = true;
         this.setState({
-          overlayMsg: "This room is no longer active. Please create a new one.",
+          overlayMsg: "This room is no longer active. Returning home...",
         });
         this.socket?.disconnect();
+        // Do not leave the user parked on a dead room URL.
+        window.setTimeout(() => {
+          try {
+            window.location.replace("/");
+          } catch { }
+        }, 1200);
       } else if (err?.message === "password") {
         this.setState({ isErrorAuth: true });
       } else {
@@ -1316,17 +1323,47 @@ export class App extends React.Component<AppProps, AppState> {
         this.scheduleReconnectOverlay("Connecting to server...", false);
       }
     });
+    socket.on("REC:roomTerminated", () => {
+      // Host pressed "End party": the server is about to drop every socket.
+      // Host keeps the recap card (it navigates home on close); viewers go home.
+      const hostInitiated = Boolean((window as any).__dipkriLeavingRoom);
+      this.clearReconnectOverlay();
+      this.setState({ overlayMsg: "", isReconnecting: false, reconnectReason: undefined });
+      try {
+        localStorage.removeItem("wp_last_room");
+        localStorage.removeItem("wp_active_party");
+      } catch { }
+      if (hostInitiated) return;
+      (window as any).__dipkriLeavingRoom = true;
+      this.setState({ warningMessage: "The host ended this party." });
+      window.setTimeout(() => {
+        try {
+          this.socket?.disconnect();
+        } catch { }
+        window.location.replace("/");
+      }, 1200);
+    });
     socket.on("disconnect", (reason) => {
-      if (reason === "io server disconnect") {
-        // the disconnection was initiated by the server, you need to reconnect manually
-        this.scheduleReconnectOverlay("Disconnected from server", true);
-        this.setState({
-          overlayMsg: "Disconnected from server.",
-        });
-      } else {
-        // Brief backgrounding/app-switch reconnects silently within 2.5s before showing the overlay
-        this.scheduleReconnectOverlay("Connection lost, attempting to reconnect...", false);
+      // Leaving, ending the party or being kicked: never show a reconnect overlay.
+      if ((window as any).__dipkriLeavingRoom) {
+        this.clearReconnectOverlay();
+        return;
       }
+      if (reason === "io server disconnect") {
+        // Socket.IO does not auto-reconnect after a server-side disconnect, so a
+        // stuck "Disconnected" modal is what used to strand users in a dead room.
+        // Reconnect once; if the room is really gone, connect_error handles it.
+        this.clearReconnectOverlay();
+        this.scheduleReconnectOverlay("Reconnecting to room...", false);
+        window.setTimeout(() => {
+          try {
+            this.socket?.connect();
+          } catch { }
+        }, 700);
+        return;
+      }
+      // Brief backgrounding/app-switch reconnects silently within 2.5s before showing the overlay
+      this.scheduleReconnectOverlay("Connection lost, attempting to reconnect...", false);
     });
     // Socket.IO v4: reconnect events fire on the Manager (socket.io), not the socket
     socket.io.on("reconnect", () => {
@@ -1358,6 +1395,7 @@ export class App extends React.Component<AppProps, AppState> {
       }, 3000);
     });
     socket.on("kicked", () => {
+      (window as any).__dipkriLeavingRoom = true;
       window.location.assign("/");
     });
     socket.on("REC:play", (data?: { video?: string; time?: number } | string) => {
@@ -4477,6 +4515,9 @@ export class App extends React.Component<AppProps, AppState> {
 
   executeTerminateRoom = () => {
     (window as any).__dipkriLeavingRoom = true;
+    // Drop any reconnect UI so it cannot stack on top of the recap card.
+    this.clearReconnectOverlay();
+    this.setState({ overlayMsg: "", errorMessage: "" });
     const watchSeconds = Math.max(
       1,
       Math.round((Date.now() - this.sessionStartedAt) / 1000),
