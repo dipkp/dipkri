@@ -237,6 +237,10 @@ interface AppState {
   controlMode: "host" | "cohosts" | "everyone";
   cohosts: string[];
   hostClientId: string;
+  // Authoritative role pushed by the server (REC:role). undefined until the
+  // first role message arrives.
+  roleIsHost?: boolean;
+  roleIsCohost?: boolean;
   intermission: {
     active: boolean;
     endsAt: number;
@@ -413,6 +417,8 @@ export class App extends React.Component<AppProps, AppState> {
     controlMode: "everyone",
     cohosts: [],
     hostClientId: "",
+    roleIsHost: undefined,
+    roleIsCohost: undefined,
     intermission: null,
     intermissionSecondsLeft: 0,
     hotMoments: [],
@@ -2568,6 +2574,38 @@ export class App extends React.Component<AppProps, AppState> {
     socket.on("REC:cohosts", (ids: string[]) => {
       this.setState({ cohosts: Array.isArray(ids) ? ids : [] });
     });
+    // Server-authoritative role: decides whether this client may control
+    // playback and whether the host-only settings (co-host picker) are shown.
+    socket.on(
+      "REC:role",
+      (role: {
+        isHost?: boolean;
+        isCohost?: boolean;
+        controlMode?: "host" | "cohosts" | "everyone";
+        cohosts?: string[];
+        hostClientId?: string;
+      }) => {
+        if (!role || typeof role !== "object") return;
+        const next: Partial<AppState> = {
+          roleIsHost: Boolean(role.isHost),
+          roleIsCohost: Boolean(role.isCohost),
+        };
+        if (
+          role.controlMode === "host" ||
+          role.controlMode === "cohosts" ||
+          role.controlMode === "everyone"
+        ) {
+          next.controlMode = role.controlMode;
+        }
+        if (Array.isArray(role.cohosts)) {
+          next.cohosts = role.cohosts;
+        }
+        if (typeof role.hostClientId === "string") {
+          next.hostClientId = role.hostClientId;
+        }
+        this.setState(next as AppState);
+      },
+    );
     socket.on("roster", (data: User[]) => {
       if (Array.isArray(data)) {
         this.sessionMaxParticipants = Math.max(
@@ -2936,12 +2974,24 @@ export class App extends React.Component<AppProps, AppState> {
     return this.havePlaybackLock();
   };
 
+  // Authoritative host flag from the server. Falls back to the old owner /
+  // hostClientId heuristic only for servers that never send REC:role.
+  amIHost = (): boolean => {
+    if (typeof this.state.roleIsHost === "boolean") {
+      return this.state.roleIsHost;
+    }
+    if (this.state.owner) {
+      if (this.context.user?.uid === this.state.owner) return true;
+      if (clientId === this.state.owner) return true;
+      return Boolean(this.state.hostClientId) && clientId === this.state.hostClientId;
+    }
+    return !this.state.hostClientId || clientId === this.state.hostClientId;
+  };
+
   havePlaybackLock = () => {
     // roomLock only restricts owner actions (kick, settings, etc.), NOT playback control
     // when controlMode is "everyone", anyone can control playback regardless of roomLock
-    const isHost = this.state.owner
-      ? this.context.user?.uid === this.state.owner || clientId === this.state.owner
-      : !this.state.hostClientId || clientId === this.state.hostClientId;
+    const isHost = this.amIHost();
     if (this.state.controlMode === "host") {
       return isHost;
     }
@@ -6147,7 +6197,8 @@ export class App extends React.Component<AppProps, AppState> {
           cohosts={this.state.cohosts}
           participants={this.state.participants}
           nameMap={this.state.nameMap}
-          isHost={!this.state.owner || this.context.user?.uid === this.state.owner || clientId === this.state.owner}
+          isHost={this.amIHost()}
+          isCohost={Boolean(this.state.roleIsCohost)}
         />
         {this.state.errorMessage && (
           <Alert
@@ -6371,7 +6422,7 @@ export class App extends React.Component<AppProps, AppState> {
                 top: "calc(env(safe-area-inset-top, 0px) + 12px)",
                 left: "50%",
                 transform: "translateX(-50%)",
-                zIndex: 2000,
+                zIndex: 990,
                 pointerEvents: "none",
                 display: "inline-flex",
                 alignItems: "center",
@@ -6773,7 +6824,8 @@ export class App extends React.Component<AppProps, AppState> {
                       cohosts={this.state.cohosts}
                       participants={this.state.participants}
                       nameMap={this.state.nameMap}
-                      isHost={this.state.owner ? (this.context.user?.uid === this.state.owner || clientId === this.state.owner) : (!this.state.hostClientId || clientId === this.state.hostClientId)}
+                      isHost={this.amIHost()}
+                      isCohost={Boolean(this.state.roleIsCohost)}
                     />
                   </div>
                 )}
@@ -7394,7 +7446,8 @@ export class App extends React.Component<AppProps, AppState> {
                       participants={this.state.participants}
                       nameMap={this.state.nameMap}
                       onTerminate={this.terminateRoom}
-                      isHost={this.state.owner ? (this.context.user?.uid === this.state.owner || clientId === this.state.owner) : (!this.state.hostClientId || clientId === this.state.hostClientId)}
+                      isHost={this.amIHost()}
+                      isCohost={Boolean(this.state.roleIsCohost)}
                     />
                   </div>
                 </div>

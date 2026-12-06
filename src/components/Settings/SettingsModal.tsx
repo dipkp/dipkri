@@ -67,6 +67,7 @@ interface SettingsModalProps {
   participants?: User[];
   nameMap?: StringDict;
   isHost?: boolean;
+  isCohost?: boolean;
 }
 
 export const SettingsModal = ({
@@ -91,6 +92,7 @@ export const SettingsModal = ({
   participants = [],
   nameMap = {},
   isHost = false,
+  isCohost = false,
 }: SettingsModalProps) => {
   const [updateTS, setUpdateTS] = useState(0);
   const [nickname, setNickname] = useState(myName || "");
@@ -195,6 +197,18 @@ export const SettingsModal = ({
                     ]}
                   />
                 </div>
+                {isCohost && !isHost && (
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: "#8B93FF",
+                      fontWeight: 600,
+                    }}
+                  >
+                    You are a co-host in this room — you can play, pause, seek
+                    and switch media.
+                  </div>
+                )}
                 {isHost && controlMode === "cohosts" && participants.length > 1 && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
                     <div style={{ fontSize: 11.5, color: "#A1A1AA", fontWeight: 600 }}>

@@ -75,6 +75,36 @@ export class Room {
   private pausedForBuffering = false;
   public controlMode: "host" | "cohosts" | "everyone" = "everyone";
   public cohosts = new Set<string>();
+
+  // Single source of truth for "is this socket the room host?".
+  // Matches when the room creator identity matches, or when the transferred
+  // hostClientId matches. Co-hosts are deliberately not hosts: they may control
+  // playback (see validateHost) but not room settings.
+  private isHostIdentity = (clientId: string, uid: string): boolean =>
+    (Boolean(this.creatorUid) &&
+      (uid === this.creatorUid || clientId === this.creatorUid)) ||
+    (Boolean(this.hostClientId) && clientId === this.hostClientId);
+
+  // Push the authoritative role of every connected socket. The UI used to guess
+  // the host from the DB owner, which locked the real host out (and made guests
+  // look like hosts) whenever owner was empty or stale.
+  private sendRoles = (): void => {
+    try {
+      const namespace = this.io.of(this.roomId);
+      for (const socket of namespace.sockets.values()) {
+        const clientId = socket.clientId ?? "";
+        socket.emit("REC:role", {
+          isHost: this.isHostIdentity(clientId, socket.uid ?? ""),
+          isCohost: this.cohosts.has(clientId),
+          controlMode: this.controlMode,
+          cohosts: Array.from(this.cohosts),
+          hostClientId: this.hostClientId,
+        });
+      }
+    } catch (e: any) {
+      console.warn("sendRoles failed:", e?.message ?? e);
+    }
+  };
   private activePoll: {
     id: string;
     question: string;
@@ -294,11 +324,11 @@ export class Room {
       socket.clientId = clientId;
       socket.uid = "";
       socket.isSub = false;
+      // Tell this socket (and everyone else) their real role up front, so the
+      // UI never has to infer host rights from a possibly-empty DB owner.
+      this.sendRoles();
 
-      const isRoomHost = () =>
-        (Boolean(this.creatorUid) &&
-          (socket.uid === this.creatorUid || socket.clientId === this.creatorUid)) ||
-        (Boolean(this.hostClientId) && socket.clientId === this.hostClientId);
+      const isRoomHost = () => this.isHostIdentity(socket.clientId, socket.uid);
 
       // Check if this socket matches this.lock UID
       const validateLock = () => {
@@ -367,6 +397,9 @@ export class Room {
           if (isSubscriber) {
             socket.isSub = true;
           }
+          // Signing in can reveal that this socket is the room creator, so the
+          // role (and therefore the playback gates) must be recomputed.
+          this.sendRoles();
         } catch (e) {
           console.warn("CMD:uid failed:", e);
         }
@@ -462,6 +495,8 @@ export class Room {
         if (mode === "host" || mode === "cohosts" || mode === "everyone") {
           this.controlMode = mode;
           this.io.of(this.roomId).emit("REC:controlMode", this.controlMode);
+          this.sendRoles();
+          this.saveRoom().catch(() => {});
         }
       });
       socket.on("CMD:setCohost", (raw: unknown) => {
@@ -481,6 +516,20 @@ export class Room {
           this.cohosts.delete(targetId);
         }
         this.io.of(this.roomId).emit("REC:cohosts", Array.from(this.cohosts));
+        this.sendRoles();
+        this.saveRoom().catch(() => {});
+        // Tell the affected user directly, so a promotion is never a silent no-op.
+        const targetSocket = Array.from(
+          this.io.of(this.roomId).sockets.values(),
+        ).find((s) => s.clientId === targetId);
+        if (targetSocket) {
+          targetSocket.emit(
+            "successMessage",
+            obj.isCohost
+              ? "You are now a co-host — you can control playback."
+              : "Your co-host permissions were removed.",
+          );
+        }
       });
       socket.on("CMD:typing", (raw: unknown) => {
         const obj = (raw && typeof raw === "object" ? raw : {}) as { isTyping?: unknown };
@@ -898,6 +947,9 @@ export class Room {
       creatorUid: this.creatorUid,
       playlist: this.playlist,
       loop: this.loop,
+      controlMode: this.controlMode,
+      cohosts: Array.from(this.cohosts),
+      hostClientId: this.hostClientId,
     });
   };
 
@@ -940,6 +992,23 @@ export class Room {
     }
     if (roomObj.loop) {
       this.loop = roomObj.loop;
+    }
+    // Co-host permissions and the playback control mode must survive a room
+    // restore, otherwise a restart silently puts everyone back to "everyone".
+    if (
+      roomObj.controlMode === "host" ||
+      roomObj.controlMode === "cohosts" ||
+      roomObj.controlMode === "everyone"
+    ) {
+      this.controlMode = roomObj.controlMode;
+    }
+    if (Array.isArray(roomObj.cohosts)) {
+      this.cohosts = new Set(
+        roomObj.cohosts.filter((id: unknown): id is string => typeof id === "string"),
+      );
+    }
+    if (typeof roomObj.hostClientId === "string") {
+      this.hostClientId = roomObj.hostClientId;
     }
   };
 
@@ -2192,11 +2261,14 @@ export class Room {
           }
           this.io.of(this.roomId).emit("REC:host", this.getHostState());
           this.io.of(this.roomId).emit("roster", this.getRosterForApp());
-          // Persist new host to Postgres
-          if (postgres) {
+          this.sendRoles();
+          // Persist the new host to Postgres. Only a verified Firebase uid may be
+          // written: creatorUid can be an anonymous clientId, and storing that in
+          // the owner column locks every signed-in user out of the room forever.
+          if (postgres && newHost.uid) {
             postgres.query(
               `UPDATE room SET owner = $1 WHERE "roomId" = $2`,
-              [this.creatorUid, this.roomId]
+              [newHost.uid, this.roomId]
             ).catch((e: any) => console.warn("Failed to update room owner:", e?.message));
           }
         }
