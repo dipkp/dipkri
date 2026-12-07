@@ -17,8 +17,7 @@ const randomElement = (array: string[]) =>
   array[crypto.randomInt(0, array.length)];
 
 export function makeRoomName(_shard?: number | undefined) {
-  // Generate a high-entropy 10-character alphanumeric room ID
-  return crypto.randomBytes(6).toString("base64url").slice(0, 10);
+  return String(crypto.randomInt(100000, 1000000));
 }
 
 export function makeUserName() {

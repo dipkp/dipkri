@@ -1446,14 +1446,18 @@ export class App extends React.Component<AppProps, AppState> {
       this.scheduleReconnectOverlay("Reconnection failed. Please refresh the page.", true);
     });
     socket.on("errorMessage", (err: string) => {
+      if (this.errorMsgTimer) clearTimeout(this.errorMsgTimer);
       this.setState({ errorMessage: err });
-      setTimeout(() => {
+      this.errorMsgTimer = window.setTimeout(() => {
+        this.errorMsgTimer = undefined;
         this.setState({ errorMessage: "" });
       }, 3000);
     });
     socket.on("successMessage", (success: string) => {
+      if (this.successMsgTimer) clearTimeout(this.successMsgTimer);
       this.setState({ successMessage: success });
-      setTimeout(() => {
+      this.successMsgTimer = window.setTimeout(() => {
+        this.successMsgTimer = undefined;
         this.setState({ successMessage: "" });
       }, 3000);
     });
@@ -3046,7 +3050,7 @@ export class App extends React.Component<AppProps, AppState> {
       this.setPassword(data.password);
     }
     this.setInviteLink(this.getInviteLink(data.vanity));
-    this.setIsChatDisabled(data.isChatDisabled);
+    this.setState({ isChatDisabled: Boolean(data.isChatDisabled) });
     this.setRoomTitle(data.roomTitle);
     this.setRoomDescription(data.roomDescription);
     this.setRoomTitleColor(data.roomTitleColor);
@@ -3137,6 +3141,9 @@ export class App extends React.Component<AppProps, AppState> {
     }
     return this.amIHost();
   };
+
+  private errorMsgTimer: number | undefined;
+  private successMsgTimer: number | undefined;
 
   setIsChatDisabled = (val: boolean) => {
     this.setState({ isChatDisabled: val });
