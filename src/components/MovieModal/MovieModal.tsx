@@ -1192,7 +1192,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
 
                   <div className={styles.streamHeaderBar}>
                     <span className={styles.streamHeaderTitle}>
-                      ⚡ Streams ({visibleStreamCount})
+                      Streams ({visibleStreamCount})
                       {selectedMedia.type === "tv" ? ` · S${selectedSeason}E${selectedEpisode}` : ""}
                     </span>
                   </div>
@@ -1230,52 +1230,46 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                                   }
                                 }}
                               >
-                                <div className={styles.streamQualityRow}>
+                                <div className={styles.streamInfoCol}>
                                   <div className={styles.streamBadgesLeft}>
                                     <span className={styles.streamQualityBadge}>
                                       {isSelected ? "✓ " : ""}
                                       {s.quality}
                                     </span>
                                     {s.codec && (
-                                      <span
-                                        className={styles.streamCodecBadge}
-                                        style={{
-                                          background: s.codec === "x264" ? "rgba(16, 185, 129, 0.16)" : undefined,
-                                          borderColor: s.codec === "x264" ? "rgba(16, 185, 129, 0.5)" : undefined,
-                                          color: s.codec === "x264" ? "#6ee7b7" : undefined,
-                                        }}
-                                      >
+                                      <span className={styles.streamCodecBadge}>
                                         {s.codec === "x264" ? "x264" : s.codec}
                                       </span>
                                     )}
                                     <span className={styles.streamInlineStat}>{s.size || "Stream"}</span>
-                                    <span className={s.seeders > 50 ? styles.streamSeedersGood : styles.streamSeedersOk}>
-                                      ● {s.seeders}
+                                    <span className={styles.streamSeedersMuted}>
+                                      {s.seeders} seeds
                                     </span>
                                     {maybeSilent && (
                                       <span
                                         className={styles.streamWarnBadge}
                                         title="DTS/AC3 audio cannot be decoded by browsers — video may play silent"
                                       >
-                                        ⚠ No Audio
+                                        No Audio
                                       </span>
                                     )}
                                   </div>
-                                  <button
-                                    type="button"
-                                    className={styles.cardPlayBtn}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handlePlaySelectedStream(idx);
-                                    }}
-                                    title="Play this stream immediately in room"
-                                  >
-                                    ▶
-                                  </button>
+                                  <span className={styles.streamReleaseTitle} title={s.cleanTitle}>
+                                    {s.cleanTitle}
+                                  </span>
                                 </div>
-                                <span className={styles.streamReleaseTitle} title={s.cleanTitle}>
-                                  {s.cleanTitle}
-                                </span>
+                                <button
+                                  type="button"
+                                  className={styles.cardPlayBtn}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handlePlaySelectedStream(idx);
+                                  }}
+                                  title="Play this stream immediately in room"
+                                  aria-label={`Play ${s.quality} stream`}
+                                >
+                                  ▶
+                                </button>
                               </div>
                             );
                           })}
