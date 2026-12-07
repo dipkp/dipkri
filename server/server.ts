@@ -132,6 +132,7 @@ io.engine.use(async (req: any, res: Response, next: () => void) => {
       ? JSON.stringify(persistedRoom.data)
       : undefined;
     const room = new Room(io, key, data);
+    room.onTerminate = () => terminateRoomInstance(key);
     rooms.set(key, room);
     console.log(
       "loading/recovering room %s into memory on shard %s",
@@ -864,9 +865,61 @@ app.post("/createRoom", async (req, res) => {
     }
   }
   const hostToken = mintHostToken(name, decoded?.uid || "");
+  newRoom.onTerminate = () => terminateRoomInstance(name);
   rooms.set(name, newRoom);
   res.json({ name, hostToken });
 });
+
+async function terminateRoomInstance(key: string) {
+  const room = rooms.get(key);
+  if (!room) return;
+  try {
+    console.log("[TERMINATE_ROOM] Terminating room %s", key);
+    try {
+      io.of(key).emit("REC:chat", {
+        id: "",
+        system: true,
+        msg: "This watch party has been terminated by the host.",
+      });
+      // Tell clients this is a room-end, not a network drop, so they navigate
+      // home instead of showing a stuck "Disconnected from server" modal.
+      io.of(key).emit("REC:roomTerminated", {
+        reason: "The host ended this party.",
+      });
+    } catch { }
+    const terminatedVideo = (room as any)?.video;
+    room.destroy();
+    rooms.delete(key);
+    // Give clients a brief tick to receive REC:roomTerminated before tearing down sockets & namespace.
+    setTimeout(() => {
+      try {
+        io.of(key).disconnectSockets(true);
+      } catch { }
+      dropNamespace(key);
+    }, 150);
+    // Purge any downloaded torrent chunks if no other active room is using the same video
+    if (terminatedVideo) {
+      const stillInUse = Array.from(rooms.values()).some(
+        (r: any) => r?.video && r.video === terminatedVideo,
+      );
+      if (!stillInUse) {
+        try {
+          removeTorrent(terminatedVideo, `room ${key} terminated`);
+        } catch { }
+      }
+    }
+    // Clean up Redis keys for this room
+    if (redis) {
+      redis.del(`roomCounts:${key}`).catch(() => { });
+      redis.del(`roomRosters:${key}`).catch(() => { });
+    }
+    if (postgres) {
+      await postgres.query(`DELETE FROM room WHERE "roomId" = $1`, [key]).catch(() => { });
+    }
+  } catch (e) {
+    console.warn("Failed to terminate room %s:", key, e);
+  }
+}
 
 app.post("/terminateRoom", async (req, res) => {
   const roomId = req.body?.roomId;
@@ -878,62 +931,37 @@ app.post("/terminateRoom", async (req, res) => {
   const key = "/" + cleanId;
   const room = rooms.get(key);
 
-  // Verify signed host token (bound to roomId + creatorUid)
+  // Verify signed host token OR authenticated Firebase creator UID
   const providedToken = String(req.body?.hostToken || "");
   const verified = verifyHostToken(providedToken);
-  if (!verified || verified.roomId !== key) {
+  const hasValidToken = Boolean(verified && verified.roomId === key);
+  const decodedUser =
+    req.body?.uid && req.body?.token
+      ? await validateUserToken(String(req.body.uid), String(req.body.token)).catch(() => null)
+      : null;
+  const hasMatchingCreatorUid = Boolean(
+    room &&
+      decodedUser?.uid &&
+      (decodedUser.uid === (room as any).creatorAuthUid ||
+        decodedUser.uid === room.creatorUid),
+  );
+
+  if (!hasValidToken && !hasMatchingCreatorUid) {
     res.status(403).json({ error: "Invalid or mismatched host token" });
     return;
   }
-  // Also verify the token's uid matches the room's creatorUid when creator was authenticated
-  if (room && (room as any).creatorAuthUid && verified.uid !== (room as any).creatorAuthUid) {
-    res.status(403).json({ error: "Host token does not match room creator" });
-    return;
-  }
-  if (room && !(room as any).creatorAuthUid && room.creatorUid && verified.uid && verified.uid !== room.creatorUid) {
-    res.status(403).json({ error: "Host token does not match room creator" });
-    return;
+  if (hasValidToken && verified) {
+    if (room && (room as any).creatorAuthUid && verified.uid !== (room as any).creatorAuthUid) {
+      res.status(403).json({ error: "Host token does not match room creator" });
+      return;
+    }
+    if (room && !(room as any).creatorAuthUid && room.creatorUid && verified.uid && verified.uid !== room.creatorUid) {
+      res.status(403).json({ error: "Host token does not match room creator" });
+      return;
+    }
   }
   if (room) {
-    try {
-      console.log("[TERMINATE_ROOM] Terminating room %s", key);
-      try {
-        io.of(key).emit("REC:chat", {
-          id: "",
-          system: true,
-          msg: "This watch party has been terminated by the host.",
-        });
-        // Tell clients this is a room-end, not a network drop, so they navigate
-        // home instead of showing a stuck "Disconnected from server" modal.
-        io.of(key).emit("REC:roomTerminated");
-        io.of(key).disconnectSockets(true);
-      } catch { }
-      const terminatedVideo = (room as any)?.video;
-      room.destroy();
-      rooms.delete(key);
-      dropNamespace(key);
-      // Purge any downloaded torrent chunks if no other active room is using the same video
-      if (terminatedVideo) {
-        const stillInUse = Array.from(rooms.values()).some(
-          (r: any) => r?.video && r.video === terminatedVideo,
-        );
-        if (!stillInUse) {
-          try {
-            removeTorrent(terminatedVideo, `room ${key} terminated`);
-          } catch { }
-        }
-      }
-      // Clean up Redis keys for this room
-      if (redis) {
-        redis.del(`roomCounts:${key}`).catch(() => { });
-        redis.del(`roomRosters:${key}`).catch(() => { });
-      }
-      if (postgres) {
-        await postgres.query(`DELETE FROM room WHERE "roomId" = $1`, [key]).catch(() => { });
-      }
-    } catch (e) {
-      console.warn("Failed to terminate room %s:", key, e);
-    }
+    await terminateRoomInstance(key);
   }
   res.json({ success: true, terminated: cleanId });
 });

@@ -225,6 +225,7 @@ export const TopBar = (props: {
   roomTitleColor?: string;
   roomId?: string;
   roomLock?: string;
+  isHost?: boolean;
   participantsCount?: number;
   isBehind?: boolean;
   onSync?: () => void;
@@ -417,7 +418,7 @@ export const TopBar = (props: {
             <span>{copied ? "Copied! ✓" : "Share"}</span>
           </button>
         )}
-        {props.roomId && (
+        {props.roomId && props.isHost && (
           <button
             type="button"
             className={styles.terminateBtn}
@@ -425,6 +426,24 @@ export const TopBar = (props: {
             title="End this watch party for everyone"
           >
             <span>End Party</span>
+          </button>
+        )}
+        {props.roomId && !props.isHost && (
+          <button
+            type="button"
+            className={styles.shareBtn}
+            onClick={() => {
+              try {
+                (window as any).__dipkriLeavingRoom = true;
+                props.onBeforeEndParty?.();
+                localStorage.removeItem("wp_last_room");
+                localStorage.removeItem("wp_active_party");
+              } catch { }
+              window.location.assign("/?home=1");
+            }}
+            title="Leave this watch party"
+          >
+            <span>Leave</span>
           </button>
         )}
         {!props.hideNewRoom && <JoinRoomButton size="sm" />}

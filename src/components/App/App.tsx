@@ -5007,14 +5007,24 @@ export class App extends React.Component<AppProps, AppState> {
     this.nativeResetCache();
     const cleanId = this.state.roomId?.replace(/^\//, "");
     try {
-      fetch(`${serverPath}/terminateRoom`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          roomId: cleanId,
-          hostToken: cleanId ? localStorage.getItem(`wp_host_${cleanId}`) || "" : "",
-        }),
-      }).catch(() => { });
+      this.socket?.emit("CMD:terminateRoom");
+      const uid = this.context.user?.uid;
+      Promise.resolve(this.context.user?.getIdToken?.())
+        .catch(() => undefined)
+        .then((token) =>
+          fetch(`${serverPath}/terminateRoom`, {
+            method: "POST",
+            keepalive: true,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              roomId: cleanId,
+              hostToken: cleanId ? localStorage.getItem(`wp_host_${cleanId}`) || "" : "",
+              uid,
+              token,
+            }),
+          }),
+        )
+        .catch(() => { });
       desktopRoomEnd(cleanId);
       localStorage.removeItem("wp_last_room");
       localStorage.removeItem("wp_active_party");
@@ -7493,6 +7503,7 @@ export class App extends React.Component<AppProps, AppState> {
                 roomTitleColor={this.state.roomTitleColor}
                 roomId={this.state.roomId}
                 roomLock={this.state.roomLock}
+                isHost={this.amIHost()}
                 participantsCount={this.state.participants.length}
                 isBehind={isBehind}
                 onSync={onSyncAction}

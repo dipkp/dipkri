@@ -91,6 +91,7 @@ export class Room {
   private startingVBrowser = false;
   private rateLimitMap = new Map<string, { count: number; resetAt: number }>();
   private lastControlRejectMsgAt = new Map<string, number>();
+  public onTerminate?: () => Promise<void>;
 
   private checkRateLimit = (socketId: string, maxPerWindow = 40, windowMs = 5000): boolean => {
     const now = Date.now();
@@ -1104,6 +1105,19 @@ export class Room {
           await this.setRoomOwner(socket, data);
         } catch (e) {
           console.warn("CMD:setRoomOwner failed:", e);
+        }
+      });
+      socket.on("CMD:terminateRoom", async () => {
+        try {
+          if (!(await this.canModerateRoom(socket))) {
+            this.rejectModeration(socket, "Only the room host can end the party.");
+            return;
+          }
+          if (this.onTerminate) {
+            await this.onTerminate();
+          }
+        } catch (e) {
+          console.warn("CMD:terminateRoom failed:", e);
         }
       });
       socket.on("CMD:playlistNext", (data: unknown) => {
