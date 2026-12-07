@@ -1035,20 +1035,26 @@ export class Chat extends React.Component<ChatProps> {
           </div>
         )}
 
-        {/* V3: Typing Indicator */}
-        {Object.keys(this.state.typingUsers).length > 0 && (
-          <div
-            style={{
-              padding: "2px 14px 4px",
-              fontSize: 11.5,
-              color: "#A1A1AA",
-              fontStyle: "italic",
-            }}
-          >
-            {Object.values(this.state.typingUsers).slice(0, 2).join(", ")}{" "}
-            {Object.keys(this.state.typingUsers).length > 1 ? "are" : "is"} typing…
-          </div>
-        )}
+        {/* V3: Animated Typing Indicator Bubble */}
+        {Object.keys(this.state.typingUsers).length > 0 && (() => {
+          const typers = Object.values(this.state.typingUsers);
+          const extraCount = typers.length > 2 ? ` +${typers.length - 2}` : "";
+          const label = `${typers.slice(0, 2).join(", ")}${extraCount} ${
+            typers.length > 1 ? "are" : "is"
+          } typing`;
+          return (
+            <div className={styles.typingIndicatorRow} aria-live="polite">
+              <div className={styles.typingBubble}>
+                <span className={styles.typingDots} aria-hidden="true">
+                  <span className={styles.typingDot} />
+                  <span className={styles.typingDot} />
+                  <span className={styles.typingDot} />
+                </span>
+                <span className={styles.typingLabel}>{label}</span>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* U3: Active Whisper Target Pill */}
         {this.state.whisperTarget && (
