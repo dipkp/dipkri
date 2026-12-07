@@ -5647,6 +5647,7 @@ export class App extends React.Component<AppProps, AppState> {
           id="leftVideo"
           crossOrigin="anonymous"
           preload="auto"
+          poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
           onPlay={(e) => {
             this.setLoadingFalse();
             this.setState({ nonPlayableMedia: false });
@@ -6568,48 +6569,79 @@ export class App extends React.Component<AppProps, AppState> {
           isHost={this.amIHost()}
           isCohost={Boolean(this.state.roleIsCohost)}
         />
-        {this.state.errorMessage && (
-          <Alert
-            title="Error"
-            color="red"
+        {(this.state.errorMessage || this.state.successMessage || this.state.warningMessage) && (
+          <div
             style={{
               position: "fixed",
-              bottom: "10px",
-              right: "10px",
+              ...(this.state.isMobileView
+                ? {
+                    top: "calc(52px + env(safe-area-inset-top, 0px))",
+                    left: "12px",
+                    right: "12px",
+                  }
+                : {
+                    bottom: "16px",
+                    right: "16px",
+                    maxWidth: "400px",
+                  }),
+              display: "flex",
+              flexDirection: "column",
+              gap: "8px",
               zIndex: 1000,
+              pointerEvents: "none",
             }}
           >
-            {this.state.errorMessage}
-          </Alert>
-        )}
-        {this.state.successMessage && (
-          <Alert
-            title="Success"
-            color="green"
-            style={{
-              position: "fixed",
-              bottom: "10px",
-              right: "10px",
-              zIndex: 1000,
-            }}
-          >
-            {this.state.successMessage}
-          </Alert>
-        )}
-        {this.state.warningMessage && (
-          <Alert
-            color="yellow"
-            // header={this.state.warningMessage}
-            style={{
-              position: "fixed",
-              top: "10px",
-              left: "50%",
-              transform: "translate(-50%, 0)",
-              zIndex: 1000,
-            }}
-          >
-            {this.state.warningMessage}
-          </Alert>
+            {this.state.errorMessage && (
+              <Alert
+                title="Error"
+                color="red"
+                withCloseButton
+                onClose={() => this.setState({ errorMessage: "" })}
+                style={{
+                  pointerEvents: "auto",
+                  backgroundColor: "rgba(28, 14, 18, 0.96)",
+                  border: "1px solid rgba(239, 68, 68, 0.45)",
+                  backdropFilter: "blur(12px)",
+                  boxShadow: "0 10px 30px rgba(0, 0, 0, 0.65)",
+                }}
+              >
+                {this.state.errorMessage}
+              </Alert>
+            )}
+            {this.state.successMessage && (
+              <Alert
+                title="Success"
+                color="green"
+                withCloseButton
+                onClose={() => this.setState({ successMessage: "" })}
+                style={{
+                  pointerEvents: "auto",
+                  backgroundColor: "rgba(12, 26, 20, 0.96)",
+                  border: "1px solid rgba(16, 185, 129, 0.45)",
+                  backdropFilter: "blur(12px)",
+                  boxShadow: "0 10px 30px rgba(0, 0, 0, 0.65)",
+                }}
+              >
+                {this.state.successMessage}
+              </Alert>
+            )}
+            {this.state.warningMessage && (
+              <Alert
+                color="yellow"
+                withCloseButton
+                onClose={() => this.setState({ warningMessage: "" })}
+                style={{
+                  pointerEvents: "auto",
+                  backgroundColor: "rgba(28, 24, 12, 0.96)",
+                  border: "1px solid rgba(245, 158, 11, 0.45)",
+                  backdropFilter: "blur(12px)",
+                  boxShadow: "0 10px 30px rgba(0, 0, 0, 0.65)",
+                }}
+              >
+                {this.state.warningMessage}
+              </Alert>
+            )}
+          </div>
         )}
 
         {/* Stream Error Fallback UI */}

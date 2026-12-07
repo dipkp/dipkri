@@ -131,6 +131,9 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         CookieManager.getInstance().setAcceptCookie(true)
+        if (BuildConfig.DEBUG) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
 
         rootContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -361,6 +364,10 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     hideCustomViewInternal()
                 }
+            }
+
+            override fun getDefaultVideoPoster(): Bitmap {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
             }
         }
 
