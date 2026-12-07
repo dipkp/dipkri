@@ -1463,9 +1463,12 @@ export class App extends React.Component<AppProps, AppState> {
         this.setState({ successMessage: "" });
       }, 3000);
     });
-    socket.on("kicked", () => {
+    socket.on("kicked", (reason?: string) => {
       (window as any).__dipkriLeavingRoom = true;
-      window.location.assign("/");
+      this.showError(reason || "You were kicked from the room by the host.");
+      setTimeout(() => {
+        window.location.assign("/");
+      }, 900);
     });
     socket.on("REC:play", (data?: { video?: string; time?: number } | string) => {
       const time =
@@ -7356,6 +7359,7 @@ export class App extends React.Component<AppProps, AppState> {
                         tsMap={this.state.tsMap}
                         rosterUpdateTS={this.state.rosterUpdateTS}
                         owner={this.state.owner}
+                        isHost={this.amIHost()}
                         getLeaderTime={this.getLeaderTime}
                       />
                     </div>
@@ -7894,6 +7898,7 @@ export class App extends React.Component<AppProps, AppState> {
                         tsMap={this.state.tsMap}
                         rosterUpdateTS={this.state.rosterUpdateTS}
                         owner={this.state.owner}
+                        isHost={this.amIHost()}
                         getLeaderTime={this.getLeaderTime}
                       />
                     )}

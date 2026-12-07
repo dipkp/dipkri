@@ -1135,7 +1135,10 @@ export class Room {
             this.rejectModeration(socket);
             return;
           }
-          await this.kickUser(data);
+          const kickedName = await this.kickUser(data);
+          if (kickedName) {
+            socket.emit("successMessage", `${kickedName} was kicked from the room.`);
+          }
         } catch (e) {
           console.warn("CMD:kickUser failed:", e);
         }
@@ -2630,19 +2633,28 @@ export class Room {
     // This will keep growing in memory until the room is unloaded
   };
 
-  private kickUser = async (raw: unknown) => {
+  private kickUser = async (raw: unknown): Promise<string | null> => {
     const data = raw as { userToBeKicked: string };
     if (!data || typeof data.userToBeKicked !== "string") {
-      return;
+      return null;
     }
-    this.bannedClientIds.add(data.userToBeKicked);
-    const rosterEntry = this.roster.find((u) => u.id === data.userToBeKicked);
+    const targetId = data.userToBeKicked.trim();
+    if (!targetId) return null;
+    // Never allow kicking the active room host
+    if (targetId === this.hostClientId || targetId === this.creatorUid) {
+      return null;
+    }
+    const targetName = this.nameMap[targetId] || "Guest";
+    this.bannedClientIds.add(targetId);
+    this.cohosts.delete(targetId);
+    this.bufferingClients.delete(targetId);
+    const rosterEntry = this.roster.find((u) => u.id === targetId);
     if (rosterEntry?.uid) {
       this.bannedUids.add(rosterEntry.uid);
     }
     const userToBeKickedSocket = this.io
       .of(this.roomId)
-      .sockets.get(this.socketIdMap[data.userToBeKicked]);
+      .sockets.get(this.socketIdMap[targetId]);
     if (userToBeKickedSocket) {
       if (userToBeKickedSocket.uid) {
         this.bannedUids.add(userToBeKickedSocket.uid);
@@ -2650,9 +2662,23 @@ export class Room {
       if (userToBeKickedSocket.handshake.address) {
         this.bannedIps.add(userToBeKickedSocket.handshake.address);
       }
-      userToBeKickedSocket.emit("kicked");
-      userToBeKickedSocket.disconnect();
+      userToBeKickedSocket.emit("kicked", "You were kicked from the room by the host.");
+      setTimeout(() => {
+        try {
+          userToBeKickedSocket.disconnect(true);
+        } catch {}
+      }, 100);
     }
+    delete this.socketIdMap[targetId];
+    this.roster = this.roster.filter((u) => u.id !== targetId);
+    this.io.of(this.roomId).emit("roster", this.getRosterForApp());
+    this.sendRoles();
+    this.addChatMessage(null, {
+      id: "",
+      system: true,
+      msg: `${targetName} was kicked from the room by the host.`,
+    });
+    return targetName;
   };
 
   private deleteChatMessages = async (raw: unknown) => {

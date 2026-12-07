@@ -31,6 +31,7 @@ interface VideoChatProps {
   rosterUpdateTS: Number;
   hide?: boolean;
   owner: string | undefined;
+  isHost?: boolean;
   getLeaderTime: () => number;
 }
 
@@ -788,8 +789,9 @@ export class VideoChat extends React.Component<VideoChatProps> {
   };
 
   render() {
-    const { participants, pictureMap, nameMap, tsMap, socket, owner } =
+    const { participants, pictureMap, nameMap, tsMap, socket, owner, isHost } =
       this.props;
+    const canModerate = Boolean(isHost || (owner && owner === this.context.user?.uid));
     const ourStream = window.dipkri.ourStream;
     const videoRefs = window.dipkri.videoRefs;
     const selfId = getOrCreateClientId();
@@ -838,30 +840,56 @@ export class VideoChat extends React.Component<VideoChatProps> {
                 boxShadow: "none",
               }}
             >
-              {/* Top-Right User Admin Menu */}
-              <UserMenu
-                displayName={nameMap[p.id] || p.id}
-                disabled={!Boolean(owner && owner === this.context.user?.uid)}
-                socket={socket}
-                userToManage={p.id}
-                trigger={
-                  <WPIconDotsVertical
-                    style={{
-                      position: "absolute",
-                      right: 6,
-                      top: 6,
-                      cursor: "pointer",
-                      zIndex: 3,
-                      color: softWhite,
-                      visibility: Boolean(
-                        owner && owner === this.context.user?.uid,
-                      )
-                        ? "visible"
-                        : "hidden",
+              {/* Top-Right User Admin Menu & Host Kick */}
+              {canModerate && !isSelf && (
+                <div
+                  style={{
+                    position: "absolute",
+                    right: 6,
+                    top: 6,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 4,
+                    zIndex: 3,
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      socket.emit("CMD:kickUser", { userToBeKicked: p.id });
                     }}
+                    title={`Kick ${nameMap[p.id] || "user"}`}
+                    style={{
+                      background: "#18181b",
+                      border: "1px solid #3f3f46",
+                      color: "#e4e4e7",
+                      borderRadius: 6,
+                      padding: "2px 7px",
+                      fontSize: 10.5,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    Kick
+                  </button>
+                  <UserMenu
+                    displayName={nameMap[p.id] || p.id}
+                    disabled={!canModerate}
+                    socket={socket}
+                    userToManage={p.id}
+                    trigger={
+                      <WPIconDotsVertical
+                        style={{
+                          cursor: "pointer",
+                          color: softWhite,
+                        }}
+                      />
+                    }
                   />
-                }
-              />
+                </div>
+              )}
 
               {/* Action Buttons / Track Status Badges */}
               <div

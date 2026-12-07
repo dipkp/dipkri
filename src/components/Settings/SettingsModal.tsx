@@ -14,6 +14,7 @@ import {
   BubbleSize,
 } from "../VideoChat/webcamSettings";
 import { Socket } from "socket.io-client";
+import { getOrCreateClientId } from "../../utils/utils";
 import {
   WPIconSettings,
   WPIconTrash,
@@ -220,13 +221,14 @@ export const SettingsModal = ({
                     and switch media.
                   </div>
                 )}
-                {isHost && controlMode === "cohosts" && participants.length > 1 && (
+                {isHost && participants.length > 1 && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
                     <div style={{ fontSize: 11.5, color: "#A1A1AA", fontWeight: 600 }}>
-                      Co-hosts
+                      Participants {controlMode === "cohosts" ? "& Co-hosts" : "& Moderation"}
                     </div>
                     {participants.map((p) => {
                       const isCo = cohosts.includes(p.id);
+                      const isSelf = p.id === getOrCreateClientId();
                       return (
                         <div
                           key={p.id}
@@ -234,25 +236,42 @@ export const SettingsModal = ({
                             display: "flex",
                             justifyContent: "space-between",
                             alignItems: "center",
+                            gap: 8,
                             background: "#09090B",
                             border: "1px solid #202026",
                             borderRadius: 8,
                             padding: "6px 10px",
                           }}
                         >
-                          <span style={{ fontSize: 12.5, color: "#FAFAFA" }}>
+                          <span style={{ fontSize: 12.5, color: "#FAFAFA", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                             {nameMap[p.id] || p.id}
                           </span>
-                          <Switch
-                            size="xs"
-                            checked={isCo}
-                            onChange={(e) =>
-                              socket.emit("CMD:setCohost", {
-                                targetId: p.id,
-                                isCohost: e.currentTarget.checked,
-                              })
-                            }
-                          />
+                          {controlMode === "cohosts" && (
+                            <Switch
+                              size="xs"
+                              checked={isCo}
+                              onChange={(e) =>
+                                socket.emit("CMD:setCohost", {
+                                  targetId: p.id,
+                                  isCohost: e.currentTarget.checked,
+                                })
+                              }
+                            />
+                          )}
+                          {!isSelf && (
+                            <Button
+                              size="compact-xs"
+                              color="gray"
+                              variant="outline"
+                              onClick={() =>
+                                socket.emit("CMD:kickUser", {
+                                  userToBeKicked: p.id,
+                                })
+                              }
+                            >
+                              Kick
+                            </Button>
+                          )}
                         </div>
                       );
                     })}
