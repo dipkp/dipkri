@@ -84,11 +84,11 @@
 
 /* Global Error Banner */
 .errorAlert {
-  background: rgba(239, 68, 68, 0.15);
-  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 12px;
   padding: 12px 16px;
-  color: #fca5a5;
+  color: #e4e4e7;
   font-size: 13px;
   display: flex;
   align-items: center;
@@ -110,7 +110,7 @@
 .errorCloseBtn {
   background: transparent;
   border: none;
-  color: #fca5a5;
+  color: #e4e4e7;
   font-size: 14px;
   cursor: pointer;
   padding: 2px 6px;
@@ -118,7 +118,7 @@
 }
 
 .errorCloseBtn:hover {
-  background: rgba(239, 68, 68, 0.2);
+  background: rgba(255, 255, 255, 0.09);
 }
 
 /* Auth Loader */
@@ -133,7 +133,7 @@
   width: 32px;
   height: 32px;
   border: 3px solid rgba(255, 255, 255, 0.1);
-  border-top-color: #6366f1;
+  border-top-color: #d4d4d8;
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -180,8 +180,8 @@
 }
 
 .userAvatar {
-  border: 2px solid rgba(99, 102, 241, 0.5);
-  box-shadow: 0 0 10px rgba(99, 102, 241, 0.25);
+  border: 2px solid rgba(255, 255, 255, 0.23);
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.11);
   flex-shrink: 0;
 }
 
@@ -240,9 +240,9 @@
   width: 32px;
   height: 32px;
   border-radius: 8px;
-  background: linear-gradient(135deg, rgba(99, 102, 241, 0.22), rgba(139, 92, 246, 0.22));
-  color: #818cf8;
-  border: 1px solid rgba(99, 102, 241, 0.32);
+  background: #27272a, rgba(255, 255, 255, 0.1));
+  color: #e4e4e7;
+  border: 1px solid rgba(255, 255, 255, 0.14);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -250,7 +250,7 @@
 }
 
 .actionIconJoin {
-  background: linear-gradient(135deg, rgba(6, 182, 212, 0.22), rgba(14, 165, 233, 0.22));
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.22), rgba(255, 255, 255, 0.1));
   color: #22d3ee;
   border-color: rgba(6, 182, 212, 0.32);
 }
@@ -267,7 +267,7 @@
 .newRoomBtn {
   width: 100%;
   height: 40px !important;
-  background: #525df1 !important;
+  background: #27272a !important;
   border: none !important;
   border-radius: 8px !important;
   font-weight: 600 !important;
@@ -305,7 +305,7 @@
 }
 
 .joinInputWrapper:focus-within {
-  border-color: #525df1;
+  border-color: #3f3f46;
   box-shadow: none;
 }
 
@@ -329,7 +329,7 @@
 .joinSubmitBtn {
   height: 32px;
   padding: 0 14px;
-  background: #525df1;
+  background: #27272a;
   border: none;
   border-radius: 6px;
   color: #ffffff;
@@ -405,7 +405,7 @@
 }
 
 .activePartyRoomNumber {
-  color: #525df1;
+  color: #d4d4d8;
   font-weight: 700;
   letter-spacing: 0.2px;
 }
@@ -445,7 +445,7 @@
 }
 
 .activePartyResumeBtn {
-  background: #525df1 !important;
+  background: #27272a !important;
   font-weight: 600 !important;
   border-radius: 8px !important;
   padding: 4px 14px !important;
@@ -461,13 +461,13 @@
   height: 32px !important;
   font-size: 12px !important;
   background: transparent !important;
-  border: 1px solid rgba(239, 68, 68, 0.4) !important;
-  color: #f87171 !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  color: #e4e4e7 !important;
   transition: all 0.15s ease !important;
 }
 
 .activePartyTerminateBtn:hover {
-  background: rgba(239, 68, 68, 0.12) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
   color: #ffffff !important;
 }
 
@@ -537,10 +537,10 @@
   align-items: center;
   gap: 5px;
   padding: 3px 10px;
-  background: rgba(82, 93, 241, 0.15);
-  border: 1px solid rgba(82, 93, 241, 0.3);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 9999px;
-  color: #a5b4fc;
+  color: #e4e4e7;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -575,7 +575,7 @@
   justify-content: center;
   gap: 8px;
   padding: 10px 18px;
-  background: #525df1;
+  background: #27272a;
   color: #ffffff;
   border: none;
   border-radius: 8px;
@@ -641,7 +641,7 @@
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #38bdf8;
+  background: #e4e4e7;
 }
 
 .hubWebNotice {
@@ -757,9 +757,9 @@
   pointer-events: none;
   z-index: 0;
   background:
-    radial-gradient(circle at 15% 10%, rgba(99, 102, 241, 0.14) 0%, transparent 42%),
+    radial-gradient(circle at 15% 10%, rgba(255, 255, 255, 0.06) 0%, transparent 42%),
     radial-gradient(circle at 88% 16%, rgba(244, 63, 94, 0.11) 0%, transparent 38%),
-    radial-gradient(circle at 50% 96%, rgba(99, 102, 241, 0.08) 0%, transparent 45%);
+    radial-gradient(circle at 50% 96%, rgba(255, 255, 255, 0.06) 0%, transparent 45%);
 }
 
 .studioContainer {
@@ -773,10 +773,10 @@
 }
 
 .dotEmerald { background: #34d399; }
-.dotIndigo { background: #818cf8; }
+.dotIndigo { background: #e4e4e7; }
 .dotRose { background: #fb7185; }
 .textEmerald { color: #34d399; }
-.textIndigo { color: #818cf8; }
+.textIndigo { color: #e4e4e7; }
 .textRose { color: #fb7185; }
 
 .studioHeaderCard {
@@ -909,7 +909,7 @@
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.profilePopoverAvatar { border: 2px solid rgba(99, 102, 241, 0.4); flex-shrink: 0; }
+.profilePopoverAvatar { border: 2px solid rgba(255, 255, 255, 0.18); flex-shrink: 0; }
 .profilePopoverMeta { min-width: 0; }
 
 .profilePopoverName {
@@ -963,9 +963,9 @@
 
 .statusOptBtn:hover { background: rgba(255, 255, 255, 0.07); }
 .statusOptActive {
-  background: rgba(99, 102, 241, 0.16);
-  color: #e0e7ff;
-  border-color: rgba(99, 102, 241, 0.35);
+  background: rgba(255, 255, 255, 0.07);
+  color: #e4e4e7;
+  border-color: rgba(255, 255, 255, 0.16);
   font-weight: 600;
 }
 
@@ -1054,9 +1054,9 @@
   transform-origin: bottom;
   animation: waveSync 1.1s ease-in-out infinite;
 }
-.waveIndigo { background: #818cf8; animation-delay: 0s !important; }
+.waveIndigo { background: #e4e4e7; animation-delay: 0s !important; }
 .waveRose { background: #fb7185; animation-delay: 0.22s !important; }
-.waveLavender { background: #a5b4fc; animation-delay: 0.44s !important; }
+.waveLavender { background: #e4e4e7; animation-delay: 0.44s !important; }
 .waveEmerald { background: #34d399; animation-delay: 0.14s !important; }
 @keyframes waveSync { 0%, 100% { transform: scaleY(0.28); opacity: 0.55; } 50% { transform: scaleY(1); opacity: 1; } }
 
@@ -1127,7 +1127,7 @@
   gap: 8px;
   padding: 12px 20px;
   border-radius: 16px;
-  background: #525DF1;
+  background: #27272a;
   border: none;
   color: #ffffff;
   font-family: inherit;
@@ -1244,7 +1244,7 @@
   justify-content: center;
   flex-shrink: 0;
 }
-.bentoIconIndigo { background: rgba(99, 102, 241, 0.15); border: 1px solid rgba(129, 140, 248, 0.25); color: #a5b4fc; }
+.bentoIconIndigo { background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(129, 140, 248, 0.25); color: #e4e4e7; }
 .bentoIconCyan { background: rgba(6, 182, 212, 0.15); border: 1px solid rgba(34, 211, 238, 0.25); color: #67e8f9; }
 
 .bentoTitle {
@@ -1316,13 +1316,13 @@
 }
 .commandInputBox:focus-within {
   border-color: rgba(129, 140, 248, 0.6);
-  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.09);
 }
 .commandHash {
   font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-size: 14px;
   font-weight: 700;
-  color: #818cf8;
+  color: #e4e4e7;
   user-select: none;
 }
 .commandInput {
@@ -1350,10 +1350,10 @@
   transition: all 0.15s ease;
 }
 .smartActionBtn:active { transform: scale(0.95); }
-.smartActionPaste { background: rgba(99, 102, 241, 0.2); border: 1px solid rgba(129, 140, 248, 0.3); color: #c7d2fe; }
-.smartActionPaste:hover { background: #6366f1; color: #ffffff; border-color: #818cf8; }
-.smartActionJoin { background: #6366f1; border: 1px solid #818cf8; color: #ffffff; }
-.smartActionJoin:hover { background: #818cf8; }
+.smartActionPaste { background: rgba(255, 255, 255, 0.09); border: 1px solid rgba(129, 140, 248, 0.3); color: #e4e4e7; }
+.smartActionPaste:hover { background: #27272a; color: #ffffff; border-color: #3f3f46; }
+.smartActionJoin { background: #27272a; border: 1px solid #3f3f46; color: #ffffff; }
+.smartActionJoin:hover { background: #e4e4e7; }
 
 .obsidianToast {
   position: fixed;

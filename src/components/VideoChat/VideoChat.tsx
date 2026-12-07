@@ -809,7 +809,7 @@ export class VideoChat extends React.Component<VideoChatProps> {
             style={{
               gridColumn: "1 / -1",
               background: "#121217",
-              border: "1px solid #ef4444",
+              border: "1px solid #d4d4d8",
               color: "#FAFAFA",
               borderRadius: 8,
               padding: "8px 10px",
@@ -833,7 +833,7 @@ export class VideoChat extends React.Component<VideoChatProps> {
                 overflow: "hidden",
                 background: "#121217",
                 border: isSelf
-                  ? "2px solid #525df1"
+                  ? "2px solid #d4d4d8"
                   : "1px solid #202026",
                 boxShadow: "none",
               }}
@@ -878,7 +878,7 @@ export class VideoChat extends React.Component<VideoChatProps> {
                 {!ourStream && isSelf && (
                   <ActionIcon
                     size={24}
-                    color="indigo"
+                    color="gray"
                     radius="xl"
                     onClick={this.setupWebRTC}
                     title="Join Video Call"
@@ -889,7 +889,7 @@ export class VideoChat extends React.Component<VideoChatProps> {
                 {ourStream && isSelf && (
                   <ActionIcon
                     size={24}
-                    color="red"
+                    color="gray"
                     radius="xl"
                     onClick={this.stopWebRTC}
                     title="Leave Video Call"
@@ -931,7 +931,7 @@ export class VideoChat extends React.Component<VideoChatProps> {
                     {isUserInVideo && (
                       <WPIconMicrophone
                         size={14}
-                        color={p.isMuted ? "#ef4444" : "#10b981"}
+                        color={p.isMuted ? "#d4d4d8" : "#10b981"}
                       />
                     )}
                   </>
@@ -1043,10 +1043,10 @@ export class VideoChat extends React.Component<VideoChatProps> {
                           display: "flex",
                           alignItems: "center",
                           gap: "6px",
-                          color: "#f87171",
+                          color: "#e4e4e7",
                           fontSize: "11px",
                           fontWeight: 600,
-                          border: "1px solid rgba(239, 68, 68, 0.35)",
+                          border: "1px solid rgba(255, 255, 255, 0.16)",
                         }}
                       >
                         <WPIconVideoOff size={13} />

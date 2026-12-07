@@ -31,11 +31,11 @@ export const InviteButton: React.FC<InviteButtonProps> = ({
           leftSection={<WPIconInvite size={18} />}
           style={{
             background:
-              "linear-gradient(135deg, rgba(99, 102, 241, 0.9), rgba(6, 182, 212, 0.9))",
+              "#27272a, rgba(6, 182, 212, 0.9))",
             color: "#ffffff",
             borderRadius: "12px",
             border: "1px solid rgba(255, 255, 255, 0.2)",
-            boxShadow: "0 4px 14px rgba(99, 102, 241, 0.35)",
+            boxShadow: "0 4px 14px rgba(255, 255, 255, 0.16)",
             fontWeight: 600,
             transition: "all 0.2s cubic-bezier(0.4, 0, 0.2, 1)",
           }}
@@ -49,11 +49,11 @@ export const InviteButton: React.FC<InviteButtonProps> = ({
           className={className}
           style={{
             background:
-              "linear-gradient(135deg, rgba(99, 102, 241, 0.85), rgba(6, 182, 212, 0.85))",
+              "#27272a, rgba(6, 182, 212, 0.85))",
             color: "#ffffff",
             borderRadius: "10px",
             border: "1px solid rgba(255, 255, 255, 0.2)",
-            boxShadow: "0 2px 8px rgba(99, 102, 241, 0.3)",
+            boxShadow: "0 2px 8px rgba(255, 255, 255, 0.14)",
             transition: "all 0.2s cubic-bezier(0.4, 0, 0.2, 1)",
           }}
           title="Invite friends"

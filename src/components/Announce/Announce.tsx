@@ -57,7 +57,7 @@ const Announce = () => {
       {/* <h4>{announcement.title}</h4> */}
       <pre style={{ whiteSpace: "pre-wrap" }}>{announcement.body}</pre>
       <aside>
-        <Button color="blue" onClick={() => onDismiss(announcement.number)}>
+        <Button color="gray" onClick={() => onDismiss(announcement.number)}>
           Dismiss
         </Button>
       </aside>

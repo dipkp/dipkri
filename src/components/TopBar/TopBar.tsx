@@ -124,7 +124,7 @@ const NewRoomButton = (props: {
             right: 0,
             zIndex: 300,
             background: "#121217",
-            border: "1px solid #ef4444",
+            border: "1px solid #d4d4d8",
             color: "#FAFAFA",
             borderRadius: 8,
             padding: "6px 10px",
@@ -475,13 +475,13 @@ export const TopBar = (props: {
             {displayRoomCode && (
               <span
                 style={{
-                  background: "rgba(99, 102, 241, 0.16)",
-                  border: "1px solid rgba(99, 102, 241, 0.35)",
+                  background: "rgba(255, 255, 255, 0.07)",
+                  border: "1px solid rgba(255, 255, 255, 0.16)",
                   borderRadius: 9999,
                   padding: "3px 12px",
                   fontSize: 12.5,
                   fontWeight: 700,
-                  color: "#c7d2fe",
+                  color: "#e4e4e7",
                   letterSpacing: "0.04em",
                 }}
               >
@@ -529,7 +529,7 @@ export const TopBar = (props: {
               onClick={copyRoomLink}
               style={{
                 flex: 1,
-                background: copied ? "#10b981" : "#6366f1",
+                background: copied ? "#10b981" : "#d4d4d8",
                 color: "#ffffff",
                 border: "none",
                 borderRadius: 10,
@@ -574,7 +574,7 @@ export const TopBar = (props: {
       <Modal
         opened={isEndModalOpen}
         onClose={() => setIsEndModalOpen(false)}
-        title={<span style={{ fontWeight: 600, fontSize: 15, color: "#f87171" }}>End Watch Party</span>}
+        title={<span style={{ fontWeight: 600, fontSize: 15, color: "#e4e4e7" }}>End Watch Party</span>}
         centered
         styles={{
           content: {
@@ -621,7 +621,7 @@ export const TopBar = (props: {
               type="button"
               onClick={handleConfirmEndParty}
               style={{
-                background: "#ef4444",
+                background: "#27272a",
                 border: "none",
                 color: "#ffffff",
                 padding: "7px 18px",

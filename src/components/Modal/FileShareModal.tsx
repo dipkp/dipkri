@@ -28,7 +28,7 @@ export const FileShareModal = (props: {
               width: 32,
               height: 32,
               borderRadius: 8,
-              background: "rgba(139, 92, 246, 0.2)",
+              background: "rgba(255, 255, 255, 0.09)",
               color: "#c084fc",
               display: "flex",
               alignItems: "center",
@@ -66,7 +66,7 @@ export const FileShareModal = (props: {
             Select any video or audio file on your device to stream synchronously with everyone in the room.
           </p>
           <p style={{ color: "#64748b", fontSize: "12px", lineHeight: "1.5", margin: "0 0 20px 0" }}>
-            <strong style={{ color: "#a5b4fc" }}>Direct play:</strong> MP4 (H.264), WebM, OGG, MP3, WAV
+            <strong style={{ color: "#e4e4e7" }}>Direct play:</strong> MP4 (H.264), WebM, OGG, MP3, WAV
             <br />
             <strong style={{ color: "#c084fc" }}>Needs Transcode ON:</strong> MKV, AVI, MOV, HEVC/H.265, AC-3 audio
           </p>

@@ -71,12 +71,12 @@
 
 .planCardPlus {
   background: #121217;
-  border-color: rgba(82, 93, 241, 0.45);
+  border-color: rgba(255, 255, 255, 0.2);
   box-shadow: none;
 }
 
 .planCardPlus:hover {
-  border-color: #525df1;
+  border-color: #3f3f46;
   box-shadow: none;
 }
 
@@ -110,7 +110,7 @@
 }
 
 .badgePlus {
-  background: #525df1;
+  background: #27272a;
   color: #ffffff;
   box-shadow: none;
 }

@@ -171,7 +171,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #6366f1;
+  background: #27272a;
   flex-shrink: 0;
 }
 
@@ -253,7 +253,7 @@
   gap: 5px;
   padding: 5px 11px;
   border-radius: 6px;
-  background: #525df1;
+  background: #27272a;
   border: none;
   color: #ffffff;
   font-family: 'Plus Jakarta Sans', sans-serif;
@@ -279,7 +279,7 @@
   gap: 5px;
   padding: 5px 12px;
   border-radius: 6px;
-  background: #525df1;
+  background: #27272a;
   border: none;
   color: #ffffff;
   font-family: 'Plus Jakarta Sans', sans-serif;
@@ -345,8 +345,8 @@
   padding: 5px 11px;
   border-radius: 6px;
   background: transparent;
-  border: 1px solid rgba(239, 68, 68, 0.4);
-  color: #f87171;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #e4e4e7;
   font-family: 'Plus Jakarta Sans', sans-serif;
   font-size: 12px;
   font-weight: 500;
@@ -356,9 +356,9 @@
 }
 
 .terminateBtn:hover {
-  background: rgba(239, 68, 68, 0.12);
-  border-color: rgba(239, 68, 68, 0.6);
-  color: #fca5a5;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #e4e4e7;
   transform: none;
 }
 
@@ -383,7 +383,7 @@
 
 .userAvatarRing:hover {
   transform: scale(1.05);
-  border-color: #525df1;
+  border-color: #3f3f46;
   box-shadow: none;
 }
 

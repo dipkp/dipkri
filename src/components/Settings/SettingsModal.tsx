@@ -165,7 +165,7 @@ export const SettingsModal = ({
               {onSaveRoomSettings && isHost && (
                 <Button
                   size="sm"
-                  color="indigo"
+                  color="gray"
                   onClick={onSaveRoomSettings}
                 >
                   Save Room Settings
@@ -212,7 +212,7 @@ export const SettingsModal = ({
                   <div
                     style={{
                       fontSize: 12,
-                      color: "#8B93FF",
+                      color: "#e4e4e7",
                       fontWeight: 600,
                     }}
                   >
@@ -292,7 +292,7 @@ export const SettingsModal = ({
                   </div>
                 </div>
                 <Button
-                  color="red"
+                  color="gray"
                   variant="light"
                   size="xs"
                   onClick={clearChat}
@@ -333,7 +333,7 @@ export const SettingsModal = ({
             content={
               <div style={{ display: "flex", flexDirection: "column", gap: 14, width: "100%", padding: "4px 0" }}>
                 <div style={{ fontWeight: 600, fontSize: "14px", color: "#f0f0f5", display: "flex", alignItems: "center", gap: 6 }}>
-                  <WPIconCaptions size={16} color="#38bdf8" />
+                  <WPIconCaptions size={16} color="#e4e4e7" />
                   Subtitle Display & Visual Styling
                 </div>
 
@@ -433,7 +433,7 @@ export const SettingsModal = ({
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
                   <div style={{ maxWidth: "340px" }}>
                     <div style={{ fontWeight: 600, fontSize: "14px", color: "#f0f0f5", display: "flex", alignItems: "center", gap: 6 }}>
-                      <WPIconMonitor size={16} color="#6366f1" />
+                      <WPIconMonitor size={16} color="#d4d4d8" />
                       Video Quality
                     </div>
                     <div style={{ fontSize: "12px", color: "#94a3b8" }}>
@@ -555,7 +555,7 @@ export const SettingsModal = ({
                   </div>
                   <Switch
                     size="md"
-                    color="indigo"
+                    color="gray"
                     checked={getWebcamSettings().visible}
                     onChange={(e) => {
                       const next = e.currentTarget.checked;
@@ -575,15 +575,15 @@ export const SettingsModal = ({
           />
 
           {onTerminate && isHost && (
-            <div style={{ marginTop: "16px", padding: "14px", borderRadius: "10px", background: "rgba(239, 68, 68, 0.08)", border: "1px solid rgba(239, 68, 68, 0.25)" }}>
-              <div style={{ fontWeight: 600, fontSize: "14px", color: "#fca5a5", marginBottom: "4px" }}>
+            <div style={{ marginTop: "16px", padding: "14px", borderRadius: "10px", background: "rgba(255, 255, 255, 0.06)", border: "1px solid rgba(255, 255, 255, 0.11)" }}>
+              <div style={{ fontWeight: 600, fontSize: "14px", color: "#e4e4e7", marginBottom: "4px" }}>
                 🛑 End Watch Party
               </div>
               <div style={{ fontSize: "12px", color: "#94a3b8", marginBottom: "12px" }}>
                 Close this room permanently for all participants, purge downloaded stream cache, and return home.
               </div>
               <Button
-                color="red"
+                color="gray"
                 variant="filled"
                 fullWidth
                 onClick={onTerminate}
@@ -601,7 +601,7 @@ export const SettingsModal = ({
       <div className={styles.inlineSettingsContainer}>
         <div className={styles.inlineHeader}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <WPIconSettings size={20} color="#6366f1" />
+            <WPIconSettings size={20} color="#d4d4d8" />
             <span style={{ fontSize: "16px", fontWeight: 700, color: "#f0f0f5" }}>
               Room Settings
             </span>
@@ -623,7 +623,7 @@ export const SettingsModal = ({
         className={styles.settingsModal}
         title={
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <WPIconSettings size={20} color="#6366f1" />
+            <WPIconSettings size={20} color="#d4d4d8" />
             <span>Room Settings</span>
           </div>
         }
@@ -668,7 +668,7 @@ const SettingRow = ({
               <span>{name}</span>
               {helpIcon}
               {label && (
-                <Badge size="xs" color="red" variant="filled">
+                <Badge size="xs" color="gray" variant="filled">
                   {label}
                 </Badge>
               )}

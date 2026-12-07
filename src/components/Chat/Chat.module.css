@@ -32,7 +32,7 @@
   flex-direction: column;
   gap: 5px;
   scrollbar-width: thin;
-  scrollbar-color: var(--accent-primary, #6366f1) transparent;
+  scrollbar-color: var(--accent-primary, #d4d4d8) transparent;
 }
 
 .chatContainer::-webkit-scrollbar {
@@ -44,12 +44,12 @@
 }
 
 .chatContainer::-webkit-scrollbar-thumb {
-  background: var(--accent-primary, #6366f1);
+  background: var(--accent-primary, #d4d4d8);
   border-radius: 9999px;
 }
 
 .chatContainer::-webkit-scrollbar-thumb:hover {
-  background: var(--accent-primary, #6366f1);
+  background: var(--accent-primary, #d4d4d8);
 }
 
 /* Date Separator Chip - Minimalist */
@@ -100,7 +100,7 @@
 }
 
 .systemMediaName {
-  color: var(--accent-primary, #6366f1);
+  color: var(--accent-primary, #d4d4d8);
   font-weight: 600;
   display: inline-block;
   max-width: 280px;
@@ -152,7 +152,7 @@
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: var(--accent-primary, #6366f1);
+  background: var(--accent-primary, #d4d4d8);
   color: #ffffff;
   display: inline-flex;
   align-items: center;
@@ -204,7 +204,7 @@
   font-family: 'Inter', sans-serif;
   font-size: 11px;
   font-weight: 700;
-  background: var(--accent-primary, #6366f1);
+  background: var(--accent-primary, #d4d4d8);
   color: #ffffff;
   border: none;
   cursor: pointer;
@@ -281,9 +281,9 @@
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: var(--accent-primary, #6366f1);
+  background: var(--accent-primary, #d4d4d8);
   color: #ffffff;
-  border: 1px solid var(--accent-primary, #6366f1);
+  border: 1px solid var(--accent-primary, #3f3f46);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -325,10 +325,10 @@
 
 /* Outgoing Bubble - Modern Minimalist Indigo Tint */
 .bubble.outgoing {
-  background: rgba(99, 102, 241, 0.22) !important;
+  background: rgba(255, 255, 255, 0.1) !important;
   color: #f4f4f5 !important;
   border-radius: 14px 14px 4px 14px !important;
-  border: 1px solid rgba(99, 102, 241, 0.34) !important;
+  border: 1px solid rgba(255, 255, 255, 0.15) !important;
   box-shadow: none !important;
 }
 
@@ -353,7 +353,7 @@
   align-items: center;
   gap: 4px;
   line-height: 1.2;
-  color: var(--accent-primary, #6366f1);
+  color: var(--accent-primary, #d4d4d8);
 }
 
 /* Reply Quoted Snippet - Glassmorphism */
@@ -366,7 +366,7 @@
   margin-bottom: 5px;
   font-size: 12px;
   cursor: pointer;
-  border-left: 3.5px solid var(--accent-primary, #6366f1);
+  border-left: 3.5px solid var(--accent-primary, #3f3f46);
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border-glass, rgba(255, 255, 255, 0.08));
@@ -379,7 +379,7 @@
 .replyQuoteName {
   font-weight: 700;
   font-size: 11.5px;
-  color: var(--accent-primary, #6366f1);
+  color: var(--accent-primary, #d4d4d8);
   margin-bottom: 1px;
 }
 
@@ -411,7 +411,7 @@
 
 /* Read More */
 .readMoreLink {
-  color: var(--accent-primary, #6366f1);
+  color: var(--accent-primary, #d4d4d8);
   font-weight: 600;
   cursor: pointer;
   margin-left: 4px;
@@ -444,7 +444,7 @@
 
 .doubleTick,
 .doubleTickBlue {
-  color: #38bdf8;
+  color: #e4e4e7;
   display: inline-flex;
   align-items: center;
   margin-left: 2px;
@@ -492,7 +492,7 @@
 }
 
 .reactionBadge.highlighted {
-  border-color: var(--accent-primary, #6366f1);
+  border-color: var(--accent-primary, #3f3f46);
 }
 
 .reactionCounter {
@@ -565,7 +565,7 @@
 
 .composerInputWrapper:focus-within {
   background: #121217 !important;
-  border-color: #525df1 !important;
+  border-color: #3f3f46 !important;
   box-shadow: none !important;
 }
 
@@ -603,7 +603,7 @@
   cursor: pointer;
   transition: all 0.18s ease;
   flex-shrink: 0;
-  background: #525df1 !important;
+  background: #27272a !important;
   color: #ffffff !important;
   box-shadow: none !important;
 }
@@ -636,7 +636,7 @@
   background: var(--bg-glass, rgba(255, 255, 255, 0.06));
   backdrop-filter: blur(var(--glass-blur-sm, 8px));
   -webkit-backdrop-filter: blur(var(--glass-blur-sm, 8px));
-  border-left: 3.5px solid var(--accent-primary, #6366f1);
+  border-left: 3.5px solid var(--accent-primary, #3f3f46);
   padding: 7px 12px;
   display: flex;
   align-items: center;
@@ -667,7 +667,7 @@
 }
 
 .replyPreviewAuthor {
-  color: var(--accent-primary, #6366f1);
+  color: var(--accent-primary, #d4d4d8);
   font-weight: 700;
   font-size: 11.5px;
 }
@@ -711,7 +711,7 @@
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: var(--accent-primary, #6366f1);
+  background: var(--accent-primary, #d4d4d8);
   color: #ffffff;
   border: 1px solid var(--border-glass, rgba(255, 255, 255, 0.08));
   box-shadow: 0 4px 10px rgba(0, 0, 0, 0.4);
@@ -722,9 +722,9 @@
 
 .jumpToBottomBtn:hover {
   color: #ffffff;
-  background: var(--accent-primary, #6366f1);
+  background: var(--accent-primary, #d4d4d8);
   transform: translateY(-2px);
-  box-shadow: 0 0 15px rgba(99, 102, 241, 0.5);
+  box-shadow: 0 0 15px rgba(255, 255, 255, 0.23);
 }
 
 /* Tooltip for reactions */
@@ -1013,7 +1013,7 @@
 }
 
 .stickerSearchInput:focus {
-  border-color: #6366f1;
+  border-color: #3f3f46;
 }
 
 .stickerSearchInput::placeholder {
@@ -1165,7 +1165,7 @@
   width: 5.5px;
   height: 5.5px;
   border-radius: 50%;
-  background: #818cf8;
+  background: #e4e4e7;
   animation: typingDotBounce 1.2s infinite ease-in-out;
 }
 

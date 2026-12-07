@@ -16,12 +16,12 @@
   --border-subtle: #202026;
   --border-glass: #202026;
   --border-glass-hover: #2e2e38;
-  --border-glass-active: #525df1;
+  --border-glass-active: #52525b;
 
-  /* Accent & Brand Colors - Flat de-saturated indigo, strictly flat, zero neon gradient */
-  --accent-primary: #525df1;
-  --accent-secondary: #818cf8;
-  --accent-gradient: #525df1;
+  /* Accent & Brand Colors - Minimalist Monochrome */
+  --accent-primary: #27272a;
+  --accent-secondary: #a1a1aa;
+  --accent-gradient: #27272a;
 
   /* Typography Fonts & Colors */
   --font-display: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -165,12 +165,12 @@ input::-webkit-search-results-decoration {
 
 /* Text Selection */
 ::selection {
-  background: rgba(99, 102, 241, 0.35);
+  background: rgba(255, 255, 255, 0.16);
   color: #ffffff;
 }
 
 ::-moz-selection {
-  background: rgba(99, 102, 241, 0.35);
+  background: rgba(255, 255, 255, 0.16);
   color: #ffffff;
 }
 
@@ -188,7 +188,7 @@ a {
 }
 
 a:hover {
-  color: #38bdf8;
+  color: #e4e4e7;
   text-decoration: none;
 }
 
@@ -367,8 +367,8 @@ a:hover {
 .mantine-Textarea-input:focus-within,
 .mantine-Input-input:focus-within,
 .mantine-PasswordInput-input:focus-within {
-  border-color: #525DF1 !important;
-  box-shadow: 0 0 0 1px #525DF1 !important;
+  border-color: #3f3f46 !important;
+  box-shadow: 0 0 0 1px #d4d4d8 !important;
   background-color: #121217 !important;
 }
 
@@ -417,8 +417,8 @@ a:hover {
   height: 28px;
   padding: 0 10px;
   border-radius: 7px;
-  border: 1px solid #525DF1;
-  background: #525DF1;
+  border: 1px solid #3f3f46;
+  background: #27272a;
   color: #ffffff;
   font-size: 11.5px;
   font-weight: 700;
@@ -514,9 +514,9 @@ a:hover {
   }
 
   .dipkri-combobox-mobile-btn-play {
-    background: #525DF1;
+    background: #27272a;
     color: #ffffff;
-    border: 1px solid #525DF1;
+    border: 1px solid #3f3f46;
     box-shadow: none;
   }
 }

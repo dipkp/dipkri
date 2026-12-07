@@ -49,7 +49,7 @@ export const Discord = () => {
   }, [user]);
 
   if (errorMsg) {
-    return <div style={{ color: "red", fontSize: 20 }}>{errorMsg}</div>;
+    return <div style={{ color: "gray", fontSize: 20 }}>{errorMsg}</div>;
   }
   return null;
 };

@@ -40,7 +40,7 @@ export const Create = () => {
     >
       {errorMsg ? (
         <>
-          <div style={{ color: "#f87171", fontWeight: 600 }}>{errorMsg}</div>
+          <div style={{ color: "#e4e4e7", fontWeight: 600 }}>{errorMsg}</div>
           <Button
             onClick={() => {
               didStartRef.current = true;

@@ -1153,7 +1153,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
                 left: 0,
                 right: 0,
                 height: `${Math.round(gestureHud.value * 100)}%`,
-                background: "#525DF1",
+                background: "#27272a",
                 borderRadius: 9999,
               }}
             />
@@ -1208,7 +1208,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
               onClick={() => props.roomPlaylistPlay(0)}
               style={{
                 flex: 1,
-                background: "#525DF1",
+                background: "#27272a",
                 color: "#FAFAFA",
                 border: "none",
                 borderRadius: 6,
@@ -1449,9 +1449,9 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
                       flex: 1,
                       padding: "8px 10px",
                       borderRadius: "10px",
-                      background: props.isVideoMuted ? "rgba(239, 68, 68, 0.25)" : "rgba(16, 185, 129, 0.25)",
-                      border: props.isVideoMuted ? "1px solid rgba(239, 68, 68, 0.5)" : "1px solid rgba(16, 185, 129, 0.5)",
-                      color: props.isVideoMuted ? "#f87171" : "#34d399",
+                      background: props.isVideoMuted ? "rgba(255, 255, 255, 0.11)" : "rgba(16, 185, 129, 0.25)",
+                      border: props.isVideoMuted ? "1px solid rgba(255, 255, 255, 0.23)" : "1px solid rgba(16, 185, 129, 0.5)",
+                      color: props.isVideoMuted ? "#e4e4e7" : "#34d399",
                       fontWeight: 700,
                       fontSize: "11px",
                       cursor: "pointer",
@@ -1471,9 +1471,9 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
                       flex: 1,
                       padding: "8px 10px",
                       borderRadius: "10px",
-                      background: props.isAudioMuted ? "rgba(239, 68, 68, 0.25)" : "rgba(16, 185, 129, 0.25)",
-                      border: props.isAudioMuted ? "1px solid rgba(239, 68, 68, 0.5)" : "1px solid rgba(16, 185, 129, 0.5)",
-                      color: props.isAudioMuted ? "#f87171" : "#34d399",
+                      background: props.isAudioMuted ? "rgba(255, 255, 255, 0.11)" : "rgba(16, 185, 129, 0.25)",
+                      border: props.isAudioMuted ? "1px solid rgba(255, 255, 255, 0.23)" : "1px solid rgba(16, 185, 129, 0.5)",
+                      color: props.isAudioMuted ? "#e4e4e7" : "#34d399",
                       fontWeight: 700,
                       fontSize: "11px",
                       cursor: "pointer",
@@ -1492,9 +1492,9 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
                     style={{
                       padding: "8px 12px",
                       borderRadius: "10px",
-                      background: "rgba(239, 68, 68, 0.2)",
-                      border: "1px solid rgba(239, 68, 68, 0.4)",
-                      color: "#ef4444",
+                      background: "rgba(255, 255, 255, 0.09)",
+                      border: "1px solid rgba(255, 255, 255, 0.18)",
+                      color: "#d4d4d8",
                       fontWeight: 700,
                       fontSize: "11px",
                       cursor: "pointer",
@@ -1580,7 +1580,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
                     {p.isVideoChat && (
                       <div style={{ display: "flex", gap: "4px", alignItems: "center" }}>
                         <WPIconVideo size={12} color="#10b981" />
-                        <WPIconMicrophone size={12} color={p.isMuted ? "#ef4444" : "#10b981"} />
+                        <WPIconMicrophone size={12} color={p.isMuted ? "#d4d4d8" : "#10b981"} />
                       </div>
                     )}
                   </div>
@@ -1794,7 +1794,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
                       width: 3,
                       height: 10,
                       borderRadius: 2,
-                      background: "#525DF1",
+                      background: "#27272a",
                       zIndex: 3,
                       cursor: disabled ? "default" : "pointer",
                       transform: "translateX(-50%)",
@@ -1837,7 +1837,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
           </div>
 
           {isLiveStream && (
-            <Badge size="xs" color="red" className={styles.liveBadge}>
+            <Badge size="xs" color="gray" className={styles.liveBadge}>
               LIVE
             </Badge>
           )}

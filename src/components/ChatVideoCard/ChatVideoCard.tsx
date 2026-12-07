@@ -99,7 +99,7 @@ const ChatVideoCard: React.FC<{
           )}
         </div>
         <div style={{ flexShrink: 0 }}>
-          {video.type === "youtube" && <WPIconYouTube color="#EF4444" size={20} />}
+          {video.type === "youtube" && <WPIconYouTube color="#d4d4d8" size={20} />}
           {video.type === "file" && <WPIconFile size={20} />}
           {video.type === "magnet" && <WPIconMagnet size={20} />}
         </div>
@@ -140,7 +140,7 @@ const ChatVideoCard: React.FC<{
               <WPIconArrowUp size={16} />
             </ActionIcon>
             <ActionIcon
-              color="red"
+              color="gray"
               title="Remove"
               onClick={handleRemoveClick}
               disabled={disabled}

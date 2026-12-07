@@ -254,13 +254,13 @@ export class LoginModal extends React.Component<{
           {error && (
             <Alert
               icon={<IconAlertCircle size={16} />}
-              color="red"
+              color="gray"
               variant="light"
               radius="md"
               styles={{
                 root: {
-                  background: "rgba(239, 68, 68, 0.12)",
-                  border: "1px solid rgba(239, 68, 68, 0.3)",
+                  background: "rgba(255, 255, 255, 0.06)",
+                  border: "1px solid rgba(255, 255, 255, 0.14)",
                 },
                 message: { fontSize: "13px", lineHeight: "1.4" },
               }}
@@ -340,7 +340,7 @@ export class LoginModal extends React.Component<{
                 fullWidth
                 size="md"
                 style={{
-                  background: "#525DF1",
+                  background: "#27272a",
                   borderRadius: "12px",
                   fontWeight: 600,
                   marginTop: "4px",
@@ -407,7 +407,7 @@ export class LoginModal extends React.Component<{
                 fullWidth
                 size="md"
                 style={{
-                  background: "#525DF1",
+                  background: "#27272a",
                   borderRadius: "12px",
                   fontWeight: 600,
                   marginTop: "4px",
@@ -445,7 +445,7 @@ export class LoginModal extends React.Component<{
                 fullWidth
                 size="md"
                 style={{
-                  background: "#525DF1",
+                  background: "#27272a",
                   borderRadius: "12px",
                   fontWeight: 600,
                   marginTop: "4px",

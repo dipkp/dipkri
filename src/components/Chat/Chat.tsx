@@ -55,7 +55,7 @@ const WA_COLORS = [
   "#eb8275", // coral/red
   "#a695e7", // purple
   "#f59e0b", // amber
-  "#38bdf8", // sky
+  "#e4e4e7", // sky
   "#ec4899", // pink
   "#10b981", // mint
 ];
@@ -951,7 +951,7 @@ export class Chat extends React.Component<ChatProps> {
         {this.props.chat.length === 0 && (
           <div className={styles.emptyState}>
             <div className={styles.emptyStateIcon}>
-              <WPIconChat size={42} color="var(--accent-primary, #6366f1)" />
+              <WPIconChat size={42} color="var(--accent-primary, #d4d4d8)" />
             </div>
             <div className={styles.emptyStateText}>No messages yet — say hi to the room</div>
             <div className={styles.emptyStateSubtext}>Start the conversation</div>
@@ -1044,7 +1044,7 @@ export class Chat extends React.Component<ChatProps> {
                 this.setState({ isPollCreatorOpen: false, pollOpt1: "", pollOpt2: "", pollOpt3: "" });
               }}
               style={{
-                background: "#525DF1",
+                background: "#27272a",
                 color: "#FAFAFA",
                 border: "none",
                 borderRadius: 6,
@@ -1070,7 +1070,7 @@ export class Chat extends React.Component<ChatProps> {
                   style={{
                     background: "#121217",
                     border: "1px solid #202026",
-                    borderLeft: "3px solid #525DF1",
+                    borderLeft: "3px solid #d4d4d8",
                     borderRadius: 8,
                     padding: "6px 10px",
                     fontSize: 12,
@@ -1080,7 +1080,7 @@ export class Chat extends React.Component<ChatProps> {
                   <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 2 }}>
                     <span
                       style={{
-                        background: "#525DF1",
+                        background: "#27272a",
                         color: "#FAFAFA",
                         fontSize: 10,
                         fontWeight: 700,
@@ -1132,7 +1132,7 @@ export class Chat extends React.Component<ChatProps> {
               padding: "4px 12px",
               margin: "0 8px 4px",
               background: "#121217",
-              border: "1px solid #525DF1",
+              border: "1px solid #d4d4d8",
               borderRadius: 8,
               fontSize: 12,
               color: "#FAFAFA",
@@ -1427,7 +1427,7 @@ const WhatsAppPollCard: React.FC<{
           style={{
             fontSize: 10.5,
             fontWeight: 600,
-            color: poll.ended ? "#71717a" : "#818cf8",
+            color: poll.ended ? "#71717a" : "#e4e4e7",
             flexShrink: 0,
           }}
         >
@@ -1451,7 +1451,7 @@ const WhatsAppPollCard: React.FC<{
                 overflow: "hidden",
                 textAlign: "left",
                 background: "rgba(9, 9, 11, 0.55)",
-                border: `1px solid ${voted ? "#818cf8" : "rgba(255, 255, 255, 0.1)"}`,
+                border: `1px solid ${voted ? "#e4e4e7" : "rgba(255, 255, 255, 0.1)"}`,
                 borderRadius: 8,
                 padding: "6px 9px",
                 color: "#f4f4f5",
@@ -1471,7 +1471,7 @@ const WhatsAppPollCard: React.FC<{
                   bottom: 0,
                   width: `${pct}%`,
                   background: voted
-                    ? "rgba(99, 102, 241, 0.32)"
+                    ? "rgba(255, 255, 255, 0.14)"
                     : "rgba(255, 255, 255, 0.08)",
                   transition: "width 0.2s ease",
                   pointerEvents: "none",
@@ -1483,8 +1483,8 @@ const WhatsAppPollCard: React.FC<{
                     width: 14,
                     height: 14,
                     borderRadius: "50%",
-                    border: `1.5px solid ${voted ? "#818cf8" : "rgba(255,255,255,0.35)"}`,
-                    background: voted ? "#6366f1" : "transparent",
+                    border: `1.5px solid ${voted ? "#e4e4e7" : "rgba(255,255,255,0.35)"}`,
+                    background: voted ? "#d4d4d8" : "transparent",
                     display: "inline-flex",
                     alignItems: "center",
                     justifyContent: "center",
@@ -1509,7 +1509,7 @@ const WhatsAppPollCard: React.FC<{
           type="button"
           onClick={() => onPlayMovie(poll.winner!.url!)}
           style={{
-            background: "#6366f1",
+            background: "#27272a",
             color: "#ffffff",
             border: "none",
             borderRadius: 7,

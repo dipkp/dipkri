@@ -5548,7 +5548,7 @@ export class App extends React.Component<AppProps, AppState> {
             >
               {this.state.nonPlayableMedia && !this.state.streamError ? (
                 <Alert
-                  color="red"
+                  color="gray"
                   title="It doesn't look like this is a media file!"
                 >
                   Maybe you meant to launch a VBrowser if you're
@@ -5556,20 +5556,20 @@ export class App extends React.Component<AppProps, AppState> {
                 </Alert>
               ) : isUnifiedBuffering ? (
                 <div className={styles.bufferingOverlay}>
-                  <Loader size={14} color="indigo" />
+                  <Loader size={14} color="gray" />
                   <span className={styles.bufferingTitle}>
                     {unifiedBufferingText}
                   </span>
                 </div>
               ) : isEmptyMedia ? (
                 <Alert
-                  color="indigo"
+                  color="gray"
                   variant="light"
                   title="You're not watching anything!"
                   styles={{
                     root: {
                       background: "rgba(18, 18, 23, 0.92)",
-                      border: "1px solid rgba(99, 102, 241, 0.35)",
+                      border: "1px solid rgba(255, 255, 255, 0.16)",
                       backdropFilter: "blur(12px)",
                     },
                     title: {
@@ -5581,7 +5581,7 @@ export class App extends React.Component<AppProps, AppState> {
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                       <Button
                         size="compact-sm"
-                        color="indigo"
+                        color="gray"
                         leftSection={<WPIconPlay size={14} />}
                         onClick={() => this.openMovieModal()}
                       >
@@ -5590,7 +5590,7 @@ export class App extends React.Component<AppProps, AppState> {
                       <Button
                         size="compact-sm"
                         variant="light"
-                        color="indigo"
+                        color="gray"
                         leftSection={<WPIconFile size={14} />}
                         onClick={this.pasteLinkFromClipboard}
                       >
@@ -5674,7 +5674,7 @@ export class App extends React.Component<AppProps, AppState> {
                 zIndex: 20,
                 background: "rgba(15, 23, 42, 0.85)",
                 backdropFilter: "blur(10px)",
-                border: "1px solid rgba(99, 102, 241, 0.35)",
+                border: "1px solid rgba(255, 255, 255, 0.16)",
                 borderRadius: 20,
                 padding: "4px 12px",
                 display: "flex",
@@ -5714,7 +5714,7 @@ export class App extends React.Component<AppProps, AppState> {
                     background: "rgba(15, 23, 42, 0.88)",
                     backdropFilter: "blur(12px)",
                     WebkitBackdropFilter: "blur(12px)",
-                    border: "1px solid rgba(99, 102, 241, 0.4)",
+                    border: "1px solid rgba(255, 255, 255, 0.18)",
                     borderRadius: 20,
                     padding: "16px 24px",
                     display: "flex",
@@ -5732,11 +5732,11 @@ export class App extends React.Component<AppProps, AppState> {
                       height: 54,
                       borderRadius: "50%",
                       background:
-                        "linear-gradient(135deg, rgba(99, 102, 241, 0.9), rgba(139, 92, 246, 0.9))",
+                        "#27272a, rgba(255, 255, 255, 0.24))",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
-                      boxShadow: "0 0 25px rgba(99, 102, 241, 0.6)",
+                      boxShadow: "0 0 25px rgba(255, 255, 255, 0.24)",
                       marginBottom: 10,
                     }}
                   >
@@ -5870,7 +5870,7 @@ export class App extends React.Component<AppProps, AppState> {
                   type="button"
                   onClick={() => this.setState({ isFileShareModalOpen: true })}
                   style={{
-                    background: "#525DF1",
+                    background: "#27272a",
                     color: "#ffffff",
                     border: "none",
                     borderRadius: 10,
@@ -5916,7 +5916,7 @@ export class App extends React.Component<AppProps, AppState> {
                 onClick={() => this.setState({ isAppDownloadModalOpen: true })}
                 style={{
                   background:
-                    "linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)",
+                    "#27272a",
                   color: "#ffffff",
                   border: "none",
                   borderRadius: 10,
@@ -5924,7 +5924,7 @@ export class App extends React.Component<AppProps, AppState> {
                   fontSize: 13,
                   fontWeight: 600,
                   cursor: "pointer",
-                  boxShadow: "0 4px 14px rgba(79, 70, 229, 0.4)",
+                  boxShadow: "0 4px 14px rgba(255, 255, 255, 0.18)",
                 }}
               >
                 Get Dipkri App
@@ -5994,7 +5994,7 @@ export class App extends React.Component<AppProps, AppState> {
               transform: "translateX(-50%)",
               zIndex: 60,
               background: "#121217",
-              border: "1px solid #ef4444",
+              border: "1px solid #d4d4d8",
               color: "#FAFAFA",
               borderRadius: 9999,
               padding: "6px 14px",
@@ -6041,7 +6041,7 @@ export class App extends React.Component<AppProps, AppState> {
                   this.socket?.emit("CMD:forceResume");
                 }}
                 style={{
-                  background: "#525DF1",
+                  background: "#27272a",
                   color: "#FAFAFA",
                   border: "none",
                   borderRadius: 9999,
@@ -6091,7 +6091,7 @@ export class App extends React.Component<AppProps, AppState> {
                     fontFamily: "monospace",
                     fontSize: 18,
                     fontWeight: 700,
-                    color: "#525DF1",
+                    color: "#d4d4d8",
                   }}
                 >
                   {`${Math.floor(this.state.intermissionSecondsLeft / 60)}:${String(
@@ -6111,7 +6111,7 @@ export class App extends React.Component<AppProps, AppState> {
                         borderRadius: 999,
                         fontSize: 11.5,
                         fontWeight: 600,
-                        background: ready ? "#525DF1" : "#202026",
+                        background: ready ? "#d4d4d8" : "#202026",
                         color: ready ? "#FAFAFA" : "#A1A1AA",
                       }}
                     >
@@ -6127,7 +6127,7 @@ export class App extends React.Component<AppProps, AppState> {
                     onClick={() => this.socket?.emit("CMD:intermissionReady")}
                     style={{
                       flex: 1,
-                      background: "#525DF1",
+                      background: "#27272a",
                       color: "#FAFAFA",
                       border: "none",
                       borderRadius: 8,
@@ -6190,7 +6190,7 @@ export class App extends React.Component<AppProps, AppState> {
               style={{
                 background: "#121217",
                 color: "#FAFAFA",
-                border: "1px solid #525DF1",
+                border: "1px solid #d4d4d8",
                 borderRadius: 9999,
                 padding: "8px 14px",
                 fontSize: 12.5,
@@ -6237,7 +6237,7 @@ export class App extends React.Component<AppProps, AppState> {
                 this.openMovieModal();
               }}
               style={{
-                background: "#525DF1",
+                background: "#27272a",
                 color: "#FAFAFA",
                 border: "none",
                 borderRadius: 6,
@@ -6277,7 +6277,7 @@ export class App extends React.Component<AppProps, AppState> {
                 } catch { }
               }}
               style={{
-                background: "#525DF1",
+                background: "#27272a",
                 color: "#FAFAFA",
                 border: "1px solid #202026",
                 borderRadius: 9999,
@@ -6394,7 +6394,7 @@ export class App extends React.Component<AppProps, AppState> {
                 <div
                   style={{
                     background: "#09090B",
-                    border: `1px solid ${rs.spinning ? "#202026" : "#525DF1"}`,
+                    border: `1px solid ${rs.spinning ? "#202026" : "#d4d4d8"}`,
                     borderRadius: 10,
                     padding: "16px 14px",
                     textAlign: "center",
@@ -6406,7 +6406,7 @@ export class App extends React.Component<AppProps, AppState> {
                   <div style={{ fontSize: 17, fontWeight: 700, color: "#FAFAFA" }}>
                     {current.title}
                   </div>
-                  <div style={{ fontSize: 12, color: "#525DF1", marginTop: 4 }}>
+                  <div style={{ fontSize: 12, color: "#d4d4d8", marginTop: 4 }}>
                     Picked by {current.userName}
                   </div>
                 </div>
@@ -6421,7 +6421,7 @@ export class App extends React.Component<AppProps, AppState> {
                         }}
                         style={{
                           flex: 1,
-                          background: "#525DF1",
+                          background: "#27272a",
                           color: "#FAFAFA",
                           border: "none",
                           borderRadius: 8,
@@ -6467,7 +6467,7 @@ export class App extends React.Component<AppProps, AppState> {
         <Modal
           opened={this.state.isEndPartyModalOpen}
           onClose={() => this.setState({ isEndPartyModalOpen: false })}
-          title={<span style={{ fontWeight: 700, fontSize: 16, color: "#f87171" }}>End Watch Party</span>}
+          title={<span style={{ fontWeight: 700, fontSize: 16, color: "#e4e4e7" }}>End Watch Party</span>}
           centered
           styles={{
             content: {
@@ -6515,7 +6515,7 @@ export class App extends React.Component<AppProps, AppState> {
                 type="button"
                 onClick={this.executeTerminateRoom}
                 style={{
-                  background: "linear-gradient(135deg, #ef4444, #dc2626)",
+                  background: "#27272a",
                   border: "none",
                   color: "#ffffff",
                   padding: "8px 18px",
@@ -6523,7 +6523,7 @@ export class App extends React.Component<AppProps, AppState> {
                   fontSize: 13,
                   fontWeight: 600,
                   cursor: "pointer",
-                  boxShadow: "0 2px 10px rgba(239, 68, 68, 0.35)",
+                  boxShadow: "0 2px 10px rgba(255, 255, 255, 0.16)",
                   transition: "all 0.15s ease",
                 }}
               >
@@ -6594,7 +6594,7 @@ export class App extends React.Component<AppProps, AppState> {
                 </div>
                 <div style={{ background: "#09090B", border: "1px solid #202026", borderRadius: 10, padding: "10px 12px" }}>
                   <div style={{ fontSize: 11, color: "#A1A1AA" }}>Hot Moments</div>
-                  <div style={{ fontSize: 16, fontWeight: 700, color: "#525DF1" }}>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: "#d4d4d8" }}>
                     {this.state.recapData.hotMomentsCount}
                   </div>
                 </div>
@@ -6635,7 +6635,7 @@ export class App extends React.Component<AppProps, AppState> {
                   onClick={() => window.location.replace("/")}
                   style={{
                     flex: 1,
-                    background: "#525DF1",
+                    background: "#27272a",
                     color: "#FAFAFA",
                     border: "none",
                     borderRadius: 8,
@@ -6719,13 +6719,13 @@ export class App extends React.Component<AppProps, AppState> {
             {this.state.errorMessage && (
               <Alert
                 title="Error"
-                color="red"
+                color="gray"
                 withCloseButton
                 onClose={() => this.setState({ errorMessage: "" })}
                 style={{
                   pointerEvents: "auto",
                   backgroundColor: "rgba(28, 14, 18, 0.96)",
-                  border: "1px solid rgba(239, 68, 68, 0.45)",
+                  border: "1px solid rgba(255, 255, 255, 0.2)",
                   backdropFilter: "blur(12px)",
                   boxShadow: "0 10px 30px rgba(0, 0, 0, 0.65)",
                 }}
@@ -6818,7 +6818,7 @@ export class App extends React.Component<AppProps, AppState> {
                     }
                   }}
                   style={{
-                    background: "linear-gradient(135deg, #6366f1, #8b5cf6)",
+                    background: "#27272a",
                     color: "#fff",
                     border: "none",
                     borderRadius: "10px",
@@ -6926,7 +6926,7 @@ export class App extends React.Component<AppProps, AppState> {
                   type="button"
                   onClick={() => window.location.reload()}
                   style={{
-                    background: "linear-gradient(135deg, #6366f1, #8b5cf6)",
+                    background: "#27272a",
                     color: "#fff",
                     border: "none",
                     borderRadius: "10px",
@@ -6955,7 +6955,7 @@ export class App extends React.Component<AppProps, AppState> {
                 padding: "6px 14px",
                 borderRadius: "9999px",
                 background: "rgba(15, 17, 24, 0.88)",
-                border: "1px solid rgba(99, 102, 241, 0.4)",
+                border: "1px solid rgba(255, 255, 255, 0.18)",
                 boxShadow: "0 8px 24px rgba(0, 0, 0, 0.45)",
                 backdropFilter: "blur(12px)",
                 color: "#F0F0F5",
@@ -6967,8 +6967,8 @@ export class App extends React.Component<AppProps, AppState> {
                 style={{
                   width: "12px",
                   height: "12px",
-                  border: "2px solid rgba(99, 102, 241, 0.35)",
-                  borderTopColor: "#6366f1",
+                  border: "2px solid rgba(255, 255, 255, 0.16)",
+                  borderTopColor: "#d4d4d8",
                   borderRadius: "50%",
                   animation: "spin 0.8s linear infinite",
                   flexShrink: 0,
@@ -7236,7 +7236,7 @@ export class App extends React.Component<AppProps, AppState> {
                             <div className={styles.sourceCardIcon}>
                               <WPIconClose size={18} />
                             </div>
-                            <span className={styles.sourceCardTitle} style={{ color: "#f87171" }}>Stop</span>
+                            <span className={styles.sourceCardTitle} style={{ color: "#e4e4e7" }}>Stop</span>
                             <span className={styles.sourceCardSub}>Screen</span>
                           </button>
                         ) : null}
@@ -7263,7 +7263,7 @@ export class App extends React.Component<AppProps, AppState> {
                     <div className={styles.mobileCard}>
                       <div className={styles.panelSectionTitle}>
                         <span>Up Next & Playlist</span>
-                        <Badge size="sm" variant="filled" color="indigo">
+                        <Badge size="sm" variant="filled" color="gray">
                           {playlist.length}
                         </Badge>
                       </div>
@@ -7546,9 +7546,9 @@ export class App extends React.Component<AppProps, AppState> {
                         type="button"
                         className={`${styles.desktopPillBtn} ${styles.desktopPillScreen}`}
                         style={{
-                          background: "linear-gradient(135deg, rgba(99, 102, 241, 0.25), rgba(168, 85, 247, 0.25))",
-                          borderColor: "rgba(99, 102, 241, 0.5)",
-                          color: "#c7d2fe",
+                          background: "#27272a, rgba(168, 85, 247, 0.25))",
+                          borderColor: "rgba(255, 255, 255, 0.23)",
+                          color: "#e4e4e7",
                         }}
                         disabled={!this.haveLock()}
                         onClick={this.openMovieModal}

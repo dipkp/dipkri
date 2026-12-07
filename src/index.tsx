@@ -150,7 +150,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             fontFamily: "Inter, sans-serif",
           }}
         >
-          <h2 style={{ fontSize: "22px", marginBottom: "12px", color: "#6366f1" }}>
+          <h2 style={{ fontSize: "22px", marginBottom: "12px", color: "#d4d4d8" }}>
             Something went wrong
           </h2>
           <p style={{ color: "#9CA3AF", maxWidth: "420px", fontSize: "14px", marginBottom: "20px" }}>
@@ -169,7 +169,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             }}
             style={{
               padding: "10px 24px",
-              background: "linear-gradient(135deg, #6366f1, #06b6d4)",
+              background: "#27272a",
               color: "#ffffff",
               border: "none",
               borderRadius: "12px",

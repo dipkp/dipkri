@@ -29,7 +29,7 @@ export const PasswordModal = ({ roomId }: { roomId: string }) => {
           onKeyDown={(e: any) => e.key === "Enter" && setPassword()}
           autoFocus
         />
-        <Button fullWidth color="indigo" onClick={setPassword}>
+        <Button fullWidth color="gray" onClick={setPassword}>
           Enter Room
         </Button>
       </div>

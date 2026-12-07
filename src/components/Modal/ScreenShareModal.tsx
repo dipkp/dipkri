@@ -23,8 +23,8 @@ export const ScreenShareModal = ({
               width: 32,
               height: 32,
               borderRadius: 8,
-              background: "rgba(59, 130, 246, 0.2)",
-              color: "#60a5fa",
+              background: "rgba(255, 255, 255, 0.09)",
+              color: "#e4e4e7",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -45,7 +45,7 @@ export const ScreenShareModal = ({
             size="md"
             fullWidth
             variant="filled"
-            color="blue"
+            color="gray"
             onClick={() => {
               startScreenShare(false);
               closeModal();

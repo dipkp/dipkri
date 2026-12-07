@@ -49,7 +49,7 @@ export const Footer: React.FC = () => {
         }
 
         .dipkri-footer-link:hover {
-          color: var(--accent-primary, #6366f1);
+          color: var(--accent-primary, #d4d4d8);
         }
 
         .dipkri-footer-dot {

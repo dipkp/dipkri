@@ -205,7 +205,7 @@ export class ProfileModal extends React.Component<{
             href="https://gravatar.com"
             target={isNativeAndroidShell ? undefined : "_blank"}
             rel={isNativeAndroidShell ? undefined : "noopener noreferrer"}
-            color="blue"
+            color="gray"
           >
             Edit Gravatar
           </Button>
@@ -222,7 +222,7 @@ export class ProfileModal extends React.Component<{
           {this.state.linkedDiscord ? (
             <Button
               leftSection={<IconBrandDiscordFilled />}
-              color="red"
+              color="gray"
               onClick={this.deleteDiscord}
             >
               Unlink Discord {this.state.linkedDiscord.accountname}#
@@ -257,7 +257,7 @@ export class ProfileModal extends React.Component<{
           </Button>
           <Button
             leftSection={<IconTrashFilled />}
-            color="red"
+            color="gray"
             onClick={this.deleteAccountConfirm}
           >
             Delete Account

@@ -785,9 +785,9 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
 
             style={{
 
-              background: "rgba(99, 102, 241, 0.12)",
+              background: "rgba(255, 255, 255, 0.06)",
 
-              border: "1px solid rgba(99, 102, 241, 0.3)",
+              border: "1px solid rgba(255, 255, 255, 0.14)",
 
               borderRadius: 8,
 
@@ -815,7 +815,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
 
             <div style={{ display: "flex", flexDirection: "column", flexGrow: 1 }}>
 
-              <span className={styles.optionText} style={{ color: "#a5b4fc", fontWeight: 700 }}>
+              <span className={styles.optionText} style={{ color: "#e4e4e7", fontWeight: 700 }}>
 
                 Server Stuck? Switch to {nextServer.label}
 
@@ -857,7 +857,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
 
                 <div className={styles.optionCheckWrapper}>
 
-                  {isSelected && <WPIconCheck size={18} color="#38bdf8" />}
+                  {isSelected && <WPIconCheck size={18} color="#e4e4e7" />}
 
                 </div>
 
@@ -1127,7 +1127,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
 
                 <div className={styles.optionCheckWrapper}>
 
-                  {isSelected && <WPIconCheck size={18} color="#38bdf8" />}
+                  {isSelected && <WPIconCheck size={18} color="#e4e4e7" />}
 
                 </div>
 
@@ -1369,7 +1369,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
 
                       style={{
 
-                        color: audioStatus.isDecoded ? (isEAC ? "#34d399" : "#38bdf8") : "#facc15",
+                        color: audioStatus.isDecoded ? (isEAC ? "#34d399" : "#e4e4e7") : "#facc15",
 
                         fontWeight: 600,
 
@@ -1393,11 +1393,11 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
 
                           borderRadius: "50%",
 
-                          background: audioStatus.isDecoded ? (isEAC ? "#34d399" : "#38bdf8") : "#facc15",
+                          background: audioStatus.isDecoded ? (isEAC ? "#34d399" : "#e4e4e7") : "#facc15",
 
                           boxShadow: audioStatus.isDecoded
 
-                            ? `0 0 8px ${isEAC ? "rgba(52, 211, 153, 0.8)" : "rgba(56, 189, 248, 0.8)"}`
+                            ? `0 0 8px ${isEAC ? "rgba(52, 211, 153, 0.8)" : "rgba(255, 255, 255, 0.24)"}`
 
                             : "0 0 8px rgba(250, 204, 21, 0.8)",
 
@@ -1671,7 +1671,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
 
                   <div className={styles.optionCheckWrapper}>
 
-                    {isSelected && <WPIconCheck size={18} color="#38bdf8" />}
+                    {isSelected && <WPIconCheck size={18} color="#e4e4e7" />}
 
                   </div>
 
@@ -1805,7 +1805,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
 
                 <div className={styles.optionCheckWrapper}>
 
-                  {isSelected && <WPIconCheck size={18} color="#38bdf8" />}
+                  {isSelected && <WPIconCheck size={18} color="#e4e4e7" />}
 
                 </div>
 
@@ -1927,7 +1927,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
 
                 <div className={styles.optionCheckWrapper}>
 
-                  {isSelected && <WPIconCheck size={18} color="#38bdf8" />}
+                  {isSelected && <WPIconCheck size={18} color="#e4e4e7" />}
 
                 </div>
 
@@ -2159,7 +2159,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
 
                     {isDownloading ? (
 
-                      <span style={{ fontSize: 11, color: "#38bdf8", fontWeight: 700 }}>...</span>
+                      <span style={{ fontSize: 11, color: "#e4e4e7", fontWeight: 700 }}>...</span>
 
                     ) : (
 
@@ -2333,7 +2333,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
 
                 <div className={styles.optionCheckWrapper}>
 
-                  {isSelected && <WPIconCheck size={18} color="#38bdf8" />}
+                  {isSelected && <WPIconCheck size={18} color="#e4e4e7" />}
 
                 </div>
 
@@ -2457,7 +2457,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
 
                 <div className={styles.optionCheckWrapper}>
 
-                  {isSelected && <WPIconCheck size={18} color="#38bdf8" />}
+                  {isSelected && <WPIconCheck size={18} color="#e4e4e7" />}
 
                 </div>
 
@@ -2563,7 +2563,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
 
                   <div className={styles.optionCheckWrapper}>
 
-                    {isSelected && <WPIconCheck size={18} color="#38bdf8" />}
+                    {isSelected && <WPIconCheck size={18} color="#e4e4e7" />}
 
                   </div>
 
@@ -2678,7 +2678,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
 
             <div className={styles.rowRight}>
 
-              <span className={styles.rowValue} style={{ color: "#818cf8", fontWeight: 600 }}>
+              <span className={styles.rowValue} style={{ color: "#e4e4e7", fontWeight: 600 }}>
 
                 {getServerLabel(movieServer)}
 
@@ -2950,7 +2950,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
                 borderRadius: "999px",
                 fontSize: "11px",
                 fontWeight: 600,
-                background: smartDucking ? "#525DF1" : "#202026",
+                background: smartDucking ? "#d4d4d8" : "#202026",
                 color: smartDucking ? "#FAFAFA" : "#A1A1AA",
                 border: "1px solid #202026",
               }}

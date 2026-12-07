@@ -577,7 +577,7 @@ export const Home = () => {
                           width="14"
                           height="14"
                           fill="none"
-                          stroke="#a5b4fc"
+                          stroke="#e4e4e7"
                           strokeWidth="2"
                           viewBox="0 0 24 24"
                         >
@@ -930,7 +930,7 @@ export const Home = () => {
               <Button
                 size="xs"
                 variant="subtle"
-                color="red"
+                color="gray"
                 onClick={() => {
                   if (window.confirm("End this watch party for everyone?")) {
                     handleTerminateParty();

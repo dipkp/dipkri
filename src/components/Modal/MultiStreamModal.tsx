@@ -34,7 +34,7 @@ export const MultiStreamModal = ({
               <Button
                 fullWidth
                 variant="gradient"
-                gradient={{ from: "#6366f1", to: "#06b6d4" }}
+                gradient={{ from: "#d4d4d8", to: "#06b6d4" }}
                 leftSection={<IconPlayerPlay size={18} />}
                 onClick={onPlayAll}
               >

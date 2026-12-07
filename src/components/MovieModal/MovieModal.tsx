@@ -926,9 +926,9 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                 padding: "10px 14px",
                 marginBottom: 12,
                 borderRadius: 10,
-                background: "rgba(239, 68, 68, 0.12)",
-                border: "1px solid rgba(239, 68, 68, 0.35)",
-                color: "#fecaca",
+                background: "rgba(255, 255, 255, 0.06)",
+                border: "1px solid rgba(255, 255, 255, 0.16)",
+                color: "#e4e4e7",
                 fontSize: 13,
               }}
             >
@@ -945,7 +945,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                   }
                 }}
                 style={{
-                  background: "#525DF1",
+                  background: "#27272a",
                   color: "#ffffff",
                   border: "none",
                   borderRadius: 6,
@@ -962,7 +962,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
           )}
           {loading || loadingDetails ? (
             <div className={styles.loadingSpinner}>
-              <Loader size="md" color="indigo" />
+              <Loader size="md" color="gray" />
               <span>Fetching media library...</span>
             </div>
           ) : selectedMedia ? (
@@ -1058,7 +1058,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
 
                   {loadingEpisodes ? (
                     <div className={styles.loadingSpinner}>
-                      <Loader size="sm" color="indigo" />
+                      <Loader size="sm" color="gray" />
                       <span>Loading episodes...</span>
                     </div>
                   ) : (
@@ -1201,7 +1201,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
 
                   {loadingStreams ? (
                     <div className={styles.loadingSpinner} style={{ padding: "24px 0" }}>
-                      <Loader size="sm" color="indigo" />
+                      <Loader size="sm" color="gray" />
                       <span>Loading streams…</span>
                     </div>
                   ) : directStreams.length > 0 ? (
@@ -1320,8 +1320,8 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                             disabled={!canControl}
                             className={styles.queueBtn}
                             style={{
-                              borderColor: "rgba(99, 102, 241, 0.55)",
-                              color: "#e0e7ff",
+                              borderColor: "rgba(255, 255, 255, 0.24)",
+                              color: "#e4e4e7",
                               ...(!canControl ? { opacity: 0.45, cursor: "not-allowed" } : {}),
                             }}
                             title={!canControl ? "Host only" : undefined}
@@ -1348,9 +1348,9 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                 margin: "0 16px 12px",
                 padding: "10px 12px",
                 borderRadius: 10,
-                border: "1px solid rgba(248,113,113,0.45)",
-                background: "rgba(248,113,113,0.12)",
-                color: "#fecaca",
+                border: "1px solid rgba(255, 255, 255, 0.2)",
+                background: "rgba(255, 255, 255, 0.06)",
+                color: "#e4e4e7",
                 fontSize: 13,
                 display: "flex",
                 alignItems: "center",
@@ -1455,7 +1455,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                         onClose();
                       }}
                       style={{
-                        background: "#525DF1",
+                        background: "#27272a",
                         color: "#FAFAFA",
                         border: "none",
                         borderRadius: 6,
@@ -1500,7 +1500,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                       fontSize: 11.5,
                     }}
                   >
-                    <strong style={{ color: "#525DF1" }}>{entry.userName}:</strong> {entry.title}
+                    <strong style={{ color: "#d4d4d8" }}>{entry.userName}:</strong> {entry.title}
                   </span>
                 ))}
               </div>

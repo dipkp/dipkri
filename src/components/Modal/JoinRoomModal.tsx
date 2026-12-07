@@ -68,7 +68,7 @@ export const JoinRoomModal = ({
         />
         <Button
           fullWidth
-          color="indigo"
+          color="gray"
           onClick={handleJoin}
           disabled={!roomCode.trim()}
           leftSection={<WPIconLogin size={18} />}

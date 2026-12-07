@@ -440,8 +440,8 @@
 
 .mobileRoomPill:active {
   transform: scale(0.94);
-  background: rgba(99, 102, 241, 0.25);
-  border-color: rgba(99, 102, 241, 0.5);
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.23);
 }
 
 .mobileShareBtn {
@@ -450,8 +450,8 @@
   justify-content: center;
   padding: 4px 12px;
   border-radius: 9999px;
-  background: #525df1;
-  border: 1px solid #525df1;
+  background: #27272a;
+  border: 1px solid #3f3f46;
   color: #ffffff;
   font-family: 'Inter', -apple-system, sans-serif;
   font-size: 11.5px;
@@ -472,9 +472,9 @@
   justify-content: center;
   padding: 4px 10px;
   border-radius: 9999px;
-  background: rgba(239, 68, 68, 0.15);
-  border: 1px solid rgba(239, 68, 68, 0.4);
-  color: #f87171;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #e4e4e7;
   font-family: 'Inter', -apple-system, sans-serif;
   font-size: 11.5px;
   font-weight: 700;
@@ -484,7 +484,7 @@
 
 .mobileTerminateBtn:active {
   transform: scale(0.93);
-  background: rgba(239, 68, 68, 0.3);
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .mobileSyncDot {
@@ -653,8 +653,8 @@
 }
 
 .bottomNavTab.activeTab .tabIconWrapper {
-  background: rgba(82, 93, 241, 0.14);
-  border-color: rgba(82, 93, 241, 0.4);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.18);
   color: #ffffff;
   box-shadow: none;
   transform: none;
@@ -678,7 +678,7 @@
   position: absolute;
   top: -2px;
   right: -4px;
-  background: #525df1;
+  background: #27272a;
   color: #FFFFFF;
   font-size: 9px;
   font-weight: 700;
@@ -807,9 +807,9 @@
 }
 
 .sourceCardStop .sourceCardIcon {
-  background: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  color: #f87171;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e4e4e7;
   animation: none;
 }
 
@@ -967,22 +967,22 @@
 }
 
 .desktopPillScreen {
-  background: rgba(82, 93, 241, 0.14);
-  border-color: rgba(82, 93, 241, 0.35);
-  color: #a5b4fc;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #e4e4e7;
 }
 
 .desktopPillScreen:hover {
-  background: #525DF1;
-  border-color: #525DF1;
+  background: #27272a;
+  border-color: #3f3f46;
   color: #ffffff;
   box-shadow: none;
 }
 
 .desktopPillStop {
-  background: rgba(239, 68, 68, 0.18);
-  border-color: rgba(239, 68, 68, 0.5);
-  color: #f87171;
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.23);
+  color: #e4e4e7;
   animation: stopPulse 1.8s infinite ease-in-out;
 }
 
@@ -1012,14 +1012,14 @@
 }
 
 .desktopPillActive {
-  background: rgba(82, 93, 241, 0.2) !important;
-  border-color: #525DF1 !important;
+  background: rgba(255, 255, 255, 0.09) !important;
+  border-color: #3f3f46 !important;
   color: #ffffff !important;
   box-shadow: none;
 }
 
 .desktopPillBadge {
-  background: #6366f1;
+  background: #27272a;
   color: #ffffff;
   font-size: 10.5px;
   font-weight: 700;
@@ -1073,8 +1073,8 @@
 }
 
 .desktopTheaterBtn:hover {
-  background: #525DF1;
-  border-color: #525DF1;
+  background: #27272a;
+  border-color: #3f3f46;
   color: #ffffff;
   transform: scale(1.06);
   box-shadow: none;
@@ -1088,8 +1088,8 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #ef4444;
-  box-shadow: 0 0 8px #ef4444;
+  background: #27272a;
+  box-shadow: 0 0 8px #d4d4d8;
   animation: unreadPulse 1.4s infinite ease-in-out;
 }
 
@@ -1145,7 +1145,7 @@
 }
 
 .desktopUserPill:focus-within {
-  border-color: rgba(99, 102, 241, 0.5);
+  border-color: rgba(255, 255, 255, 0.23);
   background: rgba(255, 255, 255, 0.06);
 }
 
@@ -1153,7 +1153,7 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: #525df1;
+  background: #27272a;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1211,14 +1211,14 @@
 }
 
 .desktopNavTabActive {
-  background: rgba(99, 102, 241, 0.22) !important;
+  background: rgba(255, 255, 255, 0.1) !important;
   color: #ffffff !important;
-  border: 1px solid rgba(99, 102, 241, 0.45) !important;
-  box-shadow: 0 0 14px rgba(99, 102, 241, 0.25);
+  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  box-shadow: 0 0 14px rgba(255, 255, 255, 0.11);
 }
 
 .desktopNavBadge {
-  background: #ef4444;
+  background: #27272a;
   color: #ffffff;
   font-size: 10px;
   font-weight: 700;
@@ -1270,8 +1270,8 @@
 }
 
 .queueClearBtn:hover {
-  color: #f87171;
-  border-color: rgba(239, 68, 68, 0.4);
+  color: #e4e4e7;
+  border-color: rgba(255, 255, 255, 0.18);
 }
 
 .desktopEmptyQueue {
@@ -1312,7 +1312,7 @@
 }
 
 .desktopQueueItem:hover {
-  border-color: rgba(99, 102, 241, 0.3);
+  border-color: rgba(255, 255, 255, 0.14);
 }
 
 .queueAddBox {
@@ -1338,7 +1338,7 @@
 }
 
 .queueAddInput:focus {
-  border-color: #525df1;
+  border-color: #3f3f46;
   background: #121217;
   box-shadow: none;
 }
@@ -1346,7 +1346,7 @@
 .queueAddBtn {
   height: 36px;
   padding: 0 12px;
-  background: #525df1;
+  background: #27272a;
   color: #ffffff;
   border: none;
   border-radius: 8px;
@@ -1480,7 +1480,7 @@
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #6366f1;
+  background: #27272a;
   flex-shrink: 0;
 }
 
@@ -1579,9 +1579,9 @@
   height: 30px;
   padding: 0 10px;
   border-radius: 9999px;
-  background: rgba(99, 102, 241, 0.16);
-  border: 1px solid rgba(99, 102, 241, 0.45);
-  color: #e0e7ff;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #e4e4e7;
   font-family: 'Plus Jakarta Sans', sans-serif;
   font-size: 11.5px;
   font-weight: 600;
@@ -1591,7 +1591,7 @@
 }
 
 .miniPlayerExpandBtn:hover {
-  background: rgba(99, 102, 241, 0.28);
+  background: rgba(255, 255, 255, 0.13);
 }
 
 /* Floating "Movie started • Switch to Movie" pill */
@@ -1604,7 +1604,7 @@
   padding: 7px 12px;
   border-radius: 9999px;
   background: rgba(24, 24, 27, 0.96);
-  border: 1px solid rgba(99, 102, 241, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.23);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   flex-shrink: 0;
   z-index: 16;
@@ -1617,7 +1617,7 @@
   gap: 6px;
   background: transparent;
   border: none;
-  color: #e0e7ff;
+  color: #e4e4e7;
   font-family: 'Plus Jakarta Sans', sans-serif;
   font-size: 12px;
   font-weight: 600;

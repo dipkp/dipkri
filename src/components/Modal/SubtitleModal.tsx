@@ -459,8 +459,8 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
                 width: 32,
                 height: 32,
                 borderRadius: 8,
-                background: "rgba(99, 102, 241, 0.2)",
-                color: "#818cf8",
+                background: "rgba(255, 255, 255, 0.09)",
+                color: "#e4e4e7",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -485,12 +485,12 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
           <div className={styles.topToolbar}>
             <div className={styles.switchGroup}>
               <span className={styles.switchLabel}>
-                <WPIconCaptions size={16} color="#818cf8" />
+                <WPIconCaptions size={16} color="#e4e4e7" />
                 Captions
               </span>
               <Switch
                 size="sm"
-                color="indigo"
+                color="gray"
                 checked={this.state.isShowingSubtitles}
                 onChange={(e) => {
                   const checked = e.currentTarget.checked;
@@ -504,7 +504,7 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
               <Button
                 size="xs"
                 variant="light"
-                color="indigo"
+                color="gray"
                 onClick={this.uploadSubtitle}
                 disabled={!canControl}
                 leftSection={<WPIconUpload size={14} />}
@@ -525,7 +525,7 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
               </div>
               <ActionIcon
                 size="sm"
-                color="red"
+                color="gray"
                 variant="subtle"
                 disabled={!canControl}
                 onClick={() => this.props.socket.emit("CMD:subtitle", "")}
@@ -538,9 +538,9 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
 
           {/* U7: Secondary Subtitle Banner */}
           {this.state.secondarySubtitle && (
-            <div className={styles.activeBanner} style={{ borderColor: "#525DF1" }}>
+            <div className={styles.activeBanner} style={{ borderColor: "#d4d4d8" }}>
               <div className={styles.activeInfo}>
-                <span className={styles.activeDot} style={{ background: "#525DF1" }} />
+                <span className={styles.activeDot} style={{ background: "#27272a" }} />
                 <span className={styles.activeTitle} title={this.state.secondarySubtitle}>
                   Secondary: {cleanMovieTitle(this.state.secondarySubtitle) || this.state.secondarySubtitle}
                 </span>
@@ -576,7 +576,7 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
               <Button
                 size="sm"
                 loading={this.state.loading}
-                color="indigo"
+                color="gray"
                 style={{ flexShrink: 0 }}
                 disabled={!canControl || !this.state.titleQuery.trim()}
                 onClick={this.searchByTitle}
@@ -666,7 +666,7 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
             {/* Search Results Display Area */}
             {this.state.loading && (
               <div className={styles.emptyState}>
-                <Loader size="sm" color="indigo" />
+                <Loader size="sm" color="gray" />
                 <span>Searching subtitle databases...</span>
               </div>
             )}
@@ -717,7 +717,7 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
                         <div style={{ display: "flex", gap: 6 }}>
                           <Button
                             size="xs"
-                            color="indigo"
+                            color="gray"
                             variant="filled"
                             loading={isDownloading}
                             disabled={!canControl || isDownloading}

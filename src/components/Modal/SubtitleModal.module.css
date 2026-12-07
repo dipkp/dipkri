@@ -170,7 +170,7 @@
 .sePrefix {
   font-size: 11px;
   font-weight: 700;
-  color: #818cf8;
+  color: #e4e4e7;
   user-select: none;
 }
 
@@ -213,10 +213,10 @@
 }
 
 .filterChipActive {
-  background: rgba(99, 102, 241, 0.3) !important;
-  border-color: #6366f1 !important;
+  background: rgba(255, 255, 255, 0.14) !important;
+  border-color: #3f3f46 !important;
   color: #ffffff !important;
-  box-shadow: 0 0 8px rgba(99, 102, 241, 0.3) !important;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.14) !important;
 }
 
 .chipCount {
@@ -260,8 +260,8 @@
 }
 
 .resultCard:hover {
-  background: rgba(99, 102, 241, 0.08);
-  border-color: rgba(99, 102, 241, 0.3);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
 }
 
 .resultCardActive {
@@ -300,9 +300,9 @@
 }
 
 .langBadge {
-  background: rgba(99, 102, 241, 0.2);
-  color: #c7d2fe;
-  border: 1px solid rgba(99, 102, 241, 0.35);
+  background: rgba(255, 255, 255, 0.09);
+  color: #e4e4e7;
+  border: 1px solid rgba(255, 255, 255, 0.16);
   padding: 1px 5px;
   border-radius: 4px;
   font-weight: 700;
@@ -345,7 +345,7 @@
 
 .urlToggleBtn {
   font-size: 10.5px;
-  color: #818cf8;
+  color: #e4e4e7;
   background: transparent;
   border: none;
   cursor: pointer;
@@ -355,8 +355,8 @@
 }
 
 .urlToggleBtn:hover {
-  color: #a5b4fc;
-  background: rgba(99, 102, 241, 0.1);
+  color: #e4e4e7;
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .urlInputRow {
