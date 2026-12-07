@@ -1,4 +1,6 @@
-export type StickerPack = "couple" | "memes" | "cute";
+import { WHATSAPP_STICKERS } from "./whatsappStickers";
+
+export type StickerPack = "couple" | "memes" | "cute" | "whatsapp";
 
 export interface StickerItem {
   id: string;
@@ -17,6 +19,7 @@ export const STICKER_PACK_META: Array<{ id: StickerPack; label: string }> = [
   { id: "couple", label: "Couple" },
   { id: "memes", label: "Memes" },
   { id: "cute", label: "Cute" },
+  { id: "whatsapp", label: "WhatsApp" },
 ];
 
 const STICKERS: StickerItem[] = [
@@ -193,6 +196,7 @@ const STICKERS: StickerItem[] = [
     keywords: ["shhh", "quiet", "hush", "secret", "spoiler", "cute"],
     src: "/stickers/cute/shhh.svg",
   },
+  ...WHATSAPP_STICKERS,
 ];
 
 const STICKER_MAP = new Map<string, StickerItem>(
