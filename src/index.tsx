@@ -169,7 +169,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             }}
             style={{
               padding: "10px 24px",
-              background: "#27272a",
+              background: "#242832",
               color: "#ffffff",
               border: "none",
               borderRadius: "12px",

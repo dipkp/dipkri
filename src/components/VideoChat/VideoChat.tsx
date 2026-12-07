@@ -60,7 +60,7 @@ const ParticipantAvatar = ({
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          background: "#121217",
+          background: "#111318",
           color: "#f4f4f5",
           fontFamily: "'Inter', -apple-system, sans-serif",
           fontWeight: 600,
@@ -78,7 +78,7 @@ const ParticipantAvatar = ({
             alignItems: "center",
             justifyContent: "center",
             background: "#1e1e26",
-            border: "1px solid #202026",
+            border: "1px solid #292D36",
             boxShadow: "none",
           }}
         >
@@ -810,7 +810,7 @@ export class VideoChat extends React.Component<VideoChatProps> {
           <div
             style={{
               gridColumn: "1 / -1",
-              background: "#121217",
+              background: "#111318",
               border: "1px solid #d4d4d8",
               color: "#FAFAFA",
               borderRadius: 8,
@@ -833,10 +833,10 @@ export class VideoChat extends React.Component<VideoChatProps> {
                 aspectRatio: "1 / 1",
                 borderRadius: "12px",
                 overflow: "hidden",
-                background: "#121217",
+                background: "#111318",
                 border: isSelf
                   ? "2px solid #d4d4d8"
-                  : "1px solid #202026",
+                  : "1px solid #292D36",
                 boxShadow: "none",
               }}
             >

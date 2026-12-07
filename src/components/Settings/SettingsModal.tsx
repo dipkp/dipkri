@@ -166,7 +166,7 @@ export const SettingsModal = ({
               {onSaveRoomSettings && isHost && (
                 <Button
                   size="sm"
-                  style={{ background: "#f4f4f5", color: "#09090b" }}
+                  style={{ background: "#1D4ED8", color: "#F5F5F5" }}
                   onClick={onSaveRoomSettings}
                 >
                   Save Room Settings
@@ -237,8 +237,8 @@ export const SettingsModal = ({
                             justifyContent: "space-between",
                             alignItems: "center",
                             gap: 8,
-                            background: "#09090B",
-                            border: "1px solid #202026",
+                            background: "#08090D",
+                            border: "1px solid #292D36",
                             borderRadius: 8,
                             padding: "6px 10px",
                           }}
@@ -310,7 +310,7 @@ export const SettingsModal = ({
                   <div style={{ fontWeight: 600, fontSize: "14px", color: "#f0f0f5" }}>
                     Clear Chat History
                   </div>
-                  <div style={{ fontSize: "12px", color: "#94a3b8" }}>
+                  <div style={{ fontSize: "12px", color: "#A1A5AE" }}>
                     Erase all messages from the chat box for all participants.
                   </div>
                 </div>
@@ -364,7 +364,7 @@ export const SettingsModal = ({
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
                   <div>
                     <div style={{ fontWeight: 500, fontSize: "13px", color: "#e2e8f0" }}>Font Size</div>
-                    <div style={{ fontSize: "11px", color: "#94a3b8" }}>Scale dialogue text for mobile or large screens.</div>
+                    <div style={{ fontSize: "11px", color: "#A1A5AE" }}>Scale dialogue text for mobile or large screens.</div>
                   </div>
                   <SegmentedControl
                     size="xs"
@@ -385,7 +385,7 @@ export const SettingsModal = ({
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
                   <div>
                     <div style={{ fontWeight: 500, fontSize: "13px", color: "#e2e8f0" }}>Text Color</div>
-                    <div style={{ fontSize: "11px", color: "#94a3b8" }}>High contrast subtitle hue.</div>
+                    <div style={{ fontSize: "11px", color: "#A1A5AE" }}>High contrast subtitle hue.</div>
                   </div>
                   <SegmentedControl
                     size="xs"
@@ -407,7 +407,7 @@ export const SettingsModal = ({
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
                   <div>
                     <div style={{ fontWeight: 500, fontSize: "13px", color: "#e2e8f0" }}>Background / Effect</div>
-                    <div style={{ fontSize: "11px", color: "#94a3b8" }}>Netflix drop shadow or YouTube semi-transparent box.</div>
+                    <div style={{ fontSize: "11px", color: "#A1A5AE" }}>Netflix drop shadow or YouTube semi-transparent box.</div>
                   </div>
                   <SegmentedControl
                     size="xs"
@@ -428,7 +428,7 @@ export const SettingsModal = ({
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
                   <div>
                     <div style={{ fontWeight: 500, fontSize: "13px", color: "#e2e8f0" }}>Screen Position</div>
-                    <div style={{ fontSize: "11px", color: "#94a3b8" }}>Display dialogue at bottom or top of player.</div>
+                    <div style={{ fontSize: "11px", color: "#A1A5AE" }}>Display dialogue at bottom or top of player.</div>
                   </div>
                   <SegmentedControl
                     size="xs"
@@ -459,7 +459,7 @@ export const SettingsModal = ({
                       <WPIconMonitor size={16} color="#d4d4d8" />
                       Video Quality
                     </div>
-                    <div style={{ fontSize: "12px", color: "#94a3b8" }}>
+                    <div style={{ fontSize: "12px", color: "#A1A5AE" }}>
                       Select playback streaming resolution (Auto adaptive or fixed HD/SD).
                     </div>
                   </div>
@@ -488,7 +488,7 @@ export const SettingsModal = ({
                       <WPIconVolumeOn size={16} color="#34d399" />
                       Audio Boost & Voice Clarity
                     </div>
-                    <div style={{ fontSize: "12px", color: "#94a3b8" }}>
+                    <div style={{ fontSize: "12px", color: "#A1A5AE" }}>
                       Amplify quiet audio and enhance spoken dialogue volume beyond 100%.
                     </div>
                   </div>
@@ -524,7 +524,7 @@ export const SettingsModal = ({
                     <div style={{ fontWeight: 600, fontSize: "14px", color: "#f0f0f5" }}>
                       Direct Bubble Dragging
                     </div>
-                    <div style={{ fontSize: "12px", color: "#94a3b8" }}>
+                    <div style={{ fontSize: "12px", color: "#A1A5AE" }}>
                       Floating video bubbles can be freely dragged anywhere over the video player without lock keys.
                     </div>
                   </div>
@@ -539,7 +539,7 @@ export const SettingsModal = ({
                     <div style={{ fontWeight: 600, fontSize: "14px", color: "#f0f0f5" }}>
                       Webcam Bubble Size
                     </div>
-                    <div style={{ fontSize: "12px", color: "#94a3b8" }}>
+                    <div style={{ fontSize: "12px", color: "#A1A5AE" }}>
                       Adjust circular video head diameter (Minimum to Maximum).
                     </div>
                   </div>
@@ -572,7 +572,7 @@ export const SettingsModal = ({
                     <div style={{ fontWeight: 600, fontSize: "14px", color: "#f0f0f5" }}>
                       Show Floating Webcams
                     </div>
-                    <div style={{ fontSize: "12px", color: "#94a3b8" }}>
+                    <div style={{ fontSize: "12px", color: "#A1A5AE" }}>
                       Display participant video bubbles floating over the video player.
                     </div>
                   </div>

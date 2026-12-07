@@ -6,7 +6,7 @@
   flex-grow: 1;
   min-height: 0;
   position: relative;
-  background-color: #09090B;
+  background-color: #08090D;
   overflow: hidden;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.06);
@@ -56,7 +56,7 @@
 .dateSeparator {
   align-self: center;
   background: rgba(255, 255, 255, 0.04);
-  color: #71717a;
+  color: #686E79;
   font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif;
   font-size: 10.5px;
   font-weight: 600;
@@ -73,7 +73,7 @@
 .systemMessage {
   align-self: center;
   background: rgba(255, 255, 255, 0.03) !important;
-  color: #71717a !important;
+  color: #686E79 !important;
   font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif;
   font-size: 11px !important;
   font-weight: 500;
@@ -283,7 +283,7 @@
   border-radius: 50%;
   background: var(--accent-primary, #d4d4d8);
   color: #ffffff;
-  border: 1px solid var(--accent-primary, #3f3f46);
+  border: 1px solid var(--accent-primary, #292D36);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -366,7 +366,7 @@
   margin-bottom: 5px;
   font-size: 12px;
   cursor: pointer;
-  border-left: 3.5px solid var(--accent-primary, #3f3f46);
+  border-left: 3.5px solid var(--accent-primary, #292D36);
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border-glass, rgba(255, 255, 255, 0.08));
@@ -492,7 +492,7 @@
 }
 
 .reactionBadge.highlighted {
-  border-color: var(--accent-primary, #3f3f46);
+  border-color: var(--accent-primary, #292D36);
 }
 
 .reactionCounter {
@@ -503,7 +503,7 @@
 
 /* Composer Bar - Minimalist Matte Obsidian */
 .whatsappComposer {
-  background: #09090B !important;
+  background: #08090D !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)) 10px;
@@ -556,16 +556,16 @@
   position: relative;
   display: flex;
   align-items: center;
-  background: #121217 !important;
-  border: 1px solid #202026 !important;
+  background: #111318 !important;
+  border: 1px solid #292D36 !important;
   border-radius: 8px !important;
   box-shadow: none !important;
   transition: border-color 0.18s ease;
 }
 
 .composerInputWrapper:focus-within {
-  background: #121217 !important;
-  border-color: #3f3f46 !important;
+  background: #111318 !important;
+  border-color: #292D36 !important;
   box-shadow: none !important;
 }
 
@@ -603,7 +603,7 @@
   cursor: pointer;
   transition: all 0.18s ease;
   flex-shrink: 0;
-  background: #27272a !important;
+  background: #242832 !important;
   color: #ffffff !important;
   box-shadow: none !important;
 }
@@ -636,7 +636,7 @@
   background: var(--bg-glass, rgba(255, 255, 255, 0.06));
   backdrop-filter: blur(var(--glass-blur-sm, 8px));
   -webkit-backdrop-filter: blur(var(--glass-blur-sm, 8px));
-  border-left: 3.5px solid var(--accent-primary, #3f3f46);
+  border-left: 3.5px solid var(--accent-primary, #292D36);
   padding: 7px 12px;
   display: flex;
   align-items: center;
@@ -724,7 +724,7 @@
   color: #ffffff;
   background: var(--accent-primary, #d4d4d8);
   transform: translateY(-2px);
-  box-shadow: 0 0 15px rgba(255, 255, 255, 0.23);
+  box-shadow: none;
 }
 
 /* Tooltip for reactions */
@@ -944,8 +944,8 @@
   max-height: min(360px, 55vh);
   display: flex;
   flex-direction: column;
-  background: #121217;
-  border: 1px solid #27272A;
+  background: #111318;
+  border: 1px solid #242832;
   border-radius: 14px;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.78);
   z-index: 1000;
@@ -958,8 +958,8 @@
   flex-direction: column;
   gap: 8px;
   padding: 10px 10px 8px 10px;
-  border-bottom: 1px solid #202026;
-  background: #09090B;
+  border-bottom: 1px solid #292D36;
+  background: #08090D;
 }
 
 .stickerTabs {
@@ -994,7 +994,7 @@
 }
 
 .stickerTabActive {
-  background: #27272A;
+  background: #242832;
   border-color: rgba(255, 255, 255, 0.1);
   color: #FAFAFA;
 }
@@ -1005,19 +1005,19 @@
   height: 32px;
   padding: 0 10px;
   border-radius: 8px;
-  background: #121217;
-  border: 1px solid #27272A;
+  background: #111318;
+  border: 1px solid #242832;
   color: #FAFAFA;
   font-size: 12px;
   outline: none;
 }
 
 .stickerSearchInput:focus {
-  border-color: #3f3f46;
+  border-color: #292D36;
 }
 
 .stickerSearchInput::placeholder {
-  color: #71717a;
+  color: #686E79;
 }
 
 .stickerGrid {
@@ -1078,7 +1078,7 @@
   justify-content: center;
   text-align: center;
   padding: 24px 12px;
-  color: #71717a;
+  color: #686E79;
   font-size: 12px;
 }
 
@@ -1103,7 +1103,7 @@
   object-fit: contain;
   display: block;
   user-select: none;
-  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45));
+  filter: none);
   animation: stickerPopIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 

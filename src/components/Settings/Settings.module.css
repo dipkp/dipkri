@@ -11,7 +11,7 @@
   text-transform: uppercase;
   margin-top: 18px;
   margin-bottom: 12px;
-  background: #27272a;
+  background: #242832;
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
@@ -37,16 +37,16 @@
 }
 
 .settingsModal :global(.mantine-Modal-content) {
-  background: #121217 !important;
-  border: 1px solid #202026 !important;
+  background: #111318 !important;
+  border: 1px solid #292D36 !important;
   border-radius: var(--radius-xl, 16px) !important;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7) !important;
   overflow: hidden;
 }
 
 .settingsModal :global(.mantine-Modal-header) {
-  background: #121217 !important;
-  border-bottom: 1px solid #202026 !important;
+  background: #111318 !important;
+  border-bottom: 1px solid #292D36 !important;
   padding: 16px 20px !important;
 }
 
@@ -94,9 +94,9 @@
 }
 
 .settingsModal :global(.mantine-Switch-input:checked + .mantine-Switch-track) {
-  background: #27272a !important;
+  background: #242832 !important;
   border-color: rgba(165, 180, 252, 0.5) !important;
-  box-shadow: 0 0 12px rgba(255, 255, 255, 0.23) !important;
+  box-shadow: none;
 }
 
 .settingsModal :global(.mantine-Switch-thumb) {
@@ -113,7 +113,7 @@
 }
 
 .settingsModal :global(.mantine-Switch-description) {
-  color: var(--text-muted, #94a3b8) !important;
+  color: var(--text-muted, #A1A5AE) !important;
   font-size: 12px !important;
   line-height: 1.4 !important;
 }
@@ -148,7 +148,7 @@
 .inputField:focus,
 .settingsModal :global(.mantine-TextInput-input:focus),
 .settingsModal :global(.mantine-Input-input:focus) {
-  border-color: var(--accent-primary, #3f3f46) !important;
+  border-color: var(--accent-primary, #292D36) !important;
   background: rgba(255, 255, 255, 0.07) !important;
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.11), 0 0 16px rgba(255, 255, 255, 0.07) !important;
   outline: none !important;
@@ -169,14 +169,14 @@
 
 .settingsModal :global(.mantine-TextInput-description),
 .settingsModal :global(.mantine-InputWrapper-description) {
-  color: var(--text-muted, #94a3b8) !important;
+  color: var(--text-muted, #A1A5AE) !important;
   font-size: 12px !important;
   margin-bottom: 8px !important;
   line-height: 1.4 !important;
 }
 
 .settingsModal :global(.mantine-TextInput-section) {
-  color: var(--text-muted, #94a3b8) !important;
+  color: var(--text-muted, #A1A5AE) !important;
 }
 
 /* Dividers & Alerts */
@@ -207,7 +207,7 @@
 }
 
 .settingsModal :global(.mantine-Modal-body .mantine-Button-root:not([disabled])) {
-  background: #27272a !important;
+  background: #242832 !important;
   border: 1px solid rgba(255, 255, 255, 0.15) !important;
   box-shadow: 0 4px 14px rgba(255, 255, 255, 0.16) !important;
 }
@@ -283,7 +283,7 @@
 
 .settingDesc {
   font-size: 12px;
-  color: #94a3b8;
+  color: #A1A5AE;
   line-height: 1.4;
 }
 

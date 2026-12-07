@@ -10,8 +10,8 @@
   max-height: min(480px, calc(100vh - 120px));
   display: flex;
   flex-direction: column;
-  background: #121217;
-  border: 1px solid #202026;
+  background: #111318;
+  border: 1px solid #292D36;
   border-radius: 16px;
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.7);
   color: #f1f5f9;
@@ -156,7 +156,7 @@
 
 .rowValue {
   font-size: 13.5px;
-  color: #94a3b8;
+  color: #A1A5AE;
   font-weight: 400;
   white-space: nowrap !important;
   overflow: hidden !important;
@@ -186,7 +186,7 @@
 .sliderValueText {
   font-size: 12px;
   font-weight: 600;
-  color: #94a3b8;
+  color: #A1A5AE;
   min-width: 38px;
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -214,7 +214,7 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: #27272a;
+  background: #242832;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.45);
   cursor: pointer;
   transition: transform 0.12s ease;
@@ -229,7 +229,7 @@
   height: 14px;
   border-radius: 50%;
   border: none;
-  background: #27272a;
+  background: #242832;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.45);
   cursor: pointer;
 }
@@ -301,7 +301,7 @@
 
 .switchStatusText {
   font-size: 13px;
-  color: #94a3b8;
+  color: #A1A5AE;
   font-weight: 500;
 }
 
@@ -320,7 +320,7 @@
 }
 
 .iosSwitchActive {
-  background: #27272a !important;
+  background: #242832 !important;
   box-shadow: none;
 }
 
@@ -367,7 +367,7 @@
 }
 
 .searchInput:focus {
-  border-color: #3f3f46;
+  border-color: #292D36;
 }
 
 .searchBtn {
@@ -394,7 +394,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.6px;
-  color: #94a3b8;
+  color: #A1A5AE;
 }
 
 .statsCard {
@@ -416,7 +416,7 @@
 }
 
 .statsLabel {
-  color: #94a3b8;
+  color: #A1A5AE;
 }
 
 .statsValue {
@@ -438,7 +438,7 @@
 .subFormatBadge {
   font-size: 10px;
   font-weight: 600;
-  color: #94a3b8;
+  color: #A1A5AE;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.1);
   padding: 1px 5px;
@@ -484,7 +484,7 @@
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.08);
   border: none;
-  color: #94a3b8;
+  color: #A1A5AE;
   font-size: 13px;
   cursor: pointer;
   transition: all 0.15s ease;

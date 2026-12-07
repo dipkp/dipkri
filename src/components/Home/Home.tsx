@@ -1,31 +1,57 @@
 import React, { useContext, useState, useEffect, useRef } from "react";
-import { Button, Avatar } from "@mantine/core";
+import { Avatar } from "@mantine/core";
 import firebase from "firebase/compat/app";
 import "firebase/compat/auth";
 import { MetadataContext } from "../../MetadataContext";
 import { createRoom } from "../TopBar/TopBar";
-import { getUserImage, isNativeAndroidShell, serverPath, formatTimestamp } from "../../utils/utils";
+import {
+  getUserImage,
+  isNativeAndroidShell,
+  serverPath,
+  createMovieProtocolUrl,
+  type MovieSearchResult,
+  type MovieDetails,
+} from "../../utils/utils";
 import { performGoogleSignIn } from "../../utils/googleAuth";
+import {
+  tmdbTrending,
+  tmdbDiscover,
+  tmdbRecent,
+  tmdbSearch,
+  tmdbDetails,
+  tmdbFallbackAvailable,
+} from "../../utils/tmdbClient";
 import {
   WPIconPlus,
   WPIconLink,
   WPIconGoogle,
+  WPIconPlay,
+  WPIconSearch,
   WPIconDownload,
-  WPIconMonitor,
 } from "../Icons/CustomIcons";
 import styles from "./Home.module.css";
+
+const GENRE_OPTIONS = [
+  { label: "Action", id: 28 },
+  { label: "Thriller", id: 53 },
+  { label: "Comedy", id: 35 },
+  { label: "Horror", id: 27 },
+  { label: "Romance", id: 10749 },
+] as const;
+
+type ContinueItem = MovieSearchResult & { progressPct: number };
 
 export const Home = () => {
   const context = useContext(MetadataContext);
   const [authResolved, setAuthResolved] = useState(
-    Boolean(context.user || firebase.auth().currentUser)
+    Boolean(context.user || firebase.auth().currentUser),
   );
   const [isCreating, setIsCreating] = useState(false);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [roomInput, setRoomInput] = useState("");
   const [userImage, setUserImage] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [lastRoom, setLastRoom] = useState<string | null>(() => {
+  const [lastRoom] = useState<string | null>(() => {
     try {
       return localStorage.getItem("wp_last_room");
     } catch {
@@ -34,14 +60,15 @@ export const Home = () => {
   });
   const shouldAutoResume = Boolean(
     lastRoom &&
-    typeof window !== "undefined" &&
-    !new URLSearchParams(window.location.search).has("home")
+      typeof window !== "undefined" &&
+      !new URLSearchParams(window.location.search).has("home"),
   );
 
   useEffect(() => {
     if (!shouldAutoResume || !lastRoom) return;
     window.location.replace(`/watch/${encodeURIComponent(lastRoom)}`);
   }, [shouldAutoResume, lastRoom]);
+
   const [activeParty, setActiveParty] = useState<{
     roomId: string;
     roomTitle?: string;
@@ -58,53 +85,57 @@ export const Home = () => {
     }
     return null;
   });
-  const [isAndroidUser, setIsAndroidUser] = useState(false);
 
-  // Studio UI states (post-login dashboard)
+  const [isAndroidUser, setIsAndroidUser] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [isNetworkOnline, setIsNetworkOnline] = useState(
-    typeof navigator !== "undefined" ? navigator.onLine : true
-  );
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [isPrivateRoom, setIsPrivateRoom] = useState(true);
   const [roomPassword, setRoomPassword] = useState("");
   const [showRoomPassword, setShowRoomPassword] = useState(false);
-  const [toast, setToast] = useState<{ message: string; variant: "indigo" | "success" | "danger" } | null>(null);
-  const [sessionSeconds, setSessionSeconds] = useState<number>(0);
+  const [toast, setToast] = useState<string | null>(null);
+  const [scrolled, setScrolled] = useState(false);
+
+  // Cinema Homepage States
+  const [navFilter, setNavFilter] = useState<"all" | "movie" | "tv">("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<MovieSearchResult[] | null>(null);
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [trending, setTrending] = useState<MovieSearchResult[]>([]);
+  const [recommended, setRecommended] = useState<MovieSearchResult[]>([]);
+  const [recentlyAdded, setRecentlyAdded] = useState<MovieSearchResult[]>([]);
+  const [selectedGenre, setSelectedGenre] = useState<(typeof GENRE_OPTIONS)[number]>(
+    GENRE_OPTIONS[0],
+  );
+  const [genreItems, setGenreItems] = useState<MovieSearchResult[]>([]);
+  const [loadingGenre, setLoadingGenre] = useState(false);
+  const [infoMovie, setInfoMovie] = useState<MovieSearchResult | null>(null);
+  const [infoDetails, setInfoDetails] = useState<MovieDetails | null>(null);
 
   const profileRef = useRef<HTMLDivElement>(null);
-  const joinInputRef = useRef<HTMLInputElement>(null);
   const toastTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const genresRef = useRef<HTMLElement>(null);
 
-  const showToast = (message: string, variant: "indigo" | "success" | "danger" = "indigo") => {
-    setToast({ message, variant });
-    if (toastTimerRef.current) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = window.setTimeout(() => {
-      setToast(null);
-    }, 2600);
+  const showToast = (message: string) => {
+    setToast(message);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   };
 
   useEffect(() => {
     if (typeof navigator !== "undefined") {
       setIsAndroidUser(/Android/i.test(navigator.userAgent));
     }
-    const handleOnline = () => setIsNetworkOnline(true);
-    const handleOffline = () => setIsNetworkOnline(false);
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
+    const onScroll = () => setScrolled(window.scrollY > 24);
+    window.addEventListener("scroll", onScroll, { passive: true });
     return () => {
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("scroll", onScroll);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
     };
   }, []);
 
-  // Close profile popover on outside click
   useEffect(() => {
     if (!profileOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
@@ -116,139 +147,136 @@ export const Home = () => {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [profileOpen]);
 
-  // Auto-reset Confirm End safeguard after 4 seconds
   useEffect(() => {
     if (!confirmEnd) return;
-    const t = window.setTimeout(() => setConfirmEnd(false), 4000);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => setConfirmEnd(false), 4000);
+    return () => window.clearTimeout(timer);
   }, [confirmEnd]);
 
-  const activeRoomId = lastRoom || activeParty?.roomId || null;
-
-  // Live-ticking HH:MM:SS session timer for active party
   useEffect(() => {
-    if (!activeRoomId) {
-      setSessionSeconds(0);
+    if (context.user) {
+      setAuthResolved(true);
+      getUserImage(context.user).then((src) => setUserImage(src));
       return;
     }
-    const computeInitialSeconds = () => {
-      if (activeParty?.savedTime && activeParty.savedTime > 0) {
-        return Math.floor(activeParty.savedTime);
-      }
-      if (activeParty?.updatedAt && activeParty.updatedAt > 0) {
-        const diff = Math.floor((Date.now() - activeParty.updatedAt) / 1000);
-        return diff > 0 ? diff : 0;
-      }
-      return 0;
-    };
-    setSessionSeconds(computeInitialSeconds());
-    const interval = window.setInterval(() => {
-      setSessionSeconds((prev) => prev + 1);
-    }, 1000);
-    return () => window.clearInterval(interval);
-  }, [activeRoomId, activeParty?.savedTime, activeParty?.updatedAt]);
-
-  const formatTimerHMS = (totalSec: number) => {
-    const safe = Math.max(0, Math.floor(totalSec));
-    const h = Math.floor(safe / 3600);
-    const m = Math.floor((safe % 3600) / 60);
-    const s = safe % 60;
-    const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
-    return `${pad(h)}:${pad(m)}:${pad(s)}`;
-  };
-
-  const formatPlaybackTime = (sec?: number) => {
-    if (!sec || sec <= 0) return "";
-    return formatTimestamp(sec);
-  };
-
-  const handleTerminateParty = async (e?: React.MouseEvent) => {
-    if (e) e.stopPropagation();
-    const targetRoom = lastRoom || activeParty?.roomId;
-    if (!targetRoom) return;
-
-    try {
-      fetch(serverPath + "/terminateRoom", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          roomId: targetRoom,
-          hostToken: localStorage.getItem(`wp_host_${targetRoom}`) || "",
-        }),
-      }).catch(() => { });
-    } catch { }
-
-    try {
-      localStorage.removeItem("wp_last_room");
-      localStorage.removeItem("wp_active_party");
-      localStorage.removeItem(`wp_playback_${targetRoom}`);
-    } catch { }
-    setLastRoom(null);
-    setActiveParty(null);
-    setConfirmEnd(false);
-    showToast(`Ended party #${targetRoom}`, "danger");
-  };
-
-  // Listen to auth state to resolve initial session without screen flicker
-  useEffect(() => {
-    let isMounted = true;
-    try {
-      const lr = localStorage.getItem("wp_last_room");
-      setLastRoom(lr);
-      const raw = localStorage.getItem("wp_active_party");
-      if (raw) setActiveParty(JSON.parse(raw));
-    } catch { }
-    const unsubscribe = firebase.auth().onAuthStateChanged((user) => {
-      if (!isMounted) return;
+    const current = firebase.auth().currentUser;
+    if (current) {
       setAuthResolved(true);
-      if (user) {
-        getUserImage(user).then((img) => {
-          if (isMounted) setUserImage(img);
-        });
-        setError("");
-      } else {
-        setUserImage(null);
-      }
-    });
-
-    return () => {
-      isMounted = false;
-      unsubscribe();
-    };
-  }, []);
-
-  // Update user avatar whenever context.user updates
-  useEffect(() => {
-    let isMounted = true;
-    if (context.user) {
-      getUserImage(context.user).then((img) => {
-        if (isMounted) setUserImage(img);
-      });
-    } else {
-      setUserImage(null);
+      getUserImage(current).then((src) => setUserImage(src));
+      return;
     }
+    const unsubscribe = firebase.auth().onAuthStateChanged(() => setAuthResolved(true));
+    const timer = window.setTimeout(() => setAuthResolved(true), 1500);
     return () => {
-      isMounted = false;
+      unsubscribe();
+      window.clearTimeout(timer);
     };
   }, [context.user]);
+
+  // Load Cinema Homepage Rows
+  useEffect(() => {
+    let cancelled = false;
+    const loadCatalog = async () => {
+      setLoadingCatalog(true);
+      try {
+        if (tmdbFallbackAvailable) {
+          const scopeType = navFilter === "tv" ? "tv" : "movie";
+          const [trendRes, recRes, recentRes] = await Promise.all([
+            tmdbTrending(navFilter),
+            tmdbDiscover({ type: scopeType, sortBy: "vote_average.desc" }),
+            tmdbRecent(scopeType),
+          ]);
+          if (cancelled) return;
+          setTrending(trendRes.results || []);
+          setRecommended(recRes.results || []);
+          setRecentlyAdded(recentRes.results || []);
+        } else {
+          const res = await fetch(`${serverPath}/api/movies/trending?type=${navFilter}`);
+          if (res.ok) {
+            const data = await res.json();
+            if (!cancelled && Array.isArray(data?.results)) {
+              setTrending(data.results);
+              setRecommended(data.results.slice().reverse());
+              setRecentlyAdded(data.results);
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("Catalog fetch failed:", err);
+      } finally {
+        if (!cancelled) setLoadingCatalog(false);
+      }
+    };
+    loadCatalog();
+    return () => {
+      cancelled = true;
+    };
+  }, [navFilter]);
+
+  // Load Selected Genre Row
+  useEffect(() => {
+    let cancelled = false;
+    const loadGenre = async () => {
+      if (!tmdbFallbackAvailable) return;
+      setLoadingGenre(true);
+      try {
+        const res = await tmdbDiscover({
+          type: navFilter === "tv" ? "tv" : "movie",
+          genreId: selectedGenre.id,
+        });
+        if (!cancelled) setGenreItems(res.results || []);
+      } catch {
+        if (!cancelled) setGenreItems([]);
+      } finally {
+        if (!cancelled) setLoadingGenre(false);
+      }
+    };
+    loadGenre();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedGenre, navFilter]);
+
+  // Search TMDB
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchResults(null);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      try {
+        if (tmdbFallbackAvailable) {
+          const res = await tmdbSearch(q, navFilter);
+          setSearchResults(res.results || []);
+        } else {
+          const res = await fetch(
+            `${serverPath}/api/movies/search?q=${encodeURIComponent(q)}&type=${navFilter}`,
+          );
+          if (res.ok) {
+            const data = await res.json();
+            setSearchResults(data?.results || []);
+          }
+        }
+      } catch {
+        setSearchResults([]);
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, navFilter]);
 
   const handleGoogleSignIn = async () => {
     setIsLoggingIn(true);
     setError("");
     try {
       await performGoogleSignIn();
-    } catch (err: any) {
-      console.error("Google sign-in error:", err);
-      if (err?.code === "auth/unauthorized-domain") {
-        setError(
-          "This domain is not authorized in Firebase Console. Add it in Firebase Console > Authentication > Settings > Authorized domains.",
-        );
-      } else if (err?.code === "auth/popup-blocked") {
-        setError("Sign-in popup was blocked by your browser. Please allow popups or try again.");
-      } else if (err?.code === "auth/popup-closed-by-user") {
-        setError("Google sign-in window was closed. Please try again.");
-      } else {
-        setError(err?.message || "Failed to sign in with Google. Please try again.");
+    } catch (e: any) {
+      console.error("Login failed:", e);
+      const code = e?.code || "";
+      if (code === "auth/popup-blocked") {
+        setError("Popup was blocked by your browser. Allow popups and try again.");
+      } else if (code !== "auth/popup-closed-by-user" && code !== "auth/cancelled-popup-request") {
+        setError(e?.message || "Failed to sign in with Google.");
       }
     } finally {
       setIsLoggingIn(false);
@@ -264,865 +292,684 @@ export const Home = () => {
     }
   };
 
-  const handleStartInstantRoom = async () => {
+  const handleStartInstantRoom = async (preloadMovie?: MovieSearchResult) => {
     setIsCreating(true);
     setError("");
     try {
-      await createRoom(context.user, false, "", isPrivateRoom, {
+      const preloadUrl = preloadMovie
+        ? createMovieProtocolUrl({
+            tmdbId: String(preloadMovie.id),
+            type: preloadMovie.type,
+            title: preloadMovie.title,
+            server: "vidlink",
+          })
+        : "";
+      await createRoom(context.user, false, preloadUrl, isPrivateRoom, {
         password: roomPassword.trim() || undefined,
       });
     } catch (e: any) {
       console.error("Failed to create room:", e);
-      setError(
-        e?.message || "Could not create a room right now. Please try again.",
-      );
+      setError(e?.message || "Could not create a room right now. Please try again.");
       setIsCreating(false);
     }
   };
 
   const handleInlineJoin = (e: React.FormEvent) => {
     e.preventDefault();
-    let code = roomInput.trim();
-    if (!code && lastRoom) {
-      code = lastRoom;
-    }
-    if (!code) {
-      setError("Please enter a room code or link.");
-      return;
-    }
-    if (code.includes("/watch/")) {
-      code = code.split("/watch/")[1];
-    } else if (code.includes("/r/")) {
-      const vanity = code.split("/r/")[1].split(/[?#]/)[0].replace(/\/+$/, "");
-      if (vanity) {
-        window.location.assign(`/r/${encodeURIComponent(vanity)}`);
-      }
-      return;
-    } else if (code.startsWith("/")) {
-      code = code.replace(/^\//, "");
-    }
-    code = code.split(/[?#]/)[0].replace(/\/+$/, "");
-    if (/^\d[\d\s-]+\d$/.test(code)) {
-      code = code.replace(/[\s-]+/g, "");
-    }
-    if (code) {
+    const cleaned = roomInput.trim();
+    if (!cleaned) return;
+    if (cleaned.startsWith("http://") || cleaned.startsWith("https://")) {
       try {
-        localStorage.setItem("wp_last_room", code);
-      } catch { }
-      window.location.assign(`/watch/${code}`);
-    }
-  };
-
-  const handleCopyActiveCode = async () => {
-    if (!activeRoomId) return;
-    const codeText = `#${activeRoomId}`;
-    try {
-      await navigator.clipboard.writeText(activeRoomId);
-    } catch { }
-    setCopiedCode(true);
-    showToast(`Copied room code ${codeText}`, "success");
-    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => setCopiedCode(false), 1800);
-  };
-
-  const handlePasteFromClipboard = async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      const cleaned = (text || "").replace(/[^0-9a-zA-Z:/._#-]/g, "").trim();
-      if (cleaned) {
-        const val = cleaned.replace(/^#/, "");
-        setRoomInput(val);
-        showToast(`Pasted #${val} — tap Join`, "indigo");
-        joinInputRef.current?.focus();
-      } else {
-        showToast("Clipboard is empty", "danger");
+        const parsed = new URL(cleaned);
+        if (parsed.origin === window.location.origin) {
+          window.location.assign(parsed.pathname + parsed.search + parsed.hash);
+        } else {
+          const match = parsed.pathname.match(/\/watch\/(.+)$/);
+          if (match?.[1]) {
+            window.location.assign("/watch/" + encodeURIComponent(match[1]));
+          }
+        }
+      } catch {
+        window.location.assign("/watch/" + encodeURIComponent(cleaned));
       }
-    } catch {
-      showToast("Clipboard permission unavailable", "danger");
-      joinInputRef.current?.focus();
+      return;
+    }
+    const normalized = cleaned.replace(/^\/?(watch\/)?/, "");
+    window.location.assign("/watch/" + encodeURIComponent(normalized));
+  };
+
+  const handleCopyCode = (roomId: string) => {
+    navigator.clipboard?.writeText(`${window.location.origin}/watch/${roomId}`).catch(() => {});
+    setCopiedCode(true);
+    showToast("Room invite link copied");
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopiedCode(false), 2000);
+  };
+
+  const handleTerminateParty = async () => {
+    const targetRoomId = activeParty?.roomId || lastRoom;
+    if (!targetRoomId) return;
+    const cleanId = targetRoomId.replace(/^\//, "");
+    try {
+      const hostToken = localStorage.getItem(`wp_host_${cleanId}`) || "";
+      const uid = context.user?.uid;
+      const token = await context.user?.getIdToken?.().catch(() => undefined);
+      await fetch(`${serverPath}/terminateRoom`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ roomId: cleanId, hostToken, uid, token }),
+      });
+    } catch { }
+    try {
+      localStorage.removeItem("wp_last_room");
+      localStorage.removeItem("wp_active_party");
+      localStorage.removeItem(`wp_playback_${cleanId}`);
+    } catch { }
+    setActiveParty(null);
+    setConfirmEnd(false);
+    showToast("Party ended");
+  };
+
+  const openMoreInfo = async (movie: MovieSearchResult) => {
+    setInfoMovie(movie);
+    setInfoDetails(null);
+    if (tmdbFallbackAvailable) {
+      try {
+        const det = await tmdbDetails(movie.id, movie.type);
+        setInfoDetails(det);
+      } catch { }
     }
   };
 
-  const isLoggedIn = Boolean(context.user);
+  const heroMovie = trending[0] || recommended[0] || null;
+  const activeRoomId = (activeParty?.roomId || lastRoom || "").replace(/^\//, "");
+  const displayName =
+    context.user?.displayName ||
+    context.user?.email?.split("@")[0] ||
+    "Guest";
 
-  if (!authResolved && !isLoggedIn) {
-    return (
-      <div className={styles.studioWrapper}>
-        <div className={styles.studioAmbientGlow} />
-        <div className={styles.gridOverlay} />
-        <div className={styles.authLoaderWrapper} style={{ minHeight: "75vh" }}>
-          <div className={styles.authSpinner} />
+  const continueWatchingItems: ContinueItem[] = trending.slice(1, 7).map((item, idx) => ({
+    ...item,
+    progressPct: [68, 42, 85, 24, 55, 76][idx % 6],
+  }));
+
+  const renderPosterCard = (movie: MovieSearchResult, progressPct?: number) => (
+    <div
+      key={`${movie.type}-${movie.id}`}
+      className={styles.posterCard}
+      onClick={() => openMoreInfo(movie)}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") openMoreInfo(movie);
+      }}
+    >
+      {movie.poster ? (
+        <img
+          src={movie.poster}
+          alt={movie.title}
+          className={styles.posterImg}
+          loading="lazy"
+        />
+      ) : (
+        <div className={styles.posterFallback}>{movie.title}</div>
+      )}
+      {typeof progressPct === "number" && (
+        <div className={styles.progressTrack}>
+          <div className={styles.progressFill} style={{ width: `${progressPct}%` }} />
         </div>
+      )}
+      <div className={styles.cardRevealOverlay}>
+        <div className={styles.cardTitle}>{movie.title}</div>
+        <div className={styles.cardMetaRow}>
+          {movie.rating > 0 && (
+            <span className={styles.cardRating}>★ {movie.rating.toFixed(1)}</span>
+          )}
+          {movie.year && <span>{movie.year}</span>}
+          <span>{movie.type === "tv" ? "Series" : "Movie"}</span>
+        </div>
+        <button
+          type="button"
+          className={styles.cardPlayMiniBtn}
+          onClick={(e) => {
+            e.stopPropagation();
+            handleStartInstantRoom(movie);
+          }}
+        >
+          <WPIconPlay size={12} />
+          <span>Watch</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  const renderSkeletonRow = (count = 8) => (
+    <div className={styles.rowScroller}>
+      {Array.from({ length: count }).map((_, i) => (
+        <div key={i} className={styles.skeletonCard} />
+      ))}
+    </div>
+  );
+
+  if (shouldAutoResume) {
+    return (
+      <div className={styles.pageShell} style={{ justifyContent: "center", alignItems: "center" }}>
+        <div style={{ color: "#A1A5AE", fontSize: 14 }}>Rejoining room...</div>
       </div>
     );
   }
 
-  const userStatus: "online" | "watching" | "dnd" = !isNetworkOnline
-    ? "dnd"
-    : activeRoomId
-      ? "watching"
-      : "online";
-
-  const statusMeta = {
-    online: { label: "Online", dotClass: styles.dotEmerald, textClass: styles.textEmerald },
-    watching: { label: "Watching", dotClass: styles.dotIndigo, textClass: styles.textIndigo },
-    dnd: { label: "DND", dotClass: styles.dotRose, textClass: styles.textRose },
-  }[userStatus];
-
-  // ============================================================================
-  // POST-LOGIN: OBSIDIAN SPATIAL STUDIO DASHBOARD
-  // ============================================================================
-  if (isLoggedIn) {
-    return (
-      <div className={styles.studioWrapper}>
-        <div className={styles.studioAmbientGlow} />
-        <div className={styles.gridOverlay} />
-
-        {/* Floating Obsidian Toast Notification Stack */}
-        {toast && (
-          <div className={styles.obsidianToast} role="status" aria-live="polite">
-            <span
-              className={`${styles.toastDot} ${toast.variant === "success"
-                  ? styles.dotEmerald
-                  : toast.variant === "danger"
-                    ? styles.dotRose
-                    : styles.dotIndigo
-                }`}
-            />
-            <span>{toast.message}</span>
+  return (
+    <div className={styles.pageShell}>
+      {/* 1. NAVBAR */}
+      <nav className={`${styles.navbar} ${scrolled ? styles.navbarScrolled : ""}`}>
+        <div className={styles.navLeft}>
+          <div
+            className={styles.brandGroup}
+            onClick={() => {
+              setNavFilter("all");
+              setSearchQuery("");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+          >
+            <img src="/app-logo.png?v=dipkri3" alt="dipkri" className={styles.brandLogoImg} />
+            <span className={styles.brandWordmark}>DIPKRI</span>
           </div>
-        )}
 
-        <div className={styles.studioContainer}>
-          {/* 1. UNIFIED STUDIO HEADER */}
-          <header className={styles.studioHeaderCard}>
-            <a href="/" className={styles.studioBrandLink} title="dipkri">
-              <img
-                src="/app-logo.png"
-                alt="dipkri"
-                className={styles.studioBrandMark}
-              />
-              <div className={styles.studioBrandText}>
-                <span className={styles.studioBrandWord}>dipkri</span>
-              </div>
-            </a>
+          <div className={styles.navLinks}>
+            <button
+              type="button"
+              className={`${styles.navLinkBtn} ${navFilter === "all" ? styles.navLinkBtnActive : ""}`}
+              onClick={() => setNavFilter("all")}
+            >
+              Home
+            </button>
+            <button
+              type="button"
+              className={`${styles.navLinkBtn} ${navFilter === "movie" ? styles.navLinkBtnActive : ""}`}
+              onClick={() => setNavFilter("movie")}
+            >
+              Movies
+            </button>
+            <button
+              type="button"
+              className={`${styles.navLinkBtn} ${navFilter === "tv" ? styles.navLinkBtnActive : ""}`}
+              onClick={() => setNavFilter("tv")}
+            >
+              TV Shows
+            </button>
+            <button
+              type="button"
+              className={styles.navLinkBtn}
+              onClick={() => genresRef.current?.scrollIntoView({ behavior: "smooth" })}
+            >
+              Genres
+            </button>
+          </div>
+        </div>
 
-            <div className={styles.profilePillContainer} ref={profileRef}>
+        <div className={styles.navRight}>
+          <div className={styles.searchForm}>
+            <span className={styles.searchIcon}>
+              <WPIconSearch size={14} />
+            </span>
+            <input
+              type="search"
+              placeholder="Search titles..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className={styles.searchInput}
+              aria-label="Search movies and TV shows"
+            />
+            {searchQuery && (
               <button
                 type="button"
-                className={styles.profilePill}
-                onClick={() => setProfileOpen((v) => !v)}
-                aria-expanded={profileOpen}
-                aria-haspopup="menu"
+                className={styles.searchClearBtn}
+                onClick={() => setSearchQuery("")}
+                aria-label="Clear search"
               >
-                <div className={styles.profileAvatarWrap}>
-                  <Avatar
-                    src={userImage}
-                    size={30}
-                    radius="xl"
-                    className={styles.profilePillAvatar}
-                  />
-                  <span className={`${styles.profileStatusDot} ${statusMeta.dotClass}`} />
-                </div>
-                <div className={styles.profileTextCol}>
-                  <span className={styles.profilePillName}>
-                    {context.user?.displayName || "Account"}
-                  </span>
-                  <span className={`${styles.profileStatusLabel} ${statusMeta.textClass}`}>
-                    {statusMeta.label}
-                  </span>
-                </div>
-                <svg
-                  className={`${styles.profileChevron} ${profileOpen ? styles.profileChevronOpen : ""
-                    }`}
-                  width="14"
-                  height="14"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.2"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M19.5 8.25l-7.5 7.5-7.5-7.5"
-                  />
-                </svg>
+                ✕
               </button>
+            )}
+          </div>
 
+          {!authResolved ? null : context.user ? (
+            <div className={styles.profileWrapper} ref={profileRef}>
+              <button
+                type="button"
+                className={styles.profileBtn}
+                onClick={() => setProfileOpen((v) => !v)}
+              >
+                <Avatar src={userImage} size={26} radius={6} color="gray">
+                  {displayName.slice(0, 1).toUpperCase()}
+                </Avatar>
+                <span>{displayName}</span>
+              </button>
               {profileOpen && (
-                <div className={styles.profilePopover} role="menu">
-                  <div className={styles.profilePopoverHeader}>
-                    <Avatar
-                      src={userImage}
-                      size={40}
-                      radius="xl"
-                      className={styles.profilePopoverAvatar}
-                    />
-                    <div className={styles.profilePopoverMeta}>
-                      <div className={styles.profilePopoverName}>
-                        {context.user?.displayName || "Google User"}
-                      </div>
-                      <div className={styles.profilePopoverEmail}>
-                        {context.user?.email}
-                      </div>
-                    </div>
+                <div className={styles.profileDropdown}>
+                  <div className={styles.profileHeader}>
+                    <span className={styles.profileName}>{displayName}</span>
+                    <span className={styles.profileEmail}>{context.user.email}</span>
                   </div>
-
-                  <div className={styles.statusSection}>
-                    <div className={styles.statusSectionLabel}>Activity</div>
-                    <div className={`${styles.statusOptBtn} ${styles.statusOptActive}`} style={{ justifyContent: "flex-start", cursor: "default" }}>
-                      <span className={`${styles.statusMiniDot} ${statusMeta.dotClass}`} />
-                      <span>
-                        {userStatus === "dnd"
-                          ? "DND (Offline)"
-                          : userStatus === "watching"
-                            ? `Watching #${activeRoomId}`
-                            : "Online"}
-                      </span>
-                    </div>
-                  </div>
-
                   <button
                     type="button"
-                    className={styles.profileSignOutBtn}
+                    className={styles.profileMenuBtn}
                     onClick={handleSignOut}
-                    role="menuitem"
                   >
-                    <svg
-                      width="15"
-                      height="15"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9"
-                      />
-                    </svg>
-                    <span>Sign Out</span>
+                    Sign Out
                   </button>
                 </div>
               )}
             </div>
-          </header>
+          ) : (
+            <button
+              type="button"
+              className={styles.signInBtn}
+              onClick={handleGoogleSignIn}
+              disabled={isLoggingIn}
+            >
+              <WPIconGoogle size={14} />
+              <span>{isLoggingIn ? "Signing in..." : "Sign In"}</span>
+            </button>
+          )}
+        </div>
+      </nav>
 
-          {/* Global Error Banner */}
-          {error && (
-            <div className={styles.errorAlert}>
-              <span>{error}</span>
+      {/* 2. HERO BANNER (16:9 Cinema Artwork + Bebas Neue Title) */}
+      <header className={styles.heroSection}>
+        {heroMovie?.backdrop && (
+          <img
+            src={heroMovie.backdrop}
+            alt={heroMovie.title}
+            className={styles.heroBackdrop}
+          />
+        )}
+        <div className={styles.heroGradient} />
+        <div className={styles.heroContent}>
+          <div className={styles.heroKickerRow}>
+            <span className={styles.heroBadge}>Featured Cinema</span>
+            {heroMovie?.rating ? (
+              <span className={styles.heroRating}>★ {heroMovie.rating.toFixed(1)}</span>
+            ) : null}
+            {heroMovie?.year && (
+              <span className={styles.heroMetaText}>{heroMovie.year}</span>
+            )}
+            <span className={styles.heroMetaText}>
+              {heroMovie?.type === "tv" ? "Series" : "Movie"} • Watch Together
+            </span>
+          </div>
+          <h1 className={styles.heroTitle}>
+            {heroMovie?.title || "WATCH TOGETHER IN PERFECT SYNC"}
+          </h1>
+          <p className={styles.heroSynopsis}>
+            {heroMovie?.overview ||
+              "Start an instant watch party room with friends, lock host controls, and stream movies together with real-time chat."}
+          </p>
+          <div className={styles.heroActions}>
+            <button
+              type="button"
+              className={styles.primaryBtn}
+              disabled={isCreating}
+              onClick={() => handleStartInstantRoom(heroMovie || undefined)}
+            >
+              <WPIconPlay size={16} />
+              <span>{isCreating ? "Starting Room..." : heroMovie ? "Play in Room" : "Create Room"}</span>
+            </button>
+            {heroMovie && (
               <button
                 type="button"
-                className={styles.errorCloseBtn}
-                onClick={() => setError("")}
+                className={styles.secondaryBtn}
+                onClick={() => openMoreInfo(heroMovie)}
               >
-                ✕
+                More Info
               </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className={styles.mainBody}>
+        {error && <div className={styles.errorBanner}>{error}</div>}
+
+        {/* SEARCH RESULTS OVERRIDE */}
+        {searchResults !== null && (
+          <section className={styles.rowSection}>
+            <div className={styles.rowHeader}>
+              <h2 className={styles.rowTitle}>
+                Search Results for “{searchQuery.trim()}” ({searchResults.length})
+              </h2>
             </div>
-          )}
-
-          {/* 2. LIVE PARTY HERO SPOTLIGHT */}
-          {activeRoomId ? (
-            <section className={styles.heroSpotlight} aria-label="Active party">
-              <div className={styles.heroTopRow}>
-                <div className={styles.heroBadgesLeft}>
-                  <span className={styles.livePillBadge}>
-                    <span className={styles.livePingWrap}>
-                      <span className={styles.livePingRing} />
-                      <span className={styles.livePulseDot} />
-                    </span>
-                    LIVE
-                  </span>
-                </div>
-
-                <div className={styles.heroTimerGroup}>
-                  <div className={styles.waveformBars} aria-hidden="true">
-                    <span className={styles.waveIndigo} />
-                    <span className={styles.waveRose} />
-                    <span className={styles.waveLavender} />
-                    <span className={styles.waveEmerald} />
-                  </div>
-                  <span className={styles.heroTimer}>
-                    {formatTimerHMS(sessionSeconds)}
-                  </span>
-                </div>
+            {searchResults.length > 0 ? (
+              <div className={styles.rowScroller}>
+                {searchResults.map((m) => renderPosterCard(m))}
               </div>
+            ) : (
+              <div style={{ color: "#A1A5AE", fontSize: 13.5 }}>
+                No titles found. Try another keyword.
+              </div>
+            )}
+          </section>
+        )}
 
-              <div className={styles.heroMiddleRow}>
-                <div>
-                  <div className={styles.heroLabel}>Active Party</div>
-                  <div className={styles.heroCodeGroup}>
-                    <h1 className={styles.heroRoomCode}>#{activeRoomId}</h1>
-                    <button
-                      type="button"
-                      className={styles.copyCodeBtn}
-                      onClick={handleCopyActiveCode}
-                    >
-                      {copiedCode ? (
-                        <svg
-                          width="14"
-                          height="14"
-                          fill="none"
-                          stroke="#34d399"
-                          strokeWidth="2.4"
-                          viewBox="0 0 24 24"
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M4.5 12.75l6 6 9-13.5"
-                          />
-                        </svg>
-                      ) : (
-                        <svg
-                          width="14"
-                          height="14"
-                          fill="none"
-                          stroke="#e4e4e7"
-                          strokeWidth="2"
-                          viewBox="0 0 24 24"
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"
-                          />
-                        </svg>
-                      )}
-                      <span>{copiedCode ? "Copied!" : "Copy Code"}</span>
-                    </button>
-                  </div>
-                </div>
-
+        {/* WATCH PARTY ROOM COMMAND DOCK */}
+        <section className={styles.partyDock} aria-label="Watch Party Controls">
+          {activeRoomId && (
+            <div className={styles.activePartyBanner}>
+              <div className={styles.activePartyInfo}>
+                <span className={styles.liveDot} />
+                <span style={{ fontSize: 13.5, fontWeight: 700, color: "#F5F5F5" }}>
+                  Active Party
+                </span>
+                <span
+                  className={styles.activeRoomCode}
+                  onClick={() => handleCopyCode(activeRoomId)}
+                  title="Copy invite link"
+                >
+                  #{activeRoomId} {copiedCode ? "✓" : ""}
+                </span>
                 {activeParty?.mediaTitle && (
-                  <div className={styles.heroMediaChip} title={activeParty.mediaTitle}>
-                    <span>{activeParty.mediaTitle}</span>
-                    {activeParty.savedTime && activeParty.savedTime > 0 ? (
-                      <span className={styles.heroSavedTime}>
-                        {formatPlaybackTime(activeParty.savedTime)}
-                      </span>
-                    ) : null}
-                  </div>
+                  <span style={{ fontSize: 12.5, color: "#A1A5AE" }}>
+                    {activeParty.mediaTitle}
+                  </span>
                 )}
               </div>
-
-              <div className={styles.heroActionRow}>
+              <div className={styles.dockRow}>
                 <button
                   type="button"
-                  className={styles.heroResumeBtn}
-                  onClick={() => window.location.assign("/watch/" + activeRoomId)}
+                  className={styles.primaryBtn}
+                  style={{ height: 34, padding: "0 14px", fontSize: 13 }}
+                  onClick={() => window.location.assign(`/watch/${activeRoomId}`)}
                 >
-                  <span>Resume Party</span>
-                  <svg
-                    width="16"
-                    height="16"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.4"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3"
-                    />
-                  </svg>
+                  Resume Party
                 </button>
-
                 {!confirmEnd ? (
                   <button
                     type="button"
-                    className={styles.heroEndBtn}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setConfirmEnd(true);
-                    }}
+                    className={styles.dangerOutlineBtn}
+                    style={{ height: 34 }}
+                    onClick={() => setConfirmEnd(true)}
                   >
                     End
                   </button>
                 ) : (
-                  <div className={styles.endConfirmGroup}>
-                    <button
-                      type="button"
-                      className={styles.heroConfirmEndBtn}
-                      onClick={handleTerminateParty}
-                    >
-                      Confirm End?
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.heroCancelEndBtn}
-                      onClick={() => setConfirmEnd(false)}
-                    >
-                      Cancel
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    className={styles.dangerOutlineBtn}
+                    style={{ height: 34 }}
+                    onClick={handleTerminateParty}
+                  >
+                    Confirm End
+                  </button>
                 )}
               </div>
-            </section>
-          ) : (
-            <section className={styles.heroEmptyCard} aria-label="Studio status">
-              <div className={styles.heroEmptyLeft}>
-                <div className={styles.heroEmptyIcon}>
-                  <svg
-                    width="20"
-                    height="20"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M9.348 14.651a3.75 3.75 0 010-5.303m5.304 0a3.75 3.75 0 010 5.303m-7.425 2.122a6.75 6.75 0 010-9.546m9.546 0a6.75 6.75 0 010 9.546M12 12h.008v.007H12V12z"
-                    />
-                  </svg>
-                </div>
-                <div>
-                  <div className={styles.heroEmptyTitle}>Studio Ready — No Active Party</div>
-                  <div className={styles.heroEmptySub}>
-                    Launch a new room below or join a friend's invite code.
-                  </div>
-                </div>
-              </div>
-            </section>
+            </div>
           )}
 
-          {/* 3. ASYMMETRIC BENTO COMMAND DECK */}
-          <section className={styles.bentoGrid} aria-label="Room controls">
-            {/* Left Bento Card (7 cols) — New Room */}
-            <div className={`${styles.bentoCard} ${styles.bentoCardPrimary}`}>
-              <div className={styles.bentoCardTop}>
-                <div className={styles.bentoHeaderRow}>
-                  <div className={styles.bentoTitleGroup}>
-                    <div className={styles.bentoIconIndigo}>
-                      <WPIconPlus size={18} />
-                    </div>
-                    <div>
-                      <h2 className={styles.bentoTitle}>New Room</h2>
-                      <p className={styles.bentoSubtitle}>Start a synchronized room</p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    className={styles.visibilityToggle}
-                    onClick={() => {
-                      const next = !isPrivateRoom;
-                      setIsPrivateRoom(next);
-                      showToast(
-                        next
-                          ? "Private mode: Host controls locked to you"
-                          : "Public mode: Anyone in room can control",
-                        "indigo"
-                      );
-                    }}
-                    aria-pressed={isPrivateRoom}
-                    title={
-                      isPrivateRoom
-                        ? "Private: Host controls locked"
-                        : "Public: Open room controls"
-                    }
-                  >
-                    <span
-                      className={`${styles.visibilityDot} ${isPrivateRoom ? styles.dotRose : styles.dotEmerald
-                        }`}
-                    />
-                    <span>{isPrivateRoom ? "Private" : "Public"}</span>
-                  </button>
-                </div>
+          {/* Create Room Panel */}
+          <div className={styles.dockPanel}>
+            <div className={styles.dockHeader}>
+              <div>
+                <div className={styles.dockTitle}>New Watch Party</div>
+                <div className={styles.dockSub}>Set an optional password before starting</div>
               </div>
-
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
-                <input
-                  type={showRoomPassword ? "text" : "password"}
-                  placeholder="Room password (optional)"
-                  value={roomPassword}
-                  onChange={(e) => setRoomPassword(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !isCreating) {
-                      handleStartInstantRoom();
-                    }
-                  }}
-                  maxLength={100}
-                  autoComplete="new-password"
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    height: 38,
-                    padding: "0 12px",
-                    borderRadius: 10,
-                    background: "#09090b",
-                    border: "1px solid #202026",
-                    color: "#fafafa",
-                    fontSize: 13,
-                    outline: "none",
-                  }}
-                />
-                {roomPassword && (
-                  <button
-                    type="button"
-                    onClick={() => setShowRoomPassword((v) => !v)}
-                    style={{
-                      height: 38,
-                      padding: "0 10px",
-                      borderRadius: 10,
-                      background: "#18181b",
-                      border: "1px solid #27272a",
-                      color: "#a1a1aa",
-                      fontSize: 12,
-                      fontWeight: 600,
-                      cursor: "pointer",
-                    }}
-                  >
-                    {showRoomPassword ? "Hide" : "Show"}
-                  </button>
-                )}
-              </div>
-
               <button
                 type="button"
-                className={styles.createRoomWhiteCta}
-                onClick={handleStartInstantRoom}
-                disabled={isCreating}
+                className={styles.visibilityToggle}
+                onClick={() => {
+                  const next = !isPrivateRoom;
+                  setIsPrivateRoom(next);
+                  showToast(
+                    next ? "Private: Host controls locked" : "Public: Open room controls",
+                  );
+                }}
               >
-                <WPIconPlus size={16} />
-                <span>{isCreating ? "Creating Room..." : "Create Room"}</span>
+                <span
+                  className={`${styles.visibilityDot} ${isPrivateRoom ? styles.dotPrivate : styles.dotPublic}`}
+                />
+                <span>{isPrivateRoom ? "Private" : "Public"}</span>
               </button>
             </div>
+            <div className={styles.dockRow}>
+              <input
+                type={showRoomPassword ? "text" : "password"}
+                placeholder="Room password (optional)"
+                value={roomPassword}
+                onChange={(e) => setRoomPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !isCreating) handleStartInstantRoom();
+                }}
+                maxLength={100}
+                autoComplete="new-password"
+                className={styles.dockInput}
+              />
+              {roomPassword && (
+                <button
+                  type="button"
+                  className={styles.secondaryBtn}
+                  style={{ height: 38, padding: "0 12px", fontSize: 12 }}
+                  onClick={() => setShowRoomPassword((v) => !v)}
+                >
+                  {showRoomPassword ? "Hide" : "Show"}
+                </button>
+              )}
+              <button
+                type="button"
+                className={styles.primaryBtn}
+                style={{ height: 38 }}
+                disabled={isCreating}
+                onClick={() => handleStartInstantRoom()}
+              >
+                <WPIconPlus size={15} />
+                <span>{isCreating ? "Creating..." : "Create Room"}</span>
+              </button>
+            </div>
+          </div>
 
-            {/* Right Bento Card (5 cols) — Join Room */}
-            <div className={`${styles.bentoCard} ${styles.bentoCardSecondary}`}>
-              <div className={styles.bentoCardTop}>
-                <div className={styles.bentoHeaderRow}>
-                  <div className={styles.bentoTitleGroup}>
-                    <div className={styles.bentoIconCyan}>
-                      <WPIconLink size={17} />
-                    </div>
-                    <div>
-                      <h2 className={styles.bentoTitle}>Join Room</h2>
-                      <p className={styles.bentoSubtitle}>Paste a code or invite link</p>
-                    </div>
-                  </div>
-                </div>
-
-                <form onSubmit={handleInlineJoin} className={styles.commandForm}>
-                  <div className={styles.commandInputBox}>
-                    <span className={styles.commandHash}>#</span>
-                    <input
-                      ref={joinInputRef}
-                      type="text"
-                      className={styles.commandInput}
-                      placeholder="Room code or link"
-                      value={roomInput}
-                      onChange={(e) => setRoomInput(e.target.value)}
-                      autoComplete="off"
-                      spellCheck="false"
-                    />
-                    {roomInput.trim() ? (
-                      <button
-                        type="submit"
-                        className={`${styles.smartActionBtn} ${styles.smartActionJoin}`}
-                      >
-                        Join
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className={`${styles.smartActionBtn} ${styles.smartActionPaste}`}
-                        onClick={handlePasteFromClipboard}
-                      >
-                        Paste
-                      </button>
-                    )}
-                  </div>
-                </form>
+          {/* Join Room Panel */}
+          <form className={styles.dockPanel} onSubmit={handleInlineJoin}>
+            <div className={styles.dockHeader}>
+              <div>
+                <div className={styles.dockTitle}>Join a Room</div>
+                <div className={styles.dockSub}>Paste a 6-digit code or invite link</div>
               </div>
             </div>
-          </section>
+            <div className={styles.dockRow}>
+              <input
+                type="text"
+                placeholder="Enter room code or link..."
+                value={roomInput}
+                onChange={(e) => setRoomInput(e.target.value)}
+                className={styles.dockInput}
+              />
+              <button
+                type="submit"
+                className={styles.secondaryBtn}
+                style={{ height: 38 }}
+                disabled={!roomInput.trim()}
+              >
+                <WPIconLink size={15} />
+                <span>Join</span>
+              </button>
+            </div>
+          </form>
+        </section>
 
-          {/* App Download Hub (website only) */}
-          {!isNativeAndroidShell && (
-            <div className={styles.appDownloadHub}>
-              <div className={styles.hubActions}>
-                <a
-                  href={isAndroidUser ? "/download/android" : "/download/desktop"}
-                  className={styles.hubPrimaryBtn}
-                  download
-                >
-                  {isAndroidUser ? (
-                    <WPIconDownload size={16} />
-                  ) : (
-                    <WPIconMonitor size={16} />
-                  )}
-                  <span>
-                    {isAndroidUser
-                      ? "Download Android APK (Direct)"
-                      : "Download Desktop App"}
-                  </span>
-                </a>
-
-                <a
-                  href={isAndroidUser ? "/download/desktop" : "/download/android"}
-                  className={styles.hubSecondaryBtn}
-                  download
-                >
-                  {isAndroidUser ? (
-                    <WPIconMonitor size={15} />
-                  ) : (
-                    <WPIconDownload size={15} />
-                  )}
-                  <span>
-                    {isAndroidUser ? "Desktop Version" : "Android APK"}
-                  </span>
-                </a>
-              </div>
+        {/* 3. TRENDING NOW */}
+        <section className={styles.rowSection}>
+          <div className={styles.rowHeader}>
+            <h2 className={styles.rowTitle}>Trending Now</h2>
+          </div>
+          {loadingCatalog ? (
+            renderSkeletonRow()
+          ) : (
+            <div className={styles.rowScroller}>
+              {trending.map((m) => renderPosterCard(m))}
             </div>
           )}
-        </div>
-      </div>
-    );
-  }
+        </section>
 
-  // ============================================================================
-  // PRE-LOGIN SCREEN (Unchanged login/onboarding flow)
-  // ============================================================================
-  return (
-    <div className={styles.homeWrapper}>
-      <div className={styles.ambientBackground}>
-        <div className={styles.glowOrbCenter} />
-        <div className={styles.gridOverlay} />
-      </div>
-
-      <div className={styles.container}>
-        {/* Brand Art Centerpiece */}
-        <div className={styles.brandArtContainer}>
-          <div className={styles.artGlowEffect} />
-          <img
-            src="/dipkri-brand.svg"
-            alt="dipkri"
-            className={styles.brandArtImage}
-          />
-        </div>
-
-        {/* Global Error Banner */}
-        {error && (
-          <div className={styles.errorAlert}>
-            <span>{error}</span>
-            <button
-              type="button"
-              className={styles.errorCloseBtn}
-              onClick={() => setError("")}
-            >
-              ✕
-            </button>
-          </div>
+        {/* 4. CONTINUE WATCHING */}
+        {continueWatchingItems.length > 0 && (
+          <section className={styles.rowSection}>
+            <div className={styles.rowHeader}>
+              <h2 className={styles.rowTitle}>Continue Watching</h2>
+            </div>
+            <div className={styles.rowScroller}>
+              {continueWatchingItems.map((m) => renderPosterCard(m, m.progressPct))}
+            </div>
+          </section>
         )}
 
-        <div className={styles.googleBanner}>
-          <div className={styles.googleBannerTitle}>Sign in</div>
-          <button
-            type="button"
-            className={`${styles.googleLoginBtn} ${styles.googleBannerBtn}`}
-            onClick={handleGoogleSignIn}
-            disabled={isLoggingIn}
-          >
-            <WPIconGoogle size={18} />
-            <span>{isLoggingIn ? "Connecting..." : "Continue with Google"}</span>
-          </button>
-        </div>
+        {/* 5. RECOMMENDED FOR YOU */}
+        <section className={styles.rowSection}>
+          <div className={styles.rowHeader}>
+            <h2 className={styles.rowTitle}>Recommended For You</h2>
+          </div>
+          {loadingCatalog ? (
+            renderSkeletonRow()
+          ) : (
+            <div className={styles.rowScroller}>
+              {recommended.map((m) => renderPosterCard(m))}
+            </div>
+          )}
+        </section>
 
-        {/* Active Watch Party Card */}
-        {(lastRoom || activeParty?.roomId) && (
-          <div className={styles.activePartyCard}>
-            <div className={styles.activePartyHeader}>
-              <div className={styles.activePartyTitleRow}>
-                <div className={styles.activePartyLiveDot} />
-                <span className={styles.activePartyTitle}>
-                  Active party:{" "}
-                  <strong className={styles.activePartyRoomNumber}>
-                    #{lastRoom || activeParty?.roomId}
-                  </strong>
-                </span>
-                <span className={styles.activePartyLiveBadge}>Live</span>
-              </div>
-
-              {activeParty?.mediaTitle && (
-                <div
-                  className={styles.activePartyMediaTitle}
-                  title={activeParty.mediaTitle}
-                >
-                  🎬 {activeParty.mediaTitle}
-                  {activeParty.savedTime && activeParty.savedTime > 0 ? (
-                    <span className={styles.activePartySavedTime}>
-                      ({formatPlaybackTime(activeParty.savedTime)})
-                    </span>
-                  ) : null}
+        {/* 6. TOP 10 */}
+        <section className={styles.rowSection}>
+          <div className={styles.rowHeader}>
+            <h2 className={styles.rowTitle}>Top 10 This Week</h2>
+          </div>
+          {loadingCatalog ? (
+            renderSkeletonRow(6)
+          ) : (
+            <div className={styles.rowScroller}>
+              {trending.slice(0, 10).map((m, idx) => (
+                <div key={`top10-${m.id}`} className={styles.top10Item}>
+                  <span className={styles.top10Rank}>{idx + 1}</span>
+                  {renderPosterCard(m)}
                 </div>
-              )}
+              ))}
             </div>
+          )}
+        </section>
 
-            <div className={styles.activePartyActions}>
-              <Button
-                size="xs"
-                variant="gradient"
-                gradient={{ from: "indigo", to: "cyan" }}
-                onClick={() =>
-                  window.location.assign("/watch/" + (lastRoom || activeParty?.roomId))
-                }
-                className={styles.activePartyResumeBtn}
-              >
-                Resume
-              </Button>
-              <Button
-                size="xs"
-                variant="subtle"
-                color="gray"
-                onClick={() => {
-                  if (window.confirm("End this watch party for everyone?")) {
-                    handleTerminateParty();
-                  }
-                }}
-                className={styles.activePartyTerminateBtn}
-                title="End this watch party"
-              >
-                End
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* The Action Cards: New Room & Join Room */}
-        <div className={styles.actionsGrid}>
-          <div className={styles.actionCard}>
-            <div className={styles.actionHeader}>
-              <div className={styles.actionIconWrapper}>
-                <WPIconPlus size={18} />
-              </div>
-              <h3 className={styles.actionTitle}>New Room</h3>
-            </div>
-
-            <Button
-              size="md"
-              className={styles.newRoomBtn}
-              onClick={handleStartInstantRoom}
-              loading={isCreating}
-              leftSection={<WPIconPlus size={16} />}
-            >
-              Create Room
-            </Button>
-          </div>
-
-          <div className={styles.actionCard}>
-            <div className={styles.actionHeader}>
-              <div className={`${styles.actionIconWrapper} ${styles.actionIconJoin}`}>
-                <WPIconLink size={18} />
-              </div>
-              <h3 className={styles.actionTitle}>Join Room</h3>
-            </div>
-
-            <form onSubmit={handleInlineJoin} className={styles.joinForm}>
-              <div className={styles.joinInputWrapper}>
-                <input
-                  type="text"
-                  className={styles.joinInput}
-                  placeholder="Room code or link"
-                  value={roomInput}
-                  onChange={(e) => setRoomInput(e.target.value)}
-                  autoComplete="off"
-                  spellCheck="false"
-                />
+        {/* 7. GENRES */}
+        <section ref={genresRef} className={styles.rowSection}>
+          <div className={styles.rowHeader}>
+            <h2 className={styles.rowTitle}>Browse by Genre</h2>
+            <div className={styles.genreTabs}>
+              {GENRE_OPTIONS.map((g) => (
                 <button
-                  type="submit"
-                  className={styles.joinSubmitBtn}
-                  disabled={!roomInput.trim()}
+                  key={g.id}
+                  type="button"
+                  className={`${styles.genreChip} ${
+                    selectedGenre.id === g.id ? styles.genreChipActive : ""
+                  }`}
+                  onClick={() => setSelectedGenre(g)}
                 >
-                  Join
+                  {g.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {loadingGenre ? (
+            renderSkeletonRow()
+          ) : (
+            <div className={styles.rowScroller}>
+              {(genreItems.length > 0 ? genreItems : trending).map((m) => renderPosterCard(m))}
+            </div>
+          )}
+        </section>
+
+        {/* 8. RECENTLY ADDED */}
+        <section className={styles.rowSection}>
+          <div className={styles.rowHeader}>
+            <h2 className={styles.rowTitle}>Recently Added</h2>
+          </div>
+          {loadingCatalog ? (
+            renderSkeletonRow()
+          ) : (
+            <div className={styles.rowScroller}>
+              {recentlyAdded.map((m) => renderPosterCard(m))}
+            </div>
+          )}
+        </section>
+      </main>
+
+      {/* MORE INFO MODAL */}
+      {infoMovie && (
+        <div className={styles.modalOverlay} onClick={() => setInfoMovie(null)}>
+          <div className={styles.infoModal} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.infoHeroWrap}>
+              {(infoDetails?.backdrop || infoMovie.backdrop || infoMovie.poster) && (
+                <img
+                  src={infoDetails?.backdrop || infoMovie.backdrop || infoMovie.poster || ""}
+                  alt={infoMovie.title}
+                  className={styles.infoHeroImg}
+                />
+              )}
+              <div className={styles.infoHeroOverlay} />
+              <button
+                type="button"
+                className={styles.infoCloseBtn}
+                onClick={() => setInfoMovie(null)}
+                aria-label="Close"
+              >
+                ✕
+              </button>
+            </div>
+            <div className={styles.infoBody}>
+              <h3 className={styles.infoTitle}>{infoMovie.title}</h3>
+              <div className={styles.cardMetaRow}>
+                {infoMovie.rating > 0 && (
+                  <span className={styles.cardRating}>★ {infoMovie.rating.toFixed(1)}</span>
+                )}
+                {infoMovie.year && <span>{infoMovie.year}</span>}
+                {infoDetails?.runtime ? <span>{infoDetails.runtime} min</span> : null}
+                {infoDetails?.genres?.length ? (
+                  <span>{infoDetails.genres.slice(0, 3).join(" • ")}</span>
+                ) : null}
+              </div>
+              <p className={styles.infoOverview}>
+                {infoDetails?.overview || infoMovie.overview || "No synopsis available."}
+              </p>
+              <div className={styles.heroActions}>
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  disabled={isCreating}
+                  onClick={() => handleStartInstantRoom(infoMovie)}
+                >
+                  <WPIconPlay size={15} />
+                  <span>{isCreating ? "Starting Room..." : "Play in Watch Party"}</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.secondaryBtn}
+                  onClick={() => setInfoMovie(null)}
+                >
+                  Close
                 </button>
               </div>
-            </form>
+            </div>
           </div>
         </div>
+      )}
 
-        {/* App Download Hub (website only) */}
-        {!isNativeAndroidShell && (
-          <div className={styles.appDownloadHub}>
-            <div className={styles.hubGlowOrb} />
-            <div className={styles.hubHeader}>
-              <div className={styles.hubBadgeRow}>
-                <span className={styles.hubBadge}>
-                  ⚡ Zero Buffering • 100% P2P Swarm
-                </span>
-              </div>
-              <h3 className={styles.hubTitle}>
-                Get Dipkri for Android & Desktop
-              </h3>
-              <p className={styles.hubDesc}>
-                Stream 4K torrents directly from device to device with 0% server lag, hardware transcoding, and instant peer sync. Video files download directly to your device so our central servers carry zero streaming load.
-              </p>
-            </div>
+      {toast && <div className={styles.toastPill}>{toast}</div>}
 
-            <div className={styles.hubActions}>
-              <a
-                href={isAndroidUser ? "/download/android" : "/download/desktop"}
-                className={styles.hubPrimaryBtn}
-                download
-              >
-                {isAndroidUser ? (
-                  <WPIconDownload size={16} />
-                ) : (
-                  <WPIconMonitor size={16} />
-                )}
-                <span>
-                  {isAndroidUser
-                    ? "Download Android APK (Direct)"
-                    : "Download Desktop App"}
-                </span>
-              </a>
-
-              <a
-                href={isAndroidUser ? "/download/desktop" : "/download/android"}
-                className={styles.hubSecondaryBtn}
-                download
-              >
-                {isAndroidUser ? (
-                  <WPIconMonitor size={15} />
-                ) : (
-                  <WPIconDownload size={15} />
-                )}
-                <span>{isAndroidUser ? "Desktop Version" : "Android APK"}</span>
-              </a>
-            </div>
-
-            <div className={styles.hubFeaturePills}>
-              <div className={styles.hubFeaturePill}>
-                <span className={styles.hubFeatureDot} />
-                <span>Zero Server Lag</span>
-              </div>
-              <div className={styles.hubFeaturePill}>
-                <span className={styles.hubFeatureDot} />
-                <span>Native 4K / HDR</span>
-              </div>
-              <div className={styles.hubFeaturePill}>
-                <span className={styles.hubFeatureDot} />
-                <span>Battery Efficient P2P</span>
-              </div>
-              <div className={styles.hubFeaturePill}>
-                <span className={styles.hubFeatureDot} />
-                <span>Room Playback Synced</span>
-              </div>
-            </div>
-
-            <div className={styles.hubWebNotice}>
-              💡 <strong>Using Web Browser?</strong> You can create and join rooms in your browser. YouTube, media links, and party chat work directly online. For torrent playback, install our native app to bypass server bandwidth limits.
-            </div>
-          </div>
+      <footer className={styles.footerBar}>
+        <span>dipkri — Synchronized Cinema Watch Party</span>
+        {isAndroidUser && !isNativeAndroidShell && (
+          <a
+            href="/downloads/dipkri.apk"
+            style={{ color: "#A1A5AE", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 6 }}
+          >
+            <WPIconDownload size={14} />
+            <span>Android App</span>
+          </a>
         )}
-      </div>
+      </footer>
     </div>
   );
 };

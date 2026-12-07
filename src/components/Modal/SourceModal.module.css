@@ -70,13 +70,13 @@
 }
 
 .planCardPlus {
-  background: #121217;
+  background: #111318;
   border-color: rgba(255, 255, 255, 0.2);
   box-shadow: none;
 }
 
 .planCardPlus:hover {
-  border-color: #3f3f46;
+  border-color: #292D36;
   box-shadow: none;
 }
 
@@ -105,12 +105,12 @@
 
 .badgeFree {
   background: rgba(255, 255, 255, 0.1);
-  color: #94a3b8;
+  color: #A1A5AE;
   border: 1px solid rgba(255, 255, 255, 0.15);
 }
 
 .badgePlus {
-  background: #27272a;
+  background: #242832;
   color: #ffffff;
   box-shadow: none;
 }
@@ -137,7 +137,7 @@
 }
 
 .featureLabel {
-  color: var(--text-muted, #94a3b8);
+  color: var(--text-muted, #A1A5AE);
 }
 
 .featureValue {

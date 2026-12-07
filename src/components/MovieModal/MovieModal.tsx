@@ -945,7 +945,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                   }
                 }}
                 style={{
-                  background: "#27272a",
+                  background: "#242832",
                   color: "#ffffff",
                   border: "none",
                   borderRadius: 6,
@@ -1283,7 +1283,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                         <p
                           style={{
                             fontSize: 12,
-                            color: "#94a3b8",
+                            color: "#A1A5AE",
                             margin: "6px 0 0",
                           }}
                         >
@@ -1333,7 +1333,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                       </div>
                     </>
                   ) : (
-                    <div style={{ padding: "16px", textAlign: "center", color: "#94a3b8", fontSize: "13px" }}>
+                    <div style={{ padding: "16px", textAlign: "center", color: "#A1A5AE", fontSize: "13px" }}>
                       No direct peer streams currently active for this specific release.
                       <br />
                     </div>
@@ -1434,8 +1434,8 @@ export const MovieModal: React.FC<MovieModalProps> = ({
               style={{
                 marginTop: 12,
                 padding: "10px 12px",
-                background: "#121217",
-                border: "1px solid #202026",
+                background: "#111318",
+                border: "1px solid #292D36",
                 borderRadius: 10,
                 display: "flex",
                 flexDirection: "column",
@@ -1455,7 +1455,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                         onClose();
                       }}
                       style={{
-                        background: "#27272a",
+                        background: "#242832",
                         color: "#FAFAFA",
                         border: "none",
                         borderRadius: 6,
@@ -1473,7 +1473,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                       type="button"
                       onClick={onClearRoulette}
                       style={{
-                        background: "#202026",
+                        background: "#292D36",
                         color: "#A1A1AA",
                         border: "none",
                         borderRadius: 6,
@@ -1492,8 +1492,8 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                   <span
                     key={entry.id}
                     style={{
-                      background: "#09090B",
-                      border: "1px solid #202026",
+                      background: "#08090D",
+                      border: "1px solid #292D36",
                       color: "#FAFAFA",
                       borderRadius: 999,
                       padding: "3px 10px",

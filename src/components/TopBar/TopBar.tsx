@@ -126,7 +126,7 @@ const NewRoomButton = (props: {
             top: "110%",
             right: 0,
             zIndex: 300,
-            background: "#121217",
+            background: "#111318",
             border: "1px solid #d4d4d8",
             color: "#FAFAFA",
             borderRadius: 8,
@@ -248,7 +248,7 @@ export const TopBar = (props: {
       type: "svg",
       margin: 1,
       width: 180,
-      color: { dark: "#09090B", light: "#FAFAFA" },
+      color: { dark: "#08090D", light: "#FAFAFA" },
     })
       .then((svg) => setQrSvg(svg))
       .catch(() => setQrSvg(""));
@@ -510,7 +510,7 @@ export const TopBar = (props: {
                 Room {displayRoomCode}
               </span>
             )}
-            <span style={{ fontSize: 12, color: "#71717a", textAlign: "center" }}>
+            <span style={{ fontSize: 12, color: "#686E79", textAlign: "center" }}>
               Opens directly in the dipkri app on mobile
             </span>
           </div>
@@ -522,7 +522,7 @@ export const TopBar = (props: {
                 display: "flex",
                 alignItems: "center",
                 gap: 8,
-                background: "#09090b",
+                background: "#08090D",
                 border: "1px solid rgba(255, 255, 255, 0.08)",
                 borderRadius: 10,
                 padding: "8px 10px",
@@ -600,16 +600,16 @@ export const TopBar = (props: {
         centered
         styles={{
           content: {
-            backgroundColor: "#121217",
+            backgroundColor: "#111318",
             color: "#f8fafc",
-            border: "1px solid #202026",
+            border: "1px solid #292D36",
             borderRadius: 12,
             boxShadow: "0 20px 40px rgba(0, 0, 0, 0.8)",
           },
           header: {
-            backgroundColor: "#121217",
+            backgroundColor: "#111318",
             color: "#f8fafc",
-            borderBottom: "1px solid #202026",
+            borderBottom: "1px solid #292D36",
           },
           close: {
             color: "#a1a1aa",
@@ -626,8 +626,8 @@ export const TopBar = (props: {
               type="button"
               onClick={() => setIsEndModalOpen(false)}
               style={{
-                background: "#121217",
-                border: "1px solid #202026",
+                background: "#111318",
+                border: "1px solid #292D36",
                 color: "#a1a1aa",
                 padding: "7px 16px",
                 borderRadius: 8,
@@ -643,7 +643,7 @@ export const TopBar = (props: {
               type="button"
               onClick={handleConfirmEndParty}
               style={{
-                background: "#27272a",
+                background: "#242832",
                 border: "none",
                 color: "#ffffff",
                 padding: "7px 18px",

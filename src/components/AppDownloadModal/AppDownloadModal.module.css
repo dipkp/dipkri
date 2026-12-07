@@ -42,7 +42,7 @@
   right: 18px;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #94a3b8;
+  color: #A1A5AE;
   width: 32px;
   height: 32px;
   border-radius: 50%;
@@ -100,7 +100,7 @@
   margin: 0;
   font-size: 13.5px;
   line-height: 1.5;
-  color: #94a3b8;
+  color: #A1A5AE;
 }
 
 /* App Options Grid */
@@ -193,7 +193,7 @@
 
 .cardFeatureItem {
   font-size: 11.5px;
-  color: #94a3b8;
+  color: #A1A5AE;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -203,7 +203,7 @@
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: #27272a;
+  background: #242832;
 }
 
 .downloadButton {
@@ -218,7 +218,7 @@
   font-weight: 600;
   cursor: pointer;
   border: none;
-  background: #27272a;
+  background: #242832;
   color: #ffffff;
   box-shadow: 0 4px 12px rgba(255, 255, 255, 0.16);
   transition: all 0.15s ease;
@@ -227,7 +227,7 @@
 }
 
 .downloadButton:hover {
-  background: #27272a;
+  background: #242832;
   box-shadow: 0 6px 16px rgba(255, 255, 255, 0.2);
   transform: translateY(-1px);
 }

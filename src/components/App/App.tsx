@@ -5745,7 +5745,7 @@ export class App extends React.Component<AppProps, AppState> {
                       height: 54,
                       borderRadius: "50%",
                       background:
-                        "#27272a, rgba(255, 255, 255, 0.24))",
+                        "#242832, rgba(255, 255, 255, 0.24))",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
@@ -5765,7 +5765,7 @@ export class App extends React.Component<AppProps, AppState> {
                   >
                     Playback Paused
                   </div>
-                  <div style={{ color: "#94a3b8", fontSize: 12, marginTop: 4, textAlign: "center" }}>
+                  <div style={{ color: "#A1A5AE", fontSize: 12, marginTop: 4, textAlign: "center" }}>
                     {this.haveLock()
                       ? "Tap here to Resume room or touch player directly"
                       : "Host paused the movie"}
@@ -5883,7 +5883,7 @@ export class App extends React.Component<AppProps, AppState> {
                   type="button"
                   onClick={() => this.setState({ isFileShareModalOpen: true })}
                   style={{
-                    background: "#27272a",
+                    background: "#242832",
                     color: "#ffffff",
                     border: "none",
                     borderRadius: 10,
@@ -5915,7 +5915,7 @@ export class App extends React.Component<AppProps, AppState> {
               <p
                 style={{
                   margin: "0 0 16px 0",
-                  color: "#94a3b8",
+                  color: "#A1A5AE",
                   fontSize: 13,
                   lineHeight: 1.5,
                   maxWidth: 380,
@@ -5929,7 +5929,7 @@ export class App extends React.Component<AppProps, AppState> {
                 onClick={() => this.setState({ isAppDownloadModalOpen: true })}
                 style={{
                   background:
-                    "#27272a",
+                    "#242832",
                   color: "#ffffff",
                   border: "none",
                   borderRadius: 10,
@@ -6006,7 +6006,7 @@ export class App extends React.Component<AppProps, AppState> {
               left: "50%",
               transform: "translateX(-50%)",
               zIndex: 60,
-              background: "#121217",
+              background: "#111318",
               border: "1px solid #d4d4d8",
               color: "#FAFAFA",
               borderRadius: 9999,
@@ -6034,8 +6034,8 @@ export class App extends React.Component<AppProps, AppState> {
               alignItems: "center",
               gap: 10,
               maxWidth: "calc(100% - 24px)",
-              background: "#121217",
-              border: "1px solid #202026",
+              background: "#111318",
+              border: "1px solid #292D36",
               color: "#FAFAFA",
               borderRadius: 9999,
               padding: "6px 14px",
@@ -6054,7 +6054,7 @@ export class App extends React.Component<AppProps, AppState> {
                   this.socket?.emit("CMD:forceResume");
                 }}
                 style={{
-                  background: "#27272a",
+                  background: "#242832",
                   color: "#FAFAFA",
                   border: "none",
                   borderRadius: 9999,
@@ -6085,8 +6085,8 @@ export class App extends React.Component<AppProps, AppState> {
           >
             <div
               style={{
-                background: "#121217",
-                border: "1px solid #202026",
+                background: "#111318",
+                border: "1px solid #292D36",
                 borderRadius: 14,
                 padding: "20px 24px",
                 maxWidth: 380,
@@ -6124,7 +6124,7 @@ export class App extends React.Component<AppProps, AppState> {
                         borderRadius: 999,
                         fontSize: 11.5,
                         fontWeight: 600,
-                        background: ready ? "#d4d4d8" : "#202026",
+                        background: ready ? "#d4d4d8" : "#292D36",
                         color: ready ? "#FAFAFA" : "#A1A1AA",
                       }}
                     >
@@ -6140,7 +6140,7 @@ export class App extends React.Component<AppProps, AppState> {
                     onClick={() => this.socket?.emit("CMD:intermissionReady")}
                     style={{
                       flex: 1,
-                      background: "#27272a",
+                      background: "#242832",
                       color: "#FAFAFA",
                       border: "none",
                       borderRadius: 8,
@@ -6161,7 +6161,7 @@ export class App extends React.Component<AppProps, AppState> {
                     }
                     style={{
                       flex: 1,
-                      background: "#202026",
+                      background: "#292D36",
                       color: "#FAFAFA",
                       border: "1px solid #2E2E38",
                       borderRadius: 8,
@@ -6201,7 +6201,7 @@ export class App extends React.Component<AppProps, AppState> {
                 if (target > 0) this.localSeek(target);
               }}
               style={{
-                background: "#121217",
+                background: "#111318",
                 color: "#FAFAFA",
                 border: "1px solid #d4d4d8",
                 borderRadius: 9999,
@@ -6233,8 +6233,8 @@ export class App extends React.Component<AppProps, AppState> {
               alignItems: "center",
               gap: 10,
               maxWidth: "calc(100% - 24px)",
-              background: "#121217",
-              border: "1px solid #202026",
+              background: "#111318",
+              border: "1px solid #292D36",
               color: "#FAFAFA",
               borderRadius: 10,
               padding: "8px 14px",
@@ -6250,7 +6250,7 @@ export class App extends React.Component<AppProps, AppState> {
                 this.openMovieModal();
               }}
               style={{
-                background: "#27272a",
+                background: "#242832",
                 color: "#FAFAFA",
                 border: "none",
                 borderRadius: 6,
@@ -6290,9 +6290,9 @@ export class App extends React.Component<AppProps, AppState> {
                 } catch { }
               }}
               style={{
-                background: "#27272a",
+                background: "#242832",
                 color: "#FAFAFA",
-                border: "1px solid #202026",
+                border: "1px solid #292D36",
                 borderRadius: 9999,
                 padding: "10px 18px",
                 fontSize: 13,
@@ -6388,14 +6388,14 @@ export class App extends React.Component<AppProps, AppState> {
           centered
           styles={{
             content: {
-              backgroundColor: "#121217",
+              backgroundColor: "#111318",
               color: "#FAFAFA",
-              border: "1px solid #202026",
+              border: "1px solid #292D36",
               borderRadius: 14,
             },
             header: {
-              backgroundColor: "#121217",
-              borderBottom: "1px solid #202026",
+              backgroundColor: "#111318",
+              borderBottom: "1px solid #292D36",
             },
           }}
         >
@@ -6406,8 +6406,8 @@ export class App extends React.Component<AppProps, AppState> {
               <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 6 }}>
                 <div
                   style={{
-                    background: "#09090B",
-                    border: `1px solid ${rs.spinning ? "#202026" : "#d4d4d8"}`,
+                    background: "#08090D",
+                    border: `1px solid ${rs.spinning ? "#292D36" : "#d4d4d8"}`,
                     borderRadius: 10,
                     padding: "16px 14px",
                     textAlign: "center",
@@ -6434,7 +6434,7 @@ export class App extends React.Component<AppProps, AppState> {
                         }}
                         style={{
                           flex: 1,
-                          background: "#27272a",
+                          background: "#242832",
                           color: "#FAFAFA",
                           border: "none",
                           borderRadius: 8,
@@ -6452,7 +6452,7 @@ export class App extends React.Component<AppProps, AppState> {
                       onClick={() => this.setState({ rouletteSpin: null })}
                       style={{
                         flex: 1,
-                        background: "#202026",
+                        background: "#292D36",
                         color: "#FAFAFA",
                         border: "none",
                         borderRadius: 8,
@@ -6497,7 +6497,7 @@ export class App extends React.Component<AppProps, AppState> {
               borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
             },
             close: {
-              color: "#94a3b8",
+              color: "#A1A5AE",
               "&:hover": { backgroundColor: "rgba(255, 255, 255, 0.08)" },
             },
           }}
@@ -6528,7 +6528,7 @@ export class App extends React.Component<AppProps, AppState> {
                 type="button"
                 onClick={this.executeTerminateRoom}
                 style={{
-                  background: "#27272a",
+                  background: "#242832",
                   border: "none",
                   color: "#ffffff",
                   padding: "8px 18px",
@@ -6557,14 +6557,14 @@ export class App extends React.Component<AppProps, AppState> {
           centered
           styles={{
             content: {
-              backgroundColor: "#121217",
+              backgroundColor: "#111318",
               color: "#FAFAFA",
-              border: "1px solid #202026",
+              border: "1px solid #292D36",
               borderRadius: 14,
             },
             header: {
-              backgroundColor: "#121217",
-              borderBottom: "1px solid #202026",
+              backgroundColor: "#111318",
+              borderBottom: "1px solid #292D36",
             },
           }}
         >
@@ -6572,8 +6572,8 @@ export class App extends React.Component<AppProps, AppState> {
             <div style={{ display: "flex", flexDirection: "column", gap: 14, paddingTop: 6 }}>
               <div
                 style={{
-                  background: "#09090B",
-                  border: "1px solid #202026",
+                  background: "#08090D",
+                  border: "1px solid #292D36",
                   borderRadius: 10,
                   padding: "12px 14px",
                 }}
@@ -6592,26 +6592,26 @@ export class App extends React.Component<AppProps, AppState> {
                   gap: 8,
                 }}
               >
-                <div style={{ background: "#09090B", border: "1px solid #202026", borderRadius: 10, padding: "10px 12px" }}>
+                <div style={{ background: "#08090D", border: "1px solid #292D36", borderRadius: 10, padding: "10px 12px" }}>
                   <div style={{ fontSize: 11, color: "#A1A1AA" }}>Watch Time</div>
                   <div style={{ fontSize: 16, fontWeight: 700, color: "#FAFAFA" }}>
                     {`${Math.floor(this.state.recapData.watchSeconds / 60)}m ${this.state.recapData.watchSeconds % 60
                       }s`}
                   </div>
                 </div>
-                <div style={{ background: "#09090B", border: "1px solid #202026", borderRadius: 10, padding: "10px 12px" }}>
+                <div style={{ background: "#08090D", border: "1px solid #292D36", borderRadius: 10, padding: "10px 12px" }}>
                   <div style={{ fontSize: 11, color: "#A1A1AA" }}>Top Emoji</div>
                   <div style={{ fontSize: 16, fontWeight: 700, color: "#FAFAFA" }}>
                     {this.state.recapData.topEmoji} ({this.state.recapData.reactionCount})
                   </div>
                 </div>
-                <div style={{ background: "#09090B", border: "1px solid #202026", borderRadius: 10, padding: "10px 12px" }}>
+                <div style={{ background: "#08090D", border: "1px solid #292D36", borderRadius: 10, padding: "10px 12px" }}>
                   <div style={{ fontSize: 11, color: "#A1A1AA" }}>Hot Moments</div>
                   <div style={{ fontSize: 16, fontWeight: 700, color: "#d4d4d8" }}>
                     {this.state.recapData.hotMomentsCount}
                   </div>
                 </div>
-                <div style={{ background: "#09090B", border: "1px solid #202026", borderRadius: 10, padding: "10px 12px" }}>
+                <div style={{ background: "#08090D", border: "1px solid #292D36", borderRadius: 10, padding: "10px 12px" }}>
                   <div style={{ fontSize: 11, color: "#A1A1AA" }}>Participants</div>
                   <div style={{ fontSize: 16, fontWeight: 700, color: "#FAFAFA" }}>
                     {this.state.recapData.participantsCount}
@@ -6631,7 +6631,7 @@ export class App extends React.Component<AppProps, AppState> {
                   }}
                   style={{
                     flex: 1,
-                    background: "#202026",
+                    background: "#292D36",
                     color: "#FAFAFA",
                     border: "1px solid #2E2E38",
                     borderRadius: 8,
@@ -6648,7 +6648,7 @@ export class App extends React.Component<AppProps, AppState> {
                   onClick={() => window.location.replace("/")}
                   style={{
                     flex: 1,
-                    background: "#27272a",
+                    background: "#242832",
                     color: "#FAFAFA",
                     border: "none",
                     borderRadius: 8,
@@ -6831,7 +6831,7 @@ export class App extends React.Component<AppProps, AppState> {
                     }
                   }}
                   style={{
-                    background: "#27272a",
+                    background: "#242832",
                     color: "#fff",
                     border: "none",
                     borderRadius: "10px",
@@ -6939,7 +6939,7 @@ export class App extends React.Component<AppProps, AppState> {
                   type="button"
                   onClick={() => window.location.reload()}
                   style={{
-                    background: "#27272a",
+                    background: "#242832",
                     color: "#fff",
                     border: "none",
                     borderRadius: "10px",
@@ -7561,7 +7561,7 @@ export class App extends React.Component<AppProps, AppState> {
                         type="button"
                         className={`${styles.desktopPillBtn} ${styles.desktopPillScreen}`}
                         style={{
-                          background: "#27272a, rgba(168, 85, 247, 0.25))",
+                          background: "#242832, rgba(168, 85, 247, 0.25))",
                           borderColor: "rgba(255, 255, 255, 0.23)",
                           color: "#e4e4e7",
                         }}

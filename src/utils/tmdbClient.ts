@@ -141,3 +141,31 @@ export async function tmdbSearch(
   const d = await tmdbGet(`/search/${type}`, { query, include_adult: "false" });
   return { results: (d.results || []).map((x: any) => mapResult(x, type)) };
 }
+
+export async function tmdbDiscover(params: {
+  type?: "movie" | "tv";
+  genreId?: number;
+  sortBy?: string;
+  page?: number;
+}): Promise<{ results: MovieSearchResult[] }> {
+  const type = params.type || "movie";
+  const query: Record<string, string> = {
+    sort_by: params.sortBy || "popularity.desc",
+    include_adult: "false",
+    page: String(params.page || 1),
+    "vote_count.gte": "50",
+  };
+  if (params.genreId) {
+    query.with_genres = String(params.genreId);
+  }
+  const d = await tmdbGet(`/discover/${type}`, query);
+  return { results: (d.results || []).map((x: any) => mapResult(x, type)) };
+}
+
+export async function tmdbRecent(
+  type: "movie" | "tv" = "movie",
+): Promise<{ results: MovieSearchResult[] }> {
+  const path = type === "movie" ? "/movie/now_playing" : "/tv/on_the_air";
+  const d = await tmdbGet(path, { page: "1" });
+  return { results: (d.results || []).map((x: any) => mapResult(x, type)) };
+}

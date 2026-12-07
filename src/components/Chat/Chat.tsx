@@ -962,8 +962,8 @@ export class Chat extends React.Component<ChatProps> {
         {this.state.isPollCreatorOpen && (
           <div
             style={{
-              background: "#121217",
-              border: "1px solid #202026",
+              background: "#111318",
+              border: "1px solid #292D36",
               borderRadius: 10,
               padding: "10px 12px",
               margin: "6px 8px 2px",
@@ -990,8 +990,8 @@ export class Chat extends React.Component<ChatProps> {
               value={this.state.pollOpt1}
               onChange={(e) => this.setState({ pollOpt1: e.target.value })}
               style={{
-                background: "#09090B",
-                border: "1px solid #202026",
+                background: "#08090D",
+                border: "1px solid #292D36",
                 borderRadius: 6,
                 padding: "6px 8px",
                 color: "#FAFAFA",
@@ -1004,8 +1004,8 @@ export class Chat extends React.Component<ChatProps> {
               value={this.state.pollOpt2}
               onChange={(e) => this.setState({ pollOpt2: e.target.value })}
               style={{
-                background: "#09090B",
-                border: "1px solid #202026",
+                background: "#08090D",
+                border: "1px solid #292D36",
                 borderRadius: 6,
                 padding: "6px 8px",
                 color: "#FAFAFA",
@@ -1018,8 +1018,8 @@ export class Chat extends React.Component<ChatProps> {
               value={this.state.pollOpt3}
               onChange={(e) => this.setState({ pollOpt3: e.target.value })}
               style={{
-                background: "#09090B",
-                border: "1px solid #202026",
+                background: "#08090D",
+                border: "1px solid #292D36",
                 borderRadius: 6,
                 padding: "6px 8px",
                 color: "#FAFAFA",
@@ -1044,7 +1044,7 @@ export class Chat extends React.Component<ChatProps> {
                 this.setState({ isPollCreatorOpen: false, pollOpt1: "", pollOpt2: "", pollOpt3: "" });
               }}
               style={{
-                background: "#27272a",
+                background: "#242832",
                 color: "#FAFAFA",
                 border: "none",
                 borderRadius: 6,
@@ -1068,8 +1068,8 @@ export class Chat extends React.Component<ChatProps> {
                 <div
                   key={w.id}
                   style={{
-                    background: "#121217",
-                    border: "1px solid #202026",
+                    background: "#111318",
+                    border: "1px solid #292D36",
                     borderLeft: "3px solid #d4d4d8",
                     borderRadius: 8,
                     padding: "6px 10px",
@@ -1080,7 +1080,7 @@ export class Chat extends React.Component<ChatProps> {
                   <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 2 }}>
                     <span
                       style={{
-                        background: "#27272a",
+                        background: "#242832",
                         color: "#FAFAFA",
                         fontSize: 10,
                         fontWeight: 700,
@@ -1131,7 +1131,7 @@ export class Chat extends React.Component<ChatProps> {
               justifyContent: "space-between",
               padding: "4px 12px",
               margin: "0 8px 4px",
-              background: "#121217",
+              background: "#111318",
               border: "1px solid #d4d4d8",
               borderRadius: 8,
               fontSize: 12,
@@ -1427,7 +1427,7 @@ const WhatsAppPollCard: React.FC<{
           style={{
             fontSize: 10.5,
             fontWeight: 600,
-            color: poll.ended ? "#71717a" : "#e4e4e7",
+            color: poll.ended ? "#686E79" : "#e4e4e7",
             flexShrink: 0,
           }}
         >
@@ -1509,7 +1509,7 @@ const WhatsAppPollCard: React.FC<{
           type="button"
           onClick={() => onPlayMovie(poll.winner!.url!)}
           style={{
-            background: "#27272a",
+            background: "#242832",
             color: "#ffffff",
             border: "none",
             borderRadius: 7,
