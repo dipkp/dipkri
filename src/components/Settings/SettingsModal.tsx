@@ -133,7 +133,7 @@ export const SettingsModal = ({
         </>
       )}
       {/* 1. Room Details & Customization (Title, Description, Password) */}
-      {(setRoomTitle || setRoomDescription || setPassword) && (
+      {isHost && (setRoomTitle || setRoomDescription || setPassword) && (
         <>
           <div className={styles.sectionHeader}>Room Details & Password</div>
           <div className={styles.settingCard}>
@@ -261,7 +261,7 @@ export const SettingsModal = ({
               </div>
             </div>
           )}
-          {setIsChatDisabled && (
+          {isHost && setIsChatDisabled && (
             <SettingRow
               toggle
               name="Disable Chat Messages"
@@ -271,7 +271,7 @@ export const SettingsModal = ({
               onChange={(e) => setIsChatDisabled(e.currentTarget.checked)}
             />
           )}
-          {clearChat && (
+          {isHost && clearChat && (
             <div className={styles.settingCard}>
               <div
                 style={{
@@ -574,7 +574,7 @@ export const SettingsModal = ({
             }
           />
 
-          {onTerminate && (
+          {onTerminate && isHost && (
             <div style={{ marginTop: "16px", padding: "14px", borderRadius: "10px", background: "rgba(239, 68, 68, 0.08)", border: "1px solid rgba(239, 68, 68, 0.25)" }}>
               <div style={{ fontWeight: 600, fontSize: "14px", color: "#fca5a5", marginBottom: "4px" }}>
                 🛑 End Watch Party

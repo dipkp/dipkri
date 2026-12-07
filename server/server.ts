@@ -833,9 +833,8 @@ app.post("/createRoom", async (req, res) => {
   newRoom.creatorUid = decoded?.uid;
   if (req.body?.isPrivate === true) {
     (newRoom as any).isPrivate = true;
-    if (decoded?.uid) {
-      newRoom.lock = decoded.uid;
-    }
+    newRoom.controlMode = "host";
+    newRoom.lock = decoded?.uid || "locked";
   }
   const preload = (req.body?.video || "").slice(0, 20000);
   if (preload) {

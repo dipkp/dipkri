@@ -251,6 +251,7 @@ interface AppState {
   // first role message arrives.
   roleIsHost?: boolean;
   roleIsCohost?: boolean;
+  roleCanControl?: boolean;
   intermission: {
     active: boolean;
     endsAt: number;
@@ -431,6 +432,7 @@ export class App extends React.Component<AppProps, AppState> {
     hostClientId: "",
     roleIsHost: undefined,
     roleIsCohost: undefined,
+    roleCanControl: undefined,
     intermission: null,
     intermissionSecondsLeft: 0,
     hotMoments: [],
@@ -2692,8 +2694,10 @@ export class App extends React.Component<AppProps, AppState> {
       (role: {
         isHost?: boolean;
         isCohost?: boolean;
+        canControl?: boolean;
         controlMode?: "host" | "cohosts" | "everyone";
         cohosts?: string[];
+        hostId?: string;
         hostClientId?: string;
       }) => {
         if (!role || typeof role !== "object") return;
@@ -2701,6 +2705,9 @@ export class App extends React.Component<AppProps, AppState> {
           roleIsHost: Boolean(role.isHost),
           roleIsCohost: Boolean(role.isCohost),
         };
+        if (typeof role.canControl === "boolean") {
+          next.roleCanControl = role.canControl;
+        }
         if (
           role.controlMode === "host" ||
           role.controlMode === "cohosts" ||
@@ -2711,8 +2718,14 @@ export class App extends React.Component<AppProps, AppState> {
         if (Array.isArray(role.cohosts)) {
           next.cohosts = role.cohosts;
         }
-        if (typeof role.hostClientId === "string") {
-          next.hostClientId = role.hostClientId;
+        const resolvedHostId =
+          typeof role.hostId === "string"
+            ? role.hostId
+            : typeof role.hostClientId === "string"
+              ? role.hostClientId
+              : undefined;
+        if (typeof resolvedHostId === "string") {
+          next.hostClientId = resolvedHostId;
         }
         this.setState(next as AppState);
       },
@@ -3012,22 +3025,36 @@ export class App extends React.Component<AppProps, AppState> {
             }
             if (
               this.ytDebounce &&
-              this.haveLock() &&
               !this.isRemoteSyncing &&
               ((e.data === window.YT?.PlayerState?.PLAYING &&
                 this.state.roomPaused) ||
                 (e.data === window.YT?.PlayerState?.PAUSED &&
                   !this.state.roomPaused))
             ) {
-              this.ytDebounce = false;
-              if (e.data === window.YT?.PlayerState?.PLAYING) {
-                this.socket.emit("CMD:play");
-                this.localPlay();
+              if (this.haveLock()) {
+                this.ytDebounce = false;
+                if (e.data === window.YT?.PlayerState?.PLAYING) {
+                  this.socket.emit("CMD:play");
+                  this.localPlay();
+                } else {
+                  this.socket.emit("CMD:pause");
+                  this.localPause();
+                }
+                window.setTimeout(() => (this.ytDebounce = true), 500);
               } else {
-                this.socket.emit("CMD:pause");
-                this.localPause();
+                // Guest clicked/tapped inside YouTube iframe: immediately resync to room state.
+                this.isRemoteSyncing = true;
+                if (this.state.roomPaused) {
+                  this.YouTubeInterface.pauseVideo();
+                } else {
+                  this.YouTubeInterface.seekVideo(this.getLeaderTime());
+                  this.YouTubeInterface.playVideo();
+                }
+                this.showThrottledControlHint();
+                window.setTimeout(() => {
+                  this.isRemoteSyncing = false;
+                }, 400);
               }
-              window.setTimeout(() => (this.ytDebounce = true), 500);
             }
           },
         },
@@ -3120,8 +3147,9 @@ export class App extends React.Component<AppProps, AppState> {
   };
 
   havePlaybackLock = () => {
-    // roomLock only restricts owner actions (kick, settings, etc.), NOT playback control
-    // when controlMode is "everyone", anyone can control playback regardless of roomLock
+    if (typeof this.state.roleCanControl === "boolean") {
+      return this.state.roleCanControl;
+    }
     const isHost = this.amIHost();
     if (this.state.controlMode === "host") {
       return isHost;
@@ -3134,12 +3162,24 @@ export class App extends React.Component<AppProps, AppState> {
   };
 
   haveOwnerLock = () => {
-    // For sensitive actions (room lock, kick, settings, delete messages)
-    // Only the room lock owner can perform these, regardless of controlMode
-    if (this.state.roomLock) {
-      return this.context.user?.uid === this.state.roomLock;
+    // Host-only moderation actions (room settings, kick, clear chat, lock/controlMode)
+    if (this.state.owner && this.context.user?.uid) {
+      return this.context.user.uid === this.state.owner;
     }
     return this.amIHost();
+  };
+
+  private lastControlHintAt = 0;
+
+  showThrottledControlHint = () => {
+    const now = Date.now();
+    if (now - this.lastControlHintAt < 2500) return;
+    this.lastControlHintAt = now;
+    const msg =
+      this.state.controlMode === "cohosts"
+        ? "Only the host or co-hosts can control playback"
+        : "Only the host can control playback";
+    this.showError(msg);
   };
 
   private errorMsgTimer: number | undefined;
@@ -4175,16 +4215,26 @@ export class App extends React.Component<AppProps, AppState> {
       }
 
       if (evType === "pause") {
-        this.MovieInterface.isPaused = true;
-        if (this.haveLock() && !this.state.roomPaused) {
-          this.socket.emit("CMD:pause");
-          this.setState({ roomPaused: true });
+        if (this.haveLock()) {
+          this.MovieInterface.isPaused = true;
+          if (!this.state.roomPaused) {
+            this.socket.emit("CMD:pause");
+            this.setState({ roomPaused: true });
+          }
+        } else if (!this.state.roomPaused) {
+          this.MovieInterface.playVideo();
+          this.showThrottledControlHint();
         }
       } else if (evType === "play") {
-        this.MovieInterface.isPaused = false;
-        if (this.haveLock() && this.state.roomPaused) {
-          this.socket.emit("CMD:play");
-          this.setState({ roomPaused: false });
+        if (this.haveLock()) {
+          this.MovieInterface.isPaused = false;
+          if (this.state.roomPaused) {
+            this.socket.emit("CMD:play");
+            this.setState({ roomPaused: false });
+          }
+        } else if (this.state.roomPaused) {
+          this.MovieInterface.pauseVideo();
+          this.showThrottledControlHint();
         }
       } else if (evType === "seeked" && typeof curTime === "number") {
         // A seek we applied from the host is not a user action.
@@ -4194,6 +4244,13 @@ export class App extends React.Component<AppProps, AppState> {
         }
         if (this.haveLock()) {
           this.socket.emit("CMD:seek", curTime);
+        } else {
+          this.isRemoteSyncing = true;
+          this.MovieInterface.seekVideo(this.getLeaderTime());
+          this.showThrottledControlHint();
+          window.setTimeout(() => {
+            this.isRemoteSyncing = false;
+          }, 400);
         }
       }
     } catch { }
@@ -4382,16 +4439,24 @@ export class App extends React.Component<AppProps, AppState> {
   };
 
   roomSetPlaybackRate = (rate: number) => {
-    // emit an event to the server
+    if (!this.haveLock()) {
+      this.showThrottledControlHint();
+      return;
+    }
     this.socket.emit("CMD:playbackRate", rate);
   };
 
   roomSetLoop = (loop: boolean) => {
+    if (!this.haveLock()) {
+      this.showThrottledControlHint();
+      return;
+    }
     this.socket.emit("CMD:loop", loop);
   };
 
   roomTogglePlay = () => {
     if (!this.haveLock()) {
+      this.showThrottledControlHint();
       return;
     }
     if (this.isPauseDisabled()) {
@@ -4418,7 +4483,8 @@ export class App extends React.Component<AppProps, AppState> {
 
   roomSeek = (time: number) => {
     if (!this.haveLock()) {
-      // The server rejects CMD:seek without the lock; a local seek would desync us.
+      // The server rejects CMD:seek without control permission; a local seek would desync us.
+      this.showThrottledControlHint();
       return;
     }
     let target = time;
@@ -4508,18 +4574,48 @@ export class App extends React.Component<AppProps, AppState> {
 
   onKeydown = (e: any) => {
     if (!document.activeElement || document.activeElement.tagName === "BODY") {
-      if (e.key === " ") {
+      const key = String(e.key || "");
+      const lower = key.toLowerCase();
+      if (key === " " || lower === "k") {
         e.preventDefault();
+        if (!this.haveLock()) {
+          this.showThrottledControlHint();
+          return;
+        }
         this.roomTogglePlay();
-      } else if (e.key === "ArrowRight") {
+      } else if (key === "ArrowRight" || lower === "l") {
+        e.preventDefault();
+        if (!this.haveLock()) {
+          this.showThrottledControlHint();
+          return;
+        }
         this.roomSeek(this.Player().getCurrentTime() + 10);
-      } else if (e.key === "ArrowLeft") {
+      } else if (key === "ArrowLeft" || lower === "j") {
+        e.preventDefault();
+        if (!this.haveLock()) {
+          this.showThrottledControlHint();
+          return;
+        }
         this.roomSeek(this.Player().getCurrentTime() - 10);
-      } else if (e.key === "t") {
+      } else if (key === "<" || key === ">") {
+        if (!this.haveLock()) {
+          this.showThrottledControlHint();
+          return;
+        }
+        const curRate = this.Player().getPlaybackRate() || 1;
+        const nextRate = key === ">" ? Math.min(2, curRate + 0.25) : Math.max(0.5, curRate - 0.25);
+        this.roomSetPlaybackRate(nextRate);
+      } else if (key === "ArrowUp") {
+        e.preventDefault();
+        this.localSetVolume(Math.min(1, (this.Player().getVolume() ?? 1) + 0.05));
+      } else if (key === "ArrowDown") {
+        e.preventDefault();
+        this.localSetVolume(Math.max(0, (this.Player().getVolume() ?? 1) - 0.05));
+      } else if (lower === "t") {
         this.localFullScreen(false);
-      } else if (e.key === "f") {
+      } else if (lower === "f") {
         this.localFullScreen(true);
-      } else if (e.key === "m") {
+      } else if (lower === "m") {
         this.localToggleMute();
       }
     }
@@ -4928,6 +5024,10 @@ export class App extends React.Component<AppProps, AppState> {
   };
 
   roomSetMedia = (value: string) => {
+    if (!this.haveLock()) {
+      this.showThrottledControlHint();
+      return;
+    }
     const resolved = resolveMediaUrl(value);
     if (
       (isMagnet(resolved) || resolved.includes("/stream?torrent=")) &&
@@ -4968,19 +5068,35 @@ export class App extends React.Component<AppProps, AppState> {
   };
 
   roomPlaylistPlay = (index: number) => {
+    if (!this.haveLock()) {
+      this.showThrottledControlHint();
+      return;
+    }
     this.roomSetMedia(this.state.playlist[index]?.url);
     this.roomPlaylistDelete(index);
   };
 
   roomPlaylistAdd = (value: string) => {
+    if (!this.haveLock()) {
+      this.showThrottledControlHint();
+      return;
+    }
     this.socket.emit("CMD:playlistAdd", value);
   };
 
   roomPlaylistMove = (index: number, toIndex: number) => {
+    if (!this.haveLock()) {
+      this.showThrottledControlHint();
+      return;
+    }
     this.socket.emit("CMD:playlistMove", { index, toIndex });
   };
 
   roomPlaylistDelete = (index: number) => {
+    if (!this.haveLock()) {
+      this.showThrottledControlHint();
+      return;
+    }
     this.socket.emit("CMD:playlistDelete", index);
   };
 
@@ -5319,6 +5435,7 @@ export class App extends React.Component<AppProps, AppState> {
         currentTime={this.Player().getCurrentTime()}
         duration={this.Player().getDuration()}
         disabled={!this.haveLock()}
+        onDisabledControlAttempt={this.showThrottledControlHint}
         leaderTime={this.hasDuration() ? this.getLeaderTime() : undefined}
         isPauseDisabled={this.isPauseDisabled()}
         playbackRate={this.Player().getPlaybackRate()}
@@ -6237,6 +6354,7 @@ export class App extends React.Component<AppProps, AppState> {
           onClose={this.closeMovieModal}
           onPlay={this.roomSetMedia}
           onQueue={this.roomPlaylistAdd}
+          canControl={this.haveLock()}
           onAddToRoulette={(title, url) =>
             this.socket?.emit("CMD:rouletteAdd", { title, url })
           }
@@ -7040,6 +7158,7 @@ export class App extends React.Component<AppProps, AppState> {
                     playlist={this.state.playlist}
                     onPlayMovie={(url) => this.roomSetMedia(url)}
                     canControl={this.haveLock()}
+                    isHost={this.amIHost()}
                     roomLock={this.state.roomLock}
                     ref={this.chatRef}
                     hide={this.state.currentTab !== "chat"}
@@ -7152,12 +7271,13 @@ export class App extends React.Component<AppProps, AppState> {
                       <div className={styles.queueAddBox} style={{ marginTop: 8 }}>
                         <input
                           type="text"
-                          placeholder="Paste link or magnet..."
+                          placeholder={this.haveLock() ? "Paste link or magnet..." : "Host only — Queue locked"}
                           className={styles.queueAddInput}
+                          disabled={!this.haveLock()}
                           value={this.state.quickQueueUrl}
                           onChange={(e) => this.setState({ quickQueueUrl: e.target.value })}
                           onKeyDown={(e) => {
-                            if (e.key === "Enter" && this.state.quickQueueUrl?.trim()) {
+                            if (e.key === "Enter" && this.haveLock() && this.state.quickQueueUrl?.trim()) {
                               this.roomPlaylistAdd(this.state.quickQueueUrl.trim());
                               this.setState({ quickQueueUrl: "" });
                             }
@@ -7738,6 +7858,7 @@ export class App extends React.Component<AppProps, AppState> {
                       playlist={this.state.playlist}
                       onPlayMovie={(url) => this.roomSetMedia(url)}
                       canControl={this.haveLock()}
+                      isHost={this.amIHost()}
                       ref={this.chatRef}
                       hide={
                         this.state.viewMode === "chat"
@@ -7815,12 +7936,13 @@ export class App extends React.Component<AppProps, AppState> {
                     <div className={styles.queueAddBox}>
                       <input
                         type="text"
-                        placeholder="Paste link or magnet..."
+                        placeholder={this.haveLock() ? "Paste link or magnet..." : "Host only — Queue locked"}
                         className={styles.queueAddInput}
+                        disabled={!this.haveLock()}
                         value={this.state.quickQueueUrl}
                         onChange={(e) => this.setState({ quickQueueUrl: e.target.value })}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter" && this.state.quickQueueUrl?.trim()) {
+                          if (e.key === "Enter" && this.haveLock() && this.state.quickQueueUrl?.trim()) {
                             this.roomPlaylistAdd(this.state.quickQueueUrl.trim());
                             this.setState({ quickQueueUrl: "" });
                           }

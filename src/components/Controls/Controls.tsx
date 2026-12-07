@@ -75,6 +75,7 @@ interface ControlsProps {
   subtitled: boolean;
   currentTime: number;
   disabled?: boolean;
+  onDisabledControlAttempt?: () => void;
   leaderTime?: number;
   isPauseDisabled?: boolean;
   playbackRate: number;
@@ -811,7 +812,10 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
 
   // Quick 10s seek
   const handleSeekDelta = (deltaSeconds: number) => {
-    if (disabled) return;
+    if (disabled) {
+      props.onDisabledControlAttempt?.();
+      return;
+    }
     const end = Number.isFinite(getEnd()) ? getEnd() : 0;
     const curr = Number.isFinite(getCurrent()) ? getCurrent() : 0;
     const newTarget = Math.max(0, Math.min(end, curr + deltaSeconds));
@@ -919,7 +923,9 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
 
       if (timeDiff > 100 && timeDiff < 380) {
         // Double tap detected!
-        if (relativeX < 0.35) {
+        if (disabled) {
+          props.onDisabledControlAttempt?.();
+        } else if (relativeX < 0.35) {
           handleSeekDelta(-10);
           triggerRipple("rewind");
         } else if (relativeX > 0.65) {
@@ -1591,13 +1597,18 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
         {/* -10s Rewind */}
         <button
           type="button"
+          disabled={Boolean(disabled)}
           className={styles.centerSkipBtn}
+          style={{
+            opacity: disabled ? 0.45 : undefined,
+            cursor: disabled ? "not-allowed" : "pointer",
+          }}
           onClick={(e) => {
             e.stopPropagation();
             handleSeekDelta(-10);
             resetHideTimer();
           }}
-          title="Rewind 10 seconds"
+          title={disabled ? "Only host can control playback" : "Rewind 10 seconds"}
         >
           <WPIconRewind10 size={22} />
         </button>
@@ -1605,13 +1616,22 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
         {/* Center Play/Pause */}
         <button
           type="button"
+          disabled={Boolean(disabled)}
           className={styles.centerPlayBtn}
+          style={{
+            opacity: disabled ? 0.45 : undefined,
+            cursor: disabled ? "not-allowed" : "pointer",
+          }}
           onClick={(e) => {
             e.stopPropagation();
+            if (disabled) {
+              props.onDisabledControlAttempt?.();
+              return;
+            }
             roomTogglePlay();
             resetHideTimer();
           }}
-          title={paused ? "Play" : "Pause"}
+          title={disabled ? "Only host can control playback" : paused ? "Play" : "Pause"}
         >
           {paused ? <WPIconPlay size={28} /> : <WPIconPause size={28} />}
         </button>
@@ -1619,13 +1639,18 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
         {/* +10s Forward */}
         <button
           type="button"
+          disabled={Boolean(disabled)}
           className={styles.centerSkipBtn}
+          style={{
+            opacity: disabled ? 0.45 : undefined,
+            cursor: disabled ? "not-allowed" : "pointer",
+          }}
           onClick={(e) => {
             e.stopPropagation();
             handleSeekDelta(10);
             resetHideTimer();
           }}
-          title="Forward 10 seconds"
+          title={disabled ? "Only host can control playback" : "Forward 10 seconds"}
         >
           <WPIconForward10 size={22} />
         </button>
@@ -1651,7 +1676,10 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
             onMouseMove={onMouseMove}
             onClick={(e: any) => {
               e.stopPropagation();
-              if (disabled) return;
+              if (disabled) {
+                props.onDisabledControlAttempt?.();
+                return;
+              }
               try {
                 const rect = e.currentTarget?.getBoundingClientRect();
                 if (!rect || rect.width <= 0) return;
@@ -1717,7 +1745,12 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
             }}
             onTouchEnd={(e: any) => {
               e.stopPropagation();
-              if (!disabled && touchScrubTimeRef.current !== null && Number.isFinite(touchScrubTimeRef.current)) {
+              if (disabled) {
+                touchScrubTimeRef.current = null;
+                props.onDisabledControlAttempt?.();
+                return;
+              }
+              if (touchScrubTimeRef.current !== null && Number.isFinite(touchScrubTimeRef.current)) {
                 roomSeek(touchScrubTimeRef.current);
               }
               touchScrubTimeRef.current = null;
@@ -1817,13 +1850,22 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
             {/* Play/Pause Button - Compact borderless icon */}
             <button
               type="button"
+              disabled={Boolean(disabled)}
               className={`${styles.action} ${styles.actionPlayPauseCompact}`}
+              style={{
+                opacity: disabled ? 0.45 : undefined,
+                cursor: disabled ? "not-allowed" : "pointer",
+              }}
               onClick={(e) => {
                 e.stopPropagation();
+                if (disabled) {
+                  props.onDisabledControlAttempt?.();
+                  return;
+                }
                 roomTogglePlay();
                 resetHideTimer();
               }}
-              title={paused ? "Play" : "Pause"}
+              title={disabled ? "Only host can control playback" : paused ? "Play" : "Pause"}
             >
               {paused ? <WPIconPlay size={20} /> : <WPIconPause size={20} />}
             </button>
@@ -2199,6 +2241,10 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
                 subtitleTracks={attachedSubtitleTracks}
                 onSelectSubtitleTrack={(idx) => {
                   if (idx >= 100) {
+                    if (disabled) {
+                      props.onDisabledControlAttempt?.();
+                      return;
+                    }
                     const embeddedTrack = attachedSubtitleTracks.find((t) => t.index === idx);
                     if (embeddedTrack && (embeddedTrack as any).url) {
                       props.socket?.emit("CMD:subtitle", (embeddedTrack as any).url);

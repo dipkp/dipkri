@@ -169,6 +169,7 @@ interface ChatProps {
   playlist?: PlaylistVideo[];
   onPlayMovie?: (url: string) => void;
   canControl?: boolean;
+  isHost?: boolean;
 }
 
 interface RoomPoll {
@@ -695,6 +696,7 @@ export class Chat extends React.Component<ChatProps> {
                   formatMessage={this.formatMessage}
                   owner={this.props.owner}
                   canControl={this.haveLock()}
+                  isHost={Boolean(this.props.isHost)}
                   socket={this.props.socket}
                   isChatDisabled={this.props.isChatDisabled}
                   isReactionMenuOpen={
@@ -1532,6 +1534,7 @@ const ChatMessageItem = ({
   socket,
   owner,
   canControl,
+  isHost,
   isChatDisabled,
   isReactionMenuOpen,
   setReactionMenu,
@@ -1549,6 +1552,7 @@ const ChatMessageItem = ({
   socket: Socket;
   owner: string | undefined;
   canControl: boolean;
+  isHost: boolean;
   isChatDisabled: boolean | undefined;
   isReactionMenuOpen?: boolean;
   setReactionMenu: (
@@ -1837,7 +1841,7 @@ const ChatMessageItem = ({
                     Edit
                   </button>
                 )}
-                {(isMe || Boolean(owner && owner === user?.uid)) && (
+                {(isMe || Boolean(isHost || (owner && owner === user?.uid))) && (
                   <button
                     type="button"
                     className={`${styles.bubbleActionBtn} ${styles.bubbleActionDanger}`}
@@ -1862,7 +1866,7 @@ const ChatMessageItem = ({
                 socket={socket}
                 userToManage={id}
                 isChatMessage
-                disabled={!Boolean(owner && owner === user?.uid)}
+                disabled={!Boolean(isHost || (owner && owner === user?.uid))}
                 trigger={
                   <span>
                     {authorName}

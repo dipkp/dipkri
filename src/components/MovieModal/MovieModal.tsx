@@ -33,6 +33,7 @@ interface MovieModalProps {
   onClose: () => void;
   onPlay: (movieUrl: string) => void;
   onQueue: (movieUrl: string) => void;
+  canControl?: boolean;
   onOpenVBrowser?: (url: string) => void;
   onAddToRoulette?: (title: string, url: string) => void;
   roulettePool?: Array<{
@@ -99,6 +100,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
   onClose,
   onPlay,
   onQueue,
+  canControl = true,
   onAddToRoulette,
   roulettePool = [],
   canSpinRoulette = false,
@@ -730,7 +732,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
   };
 
   const handlePlaySelectedStream = (streamIdx?: number) => {
-    if (!selectedMedia) return;
+    if (!selectedMedia || !canControl) return;
     const targetIdx = typeof streamIdx === "number" ? streamIdx : selectedStreamIndex;
     const stream = directStreams[targetIdx] || directStreams[0];
     if (stream && stream.magnet) {
@@ -755,7 +757,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
   };
 
   const handleQueueMedia = (season = selectedSeason, episode = selectedEpisode) => {
-    if (!selectedMedia) return;
+    if (!selectedMedia || !canControl) return;
 
     if (directStreams.length > 0) {
       const stream = directStreams[selectedStreamIndex] || directStreams[0];
@@ -777,7 +779,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
   };
 
   const handleAddToRoulette = (season = selectedSeason, episode = selectedEpisode) => {
-    if (!selectedMedia || !onAddToRoulette) return;
+    if (!selectedMedia || !onAddToRoulette || !canControl) return;
     if (directStreams.length > 0) {
       const stream = directStreams[selectedStreamIndex] || directStreams[0];
       if (stream && stream.magnet) {
@@ -1260,12 +1262,14 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                                 </div>
                                 <button
                                   type="button"
+                                  disabled={!canControl}
                                   className={styles.cardPlayBtn}
+                                  style={!canControl ? { opacity: 0.4, cursor: "not-allowed" } : undefined}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     handlePlaySelectedStream(idx);
                                   }}
-                                  title="Play this stream immediately in room"
+                                  title={canControl ? "Play this stream immediately in room" : "Host only"}
                                   aria-label={`Play ${s.quality} stream`}
                                 >
                                   ▶
@@ -1292,14 +1296,20 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                       <div className={styles.stickyBottomActionRow}>
                         <button
                           type="button"
+                          disabled={!canControl}
                           className={styles.playRoomBtn}
+                          style={!canControl ? { opacity: 0.45, cursor: "not-allowed" } : undefined}
+                          title={!canControl ? "Host only" : undefined}
                           onClick={() => handlePlaySelectedStream()}
                         >
-                          ▶ Play in Room
+                          {canControl ? "▶ Play in Room" : "🔒 Host Only"}
                         </button>
                         <button
                           type="button"
+                          disabled={!canControl}
                           className={styles.queueBtn}
+                          style={!canControl ? { opacity: 0.45, cursor: "not-allowed" } : undefined}
+                          title={!canControl ? "Host only" : undefined}
                           onClick={() => handleQueueMedia(selectedSeason, selectedEpisode)}
                         >
                           + Queue
@@ -1307,8 +1317,14 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                         {onAddToRoulette && (
                           <button
                             type="button"
+                            disabled={!canControl}
                             className={styles.queueBtn}
-                            style={{ borderColor: "rgba(99, 102, 241, 0.55)", color: "#e0e7ff" }}
+                            style={{
+                              borderColor: "rgba(99, 102, 241, 0.55)",
+                              color: "#e0e7ff",
+                              ...(!canControl ? { opacity: 0.45, cursor: "not-allowed" } : {}),
+                            }}
+                            title={!canControl ? "Host only" : undefined}
                             onClick={() => handleAddToRoulette(selectedSeason, selectedEpisode)}
                           >
                             🎲 Roulette

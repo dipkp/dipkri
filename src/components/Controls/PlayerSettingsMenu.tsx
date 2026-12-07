@@ -1790,19 +1790,17 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
             return (
 
               <div
-
                 key={opt.value}
-
                 className={`${styles.optionRow} ${isSelected ? styles.optionActive : ""}`}
-
-                onClick={() => {
-
-                  onSetPlaybackRate(opt.value);
-
-                  setCurrentMenu("main");
-
+                style={{
+                  opacity: disabled ? 0.5 : 1,
+                  cursor: disabled ? "not-allowed" : "pointer",
                 }}
-
+                onClick={() => {
+                  if (disabled) return;
+                  onSetPlaybackRate(opt.value);
+                  setCurrentMenu("main");
+                }}
               >
 
                 <div className={styles.optionCheckWrapper}>

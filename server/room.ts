@@ -90,6 +90,7 @@ export class Room {
   private hostTransferTimer?: NodeJS.Timeout;
   private startingVBrowser = false;
   private rateLimitMap = new Map<string, { count: number; resetAt: number }>();
+  private lastControlRejectMsgAt = new Map<string, number>();
 
   private checkRateLimit = (socketId: string, maxPerWindow = 40, windowMs = 5000): boolean => {
     const now = Date.now();
@@ -140,6 +141,67 @@ export class Room {
       (uid === this.creatorUid || clientId === this.creatorUid)) ||
     (Boolean(this.hostClientId) && clientId === this.hostClientId);
 
+  private computeCanControl = (clientId: string, uid: string): boolean => {
+    if (this.controlMode === "host") {
+      return this.isHostIdentity(clientId, uid);
+    }
+    if (this.controlMode === "cohosts") {
+      return this.isHostIdentity(clientId, uid) || this.cohosts.has(clientId);
+    }
+    return this.controlMode === "everyone";
+  };
+
+  // Central playback/media/queue permission helper (single source of truth).
+  private canControlPlayback = (socket: Socket): boolean => {
+    const clientId = socket.clientId ?? "";
+    const uid = socket.uid ?? "";
+    return this.computeCanControl(clientId, uid);
+  };
+
+  // Central room moderation helper (Host only: DB owner if permanent, else active room host).
+  private canModerateRoom = async (socket: Socket): Promise<boolean> => {
+    const isHost = this.isHostIdentity(socket.clientId ?? "", socket.uid ?? "");
+    try {
+      const result = await postgres?.query(
+        'SELECT owner FROM room where "roomId" = $1',
+        [this.roomId],
+      );
+      const owner = result?.rows[0]?.owner;
+      if (owner) {
+        return Boolean(socket.uid && socket.uid === owner);
+      }
+    } catch (e) {
+      console.warn("canModerateRoom query failed:", e);
+    }
+    return isHost;
+  };
+
+  private emitRateLimitedError = (socket: Socket, message: string, cooldownMs = 2500): void => {
+    const now = Date.now();
+    const last = this.lastControlRejectMsgAt.get(socket.id) ?? 0;
+    if (now - last >= cooldownMs) {
+      this.lastControlRejectMsgAt.set(socket.id, now);
+      socket.emit("errorMessage", message);
+    }
+  };
+
+  private rejectPlaybackControl = (socket: Socket, customMessage?: string): void => {
+    const defaultMsg =
+      this.controlMode === "cohosts"
+        ? "Only the host or co-hosts can control playback."
+        : "Only the host can control playback.";
+    this.emitRateLimitedError(socket, customMessage || defaultMsg);
+    // Resync authoritative playback state so unauthorized local/iframe actions cannot desync the guest.
+    socket.emit("REC:host", this.getHostState());
+  };
+
+  private rejectModeration = (
+    socket: Socket,
+    message = "Only the room host can perform this action.",
+  ): void => {
+    this.emitRateLimitedError(socket, message);
+  };
+
   // Push the authoritative role of every connected socket. The UI used to guess
   // the host from the DB owner, which locked the real host out (and made guests
   // look like hosts) whenever owner was empty or stale.
@@ -148,12 +210,17 @@ export class Room {
       const namespace = this.io.of(this.roomId);
       for (const socket of namespace.sockets.values()) {
         const clientId = socket.clientId ?? "";
+        const uid = socket.uid ?? "";
+        const isHost = this.isHostIdentity(clientId, uid);
+        const isCohost = this.cohosts.has(clientId);
         socket.emit("REC:role", {
-          isHost: this.isHostIdentity(clientId, socket.uid ?? ""),
-          isCohost: this.cohosts.has(clientId),
+          isHost,
+          isCohost,
+          canControl: this.computeCanControl(clientId, uid),
+          hostId: this.hostClientId,
+          hostClientId: this.hostClientId,
           controlMode: this.controlMode,
           cohosts: Array.from(this.cohosts),
-          hostClientId: this.hostClientId,
         });
       }
     } catch (e: any) {
@@ -392,46 +459,6 @@ export class Room {
 
       const isRoomHost = () => this.isHostIdentity(socket.clientId, socket.uid);
 
-      // Check if this socket matches this.lock UID
-      const validateLock = () => {
-        return !this.lock || socket.uid === this.lock;
-      };
-
-      const validateHost = () => {
-        if (this.controlMode === "host") {
-          if (isRoomHost()) return true;
-          socket.emit("errorMessage", "Only the host can control playback.");
-          return false;
-        }
-        if (this.controlMode === "cohosts") {
-          if (isRoomHost() || this.cohosts.has(socket.clientId)) return true;
-          socket.emit("errorMessage", "Only the host or co-hosts can control playback.");
-          return false;
-        }
-        if (this.controlMode === "everyone") {
-          return true;
-        }
-        socket.emit("errorMessage", "Only the host can control playback.");
-        return false;
-      };
-
-      // Check if this socket matches the room owner UID (fail closed to isRoomHost if no DB owner)
-      const validateOwner = async () => {
-        try {
-          const result = await postgres?.query(
-            'SELECT owner FROM room where "roomId" = $1',
-            [this.roomId],
-          );
-          const owner = result?.rows[0]?.owner;
-          if (owner) {
-            return Boolean(socket.uid && socket.uid === owner);
-          }
-        } catch (e) {
-          console.warn("validateOwner query failed:", e);
-        }
-        return isRoomHost();
-      };
-
       socket.on("CMD:name", (data: unknown) => {
         if (typeof data === "string") {
           this.changeUserName(socket, data.trim());
@@ -484,16 +511,21 @@ export class Room {
         }
       });
       socket.on("CMD:host", (data: unknown) => {
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          return;
+        }
         this.touchActivity();
-        validateLock() &&
-          validateHost() &&
-          this.startHosting(socket, String(data)).catch((e: any) => {
-            console.warn("startHosting failed:", e?.message ?? e);
-            socket.emit("errorMessage", "Couldn't load that video.");
-          });
+        this.startHosting(socket, String(data)).catch((e: any) => {
+          console.warn("startHosting failed:", e?.message ?? e);
+          socket.emit("errorMessage", "Couldn't load that video.");
+        });
       });
       socket.on("CMD:play", (data: unknown) => {
-        if (!(validateLock() && validateHost())) return;
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          return;
+        }
         this.touchActivity();
         const time =
           data && typeof data === "object" && Number.isFinite(Number((data as any).time))
@@ -502,7 +534,10 @@ export class Room {
         this.playVideo(socket, time);
       });
       socket.on("CMD:pause", (data: unknown) => {
-        if (!(validateLock() && validateHost())) return;
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          return;
+        }
         this.touchActivity();
         const time =
           data && typeof data === "object" && Number.isFinite(Number((data as any).time))
@@ -511,7 +546,10 @@ export class Room {
         this.pauseVideo(socket, time);
       });
       socket.on("CMD:seek", (data: unknown) => {
-        if (!(validateLock() && validateHost())) return;
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          return;
+        }
         this.touchActivity();
         if (typeof data === "number") {
           if (Number.isFinite(data)) {
@@ -529,16 +567,27 @@ export class Room {
         }
       });
       socket.on("CMD:playbackRate", (data: unknown) => {
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          return;
+        }
         const rate = Number(data);
-        if (validateLock() && validateHost() && Number.isFinite(rate) && rate > 0 && rate <= 4) {
+        if (Number.isFinite(rate) && rate > 0 && rate <= 4) {
           this.setPlaybackRate(socket, rate);
         }
       });
       socket.on("CMD:loop", (data: unknown) => {
-        validateLock() && validateHost() && this.setLoop(Boolean(data));
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          return;
+        }
+        this.setLoop(Boolean(data));
       });
       socket.on("CMD:buffering", (data: unknown) => {
-        if (!(validateLock() && validateHost())) return;
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          return;
+        }
         const obj = (data && typeof data === "object" ? data : {}) as {
           isBuffering?: unknown;
           name?: unknown;
@@ -566,7 +615,10 @@ export class Room {
         });
       });
       socket.on("CMD:forceResume", () => {
-        if (!(validateLock() && validateHost())) return;
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          return;
+        }
         this.bufferingClients.clear();
         this.pausedForBuffering = false;
         this.io.of(this.roomId).emit("REC:buffering", { users: [] });
@@ -574,13 +626,15 @@ export class Room {
       });
       socket.on("CMD:setControlMode", (raw: unknown) => {
         if (!isRoomHost()) {
-          socket.emit("errorMessage", "Only the host can change control mode.");
+          this.rejectModeration(socket, "Only the host can change control mode.");
           return;
         }
         const mode = String(raw);
         if (mode === "host" || mode === "cohosts" || mode === "everyone") {
           this.touchActivity();
           this.controlMode = mode;
+          this.lock = mode === "host" ? (this.creatorUid || this.hostClientId || "locked") : "";
+          this.io.of(this.roomId).emit("REC:lock", this.lock);
           this.io.of(this.roomId).emit("REC:controlMode", this.controlMode);
           this.sendRoles();
           this.saveRoom().catch(() => { });
@@ -588,7 +642,7 @@ export class Room {
       });
       socket.on("CMD:setCohost", (raw: unknown) => {
         if (!isRoomHost()) {
-          socket.emit("errorMessage", "Only the host can manage co-hosts.");
+          this.rejectModeration(socket, "Only the host can manage co-hosts.");
           return;
         }
         const obj = (raw && typeof raw === "object" ? raw : {}) as {
@@ -629,7 +683,11 @@ export class Room {
         });
       });
       socket.on("CMD:pollCreate", (raw: unknown) => {
-        if (this.isChatDisabled || !(validateLock() && validateHost())) return;
+        if (this.isChatDisabled) return;
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          return;
+        }
         this.touchActivity();
         const obj = (raw && typeof raw === "object" ? raw : {}) as {
           question?: unknown;
@@ -773,7 +831,10 @@ export class Room {
       });
       // U2: Snack / Intermission Break Mode
       socket.on("CMD:intermission", (data: unknown) => {
-        if (!(validateLock() && validateHost())) return;
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          return;
+        }
         const payload =
           data && typeof data === "object"
             ? (data as { action?: string; durationSec?: number })
@@ -876,7 +937,10 @@ export class Room {
       });
       // U4: Watch Roulette
       socket.on("CMD:rouletteAdd", (data: unknown) => {
-        if (!(validateLock() && validateHost())) return;
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          return;
+        }
         const payload =
           data && typeof data === "object"
             ? (data as { title?: string; url?: string })
@@ -903,7 +967,11 @@ export class Room {
         });
       });
       socket.on("CMD:rouletteSpin", () => {
-        if (!(validateLock() && validateHost()) || this.roulettePool.length === 0) return;
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          return;
+        }
+        if (this.roulettePool.length === 0) return;
         const seed = Math.floor(Math.random() * 1_000_000);
         const winnerIndex = seed % this.roulettePool.length;
         this.io.of(this.roomId).emit("REC:rouletteUpdate", {
@@ -915,7 +983,10 @@ export class Room {
         });
       });
       socket.on("CMD:rouletteClear", () => {
-        if (!(validateLock() && validateHost())) return;
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          return;
+        }
         this.roulettePool = [];
         this.io.of(this.roomId).emit("REC:rouletteUpdate", {
           pool: [],
@@ -935,42 +1006,59 @@ export class Room {
       });
       socket.on("CMD:leaveVideo", () => this.leaveVideo(socket));
       socket.on("CMD:joinScreenShare", (data) => {
-        if (validateLock() && validateHost()) {
-          this.touchActivity();
-          this.joinScreenSharing(socket, data);
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          return;
         }
+        this.touchActivity();
+        this.joinScreenSharing(socket, data);
       });
       socket.on("CMD:userMute", (data: unknown) =>
         this.setUserMute(socket, data),
       );
       socket.on("CMD:leaveScreenShare", () => this.leaveScreenSharing(socket));
       socket.on("CMD:startVBrowser", (data: unknown) => {
-        if (!(validateLock() && validateHost())) return;
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          return;
+        }
         this.touchActivity();
         this.startVBrowser(socket, data).catch((e: any) =>
           console.warn("startVBrowser failed:", e?.message ?? e),
         );
       });
       socket.on("CMD:stopVBrowser", () => {
-        if (!(validateLock() && validateHost())) return;
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          return;
+        }
         this.stopVBrowser().catch((e: any) =>
           console.warn("stopVBrowser failed:", e?.message ?? e),
         );
       });
       socket.on("CMD:changeController", (data: unknown) => {
-        validateLock() && validateHost() && this.changeController(String(data));
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          return;
+        }
+        this.changeController(String(data));
       });
       socket.on("CMD:subtitle", (data: unknown) => {
-        if (validateLock() && validateHost()) {
-          this.touchActivity();
-          this.addSubtitles(String(data));
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          socket.emit("REC:subtitle", this.subtitle);
+          return;
         }
+        this.touchActivity();
+        this.addSubtitles(String(data));
       });
       socket.on("CMD:lock", async (data: unknown) => {
         try {
-          const hasLock = validateLock();
-          const isOwner = await validateOwner();
-          (hasLock || isOwner) && this.lockRoom(socket, data);
+          if (!(await this.canModerateRoom(socket))) {
+            this.rejectModeration(socket, "Only the host can lock or unlock room controls.");
+            return;
+          }
+          await this.lockRoom(socket, data);
         } catch (e) {
           console.warn("CMD:lock failed:", e);
         }
@@ -981,49 +1069,84 @@ export class Room {
       socket.on("CMD:getRoomState", () => this.getRoomState(socket));
       socket.on("CMD:setRoomState", async (data: unknown) => {
         try {
-          (await validateOwner()) && this.setRoomState(socket, data);
+          if (!(await this.canModerateRoom(socket))) {
+            this.rejectModeration(socket);
+            this.getRoomState(socket);
+            return;
+          }
+          await this.setRoomState(socket, data);
         } catch (e) {
           console.warn("CMD:setRoomState failed:", e);
         }
       });
       socket.on("CMD:setRoomOwner", async (data: unknown) => {
         try {
-          (await validateOwner()) && this.setRoomOwner(socket, data);
+          if (!(await this.canModerateRoom(socket))) {
+            this.rejectModeration(socket);
+            return;
+          }
+          await this.setRoomOwner(socket, data);
         } catch (e) {
           console.warn("CMD:setRoomOwner failed:", e);
         }
       });
       socket.on("CMD:playlistNext", (data: unknown) => {
-        if (validateLock() && validateHost()) {
-          this.touchActivity();
-          this.playlistNext(data);
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          socket.emit("playlist", this.playlist);
+          return;
         }
+        this.touchActivity();
+        this.playlistNext(data);
       });
       socket.on("CMD:playlistAdd", (data: unknown) => {
-        if (typeof data === "string" && validateLock() && validateHost()) {
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          socket.emit("playlist", this.playlist);
+          return;
+        }
+        if (typeof data === "string") {
           this.touchActivity();
           this.playlistAdd(socket, resolveMediaUrl(data));
         }
       });
       socket.on("CMD:playlistMove", (data: unknown) => {
-        validateLock() && validateHost() && this.playlistMove(data);
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          socket.emit("playlist", this.playlist);
+          return;
+        }
+        this.playlistMove(data);
       });
       socket.on("CMD:playlistDelete", (data: unknown) => {
+        if (!this.canControlPlayback(socket)) {
+          this.rejectPlaybackControl(socket);
+          socket.emit("playlist", this.playlist);
+          return;
+        }
         const idx = Number(data);
-        if (Number.isInteger(idx) && validateLock() && validateHost()) {
+        if (Number.isInteger(idx)) {
           this.playlistDelete(idx);
         }
       });
       socket.on("CMD:kickUser", async (data: unknown) => {
         try {
-          (await validateOwner()) && this.kickUser(data);
+          if (!(await this.canModerateRoom(socket))) {
+            this.rejectModeration(socket);
+            return;
+          }
+          await this.kickUser(data);
         } catch (e) {
           console.warn("CMD:kickUser failed:", e);
         }
       });
       socket.on("CMD:deleteChatMessages", async (data: unknown) => {
         try {
-          (await validateOwner()) && this.deleteChatMessages(data);
+          if (!(await this.canModerateRoom(socket))) {
+            this.rejectModeration(socket);
+            return;
+          }
+          await this.deleteChatMessages(data);
         } catch (e) {
           console.warn("CMD:deleteChatMessages failed:", e);
         }
@@ -1138,6 +1261,8 @@ export class Room {
       roomObj.controlMode === "everyone"
     ) {
       this.controlMode = roomObj.controlMode;
+    } else if (roomObj.lock) {
+      this.controlMode = "host";
     }
     if (Array.isArray(roomObj.cohosts)) {
       this.cohosts = new Set(
@@ -2162,11 +2287,16 @@ export class Room {
     }
     this.touchActivity();
     const { uid, clientId } = socket;
-    this.lock = data.locked ? uid : "";
+    const locked = Boolean(data.locked);
+    this.controlMode = locked ? "host" : "everyone";
+    this.lock = locked ? (uid || clientId || "locked") : "";
     this.io.of(this.roomId).emit("REC:lock", this.lock);
+    this.io.of(this.roomId).emit("REC:controlMode", this.controlMode);
+    this.sendRoles();
+    this.saveRoom().catch(() => { });
     const chatMsg = {
       id: clientId,
-      cmd: data.locked ? "lock" : "unlock",
+      cmd: locked ? "lock" : "unlock",
       msg: "",
     };
     this.addChatMessage(socket, chatMsg);
@@ -2484,6 +2614,7 @@ export class Room {
       }
     }
     this.rateLimitMap.delete(socket.id);
+    this.lastControlRejectMsgAt.delete(socket.id);
     if (!this.chat.some((m) => m.id === clientId)) {
       delete this.nameMap[clientId];
       delete this.pictureMap[clientId];
