@@ -1028,6 +1028,16 @@ export class Room {
           console.warn("CMD:deleteChatMessages failed:", e);
         }
       });
+      socket.on("CMD:deleteOwnChatMessage", (data: unknown) => {
+        if (this.checkRateLimit(socket.id, 30, 5000)) {
+          this.deleteOwnChatMessage(socket, data);
+        }
+      });
+      socket.on("CMD:editChatMessage", (data: unknown) => {
+        if (!this.isChatDisabled && this.checkRateLimit(socket.id, 30, 5000)) {
+          this.editChatMessage(socket, data);
+        }
+      });
       socket.on("CMD:chatSeen", () => {
         this.markChatSeen(socket);
       });
@@ -2535,6 +2545,44 @@ export class Room {
     }
     this.io.of(this.roomId).emit("chatinit", this.chat);
     return;
+  };
+
+  private deleteOwnChatMessage = (socket: Socket, raw: unknown) => {
+    const data = raw && typeof raw === "object" ? (raw as { timestamp?: unknown }) : {};
+    const timestamp = typeof data.timestamp === "string" ? data.timestamp : "";
+    if (!timestamp) return;
+    const before = this.chat.length;
+    this.chat = this.chat.filter(
+      (msg) =>
+        !(msg.id === socket.clientId && msg.timestamp === timestamp && !msg.cmd && !msg.system),
+    );
+    if (this.chat.length !== before) {
+      this.touchActivity();
+      this.io.of(this.roomId).emit("chatinit", this.chat);
+    }
+  };
+
+  private editChatMessage = (socket: Socket, raw: unknown) => {
+    const data =
+      raw && typeof raw === "object"
+        ? (raw as { timestamp?: unknown; msg?: unknown })
+        : {};
+    const timestamp = typeof data.timestamp === "string" ? data.timestamp : "";
+    const nextMsg = typeof data.msg === "string" ? data.msg.trim() : "";
+    if (!timestamp || !nextMsg || !this.isValidChatMessage(nextMsg)) return;
+    const target = this.chat.find(
+      (msg) =>
+        msg.id === socket.clientId &&
+        msg.timestamp === timestamp &&
+        !msg.cmd &&
+        !msg.system &&
+        !msg.poll,
+    );
+    if (!target || target.msg === nextMsg) return;
+    target.msg = nextMsg;
+    target.edited = true;
+    this.touchActivity();
+    this.io.of(this.roomId).emit("chatinit", this.chat);
   };
 
   private markChatSeen = (socket: Socket) => {

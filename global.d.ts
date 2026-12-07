@@ -64,6 +64,7 @@ interface ChatMessage extends ChatMessageBase {
   videoTS?: number;
   reactions?: { [value: string]: string[] };
   seenBy?: string[];
+  edited?: boolean;
 }
 
 type BubbleSize = "min" | "small" | "medium" | "max";

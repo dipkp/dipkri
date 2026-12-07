@@ -770,6 +770,64 @@
   position: absolute;
   bottom: calc(100% + 6px);
   right: 0;
+  flex-direction: column;
+  align-items: stretch;
+  border-radius: 16px;
+  padding: 6px 8px;
+  gap: 6px;
+  background: rgba(18, 18, 24, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.bubbleReactionRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.bubbleActionRow {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.bubbleActionBtn {
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e4e4e7;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.bubbleActionBtn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.bubbleActionDanger {
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.3);
+  background: rgba(244, 63, 94, 0.12);
+}
+
+.bubbleActionDanger:hover {
+  background: rgba(244, 63, 94, 0.25);
+  color: #ffffff;
+}
+
+.editedBadge {
+  font-size: 10px;
+  font-style: italic;
+  opacity: 0.72;
+  margin-right: 3px;
 }
 
 .messageRow.incoming .bubbleReactionPill {

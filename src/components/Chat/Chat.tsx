@@ -189,6 +189,9 @@ export class Chat extends React.Component<ChatProps> {
     replyTo: undefined as
       | { id: string; timestamp: string; msg?: string }
       | undefined,
+    editingMsg: undefined as
+      | { timestamp: string; msg: string }
+      | undefined,
     isNearBottom: true,
     isPickerOpen: false,
     isStickerDrawerOpen: false,
@@ -462,6 +465,15 @@ export class Chat extends React.Component<ChatProps> {
       return;
     }
 
+    if (this.state.editingMsg?.timestamp) {
+      this.props.socket.emit("CMD:editChatMessage", {
+        timestamp: this.state.editingMsg.timestamp,
+        msg: text,
+      });
+      this.setState({ chatMsg: "", editingMsg: undefined }, keepKeyboardAlive);
+      return;
+    }
+
     if (this.state.replyTo?.id && this.state.replyTo.timestamp) {
       const chatPayload: ChatPayload = {
         msg: text,
@@ -478,7 +490,7 @@ export class Chat extends React.Component<ChatProps> {
   };
 
   setReplyTo = (id: string, timestamp: string, msg?: string) => {
-    this.setState({ replyTo: { id, timestamp, msg } }, () => {
+    this.setState({ replyTo: { id, timestamp, msg }, editingMsg: undefined }, () => {
       setTimeout(() => {
         this.chatInputRef.current?.focus();
       }, 50);
@@ -487,6 +499,36 @@ export class Chat extends React.Component<ChatProps> {
 
   clearReplyTo = () => {
     this.setState({ replyTo: undefined });
+  };
+
+  startEditMsg = (timestamp: string, msg: string) => {
+    this.setState(
+      {
+        editingMsg: { timestamp, msg },
+        replyTo: undefined,
+        chatMsg: msg,
+        reactionMenu: { ...this.state.reactionMenu, isOpen: false },
+      },
+      () => {
+        setTimeout(() => {
+          this.chatInputRef.current?.focus();
+        }, 50);
+      },
+    );
+  };
+
+  cancelEditMsg = () => {
+    this.setState({ editingMsg: undefined, chatMsg: "" });
+  };
+
+  deleteMsg = (id: string, timestamp: string) => {
+    const isMine = id === clientId;
+    if (isMine) {
+      this.props.socket.emit("CMD:deleteOwnChatMessage", { timestamp });
+    } else {
+      this.props.socket.emit("CMD:deleteChatMessages", { author: id, timestamp });
+    }
+    this.setReactionMenu(false);
   };
 
   chatTooLong = () => {
@@ -663,6 +705,8 @@ export class Chat extends React.Component<ChatProps> {
                   setReactionMenu={this.setReactionMenu}
                   handleReactionClick={this.handleReactionClick}
                   onReply={this.setReplyTo}
+                  onEdit={this.startEditMsg}
+                  onDelete={this.deleteMsg}
                   onPlayMovie={this.props.onPlayMovie}
                   openEmojiPicker={(id, timestamp) => {
                     this.setState({
@@ -842,6 +886,26 @@ export class Chat extends React.Component<ChatProps> {
             onClick={() => this.setReactionMenu(false)}
             onTouchStart={() => this.setReactionMenu(false)}
           />
+        )}
+
+        {/* Active Edit Preview Bar above Composer */}
+        {this.state.editingMsg && (
+          <div className={styles.replyPreviewBar}>
+            <div className={styles.replyPreviewInfo}>
+              <span className={styles.replyPreviewAuthor}>Editing message</span>
+              <span className={styles.replyPreviewSnippet}>
+                {this.state.editingMsg.msg}
+              </span>
+            </div>
+            <button
+              type="button"
+              className={styles.replyCloseBtn}
+              onClick={this.cancelEditMsg}
+              title="Cancel edit"
+            >
+              <WPIconClose size={16} />
+            </button>
+          </div>
         )}
 
         {/* WhatsApp Quoted Reply Preview Bar above Composer */}
@@ -1473,6 +1537,8 @@ const ChatMessageItem = ({
   setReactionMenu,
   handleReactionClick,
   onReply,
+  onEdit,
+  onDelete,
   openEmojiPicker,
   onPlayMovie,
 }: {
@@ -1494,6 +1560,8 @@ const ChatMessageItem = ({
   ) => void;
   handleReactionClick: (value: string, id?: string, timestamp?: string) => void;
   onReply: (id: string, timestamp: string, msg?: string) => void;
+  onEdit: (timestamp: string, msg: string) => void;
+  onDelete: (id: string, timestamp: string) => void;
   openEmojiPicker?: (id: string, timestamp: string) => void;
   onPlayMovie?: (url: string) => void;
 }) => {
@@ -1696,40 +1764,92 @@ const ChatMessageItem = ({
             handleReactionClick("❤️", id, timestamp);
           }}
         >
-          {/* Anchored WhatsApp Quick Reaction Pill */}
+          {/* Anchored WhatsApp Quick Reaction & Action Pill */}
           {isReactionMenuOpen && (
             <div
               className={styles.bubbleReactionPill}
               onClick={(e) => e.stopPropagation()}
             >
-              {["❤️", "👍", "😂", "😮", "😢", "🔥"].map((emoji) => (
+              <div className={styles.bubbleReactionRow}>
+                {["❤️", "👍", "😂", "😮", "😢", "🔥"].map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    className={styles.quickReactionEmoji}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleReactionClick(emoji, id, timestamp);
+                      setReactionMenu(false);
+                    }}
+                    title={`React with ${emoji}`}
+                  >
+                    {emoji}
+                  </button>
+                ))}
+                {openEmojiPicker && (
+                  <button
+                    type="button"
+                    className={styles.quickReactionMoreBtn}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openEmojiPicker(id, timestamp);
+                    }}
+                    title="More reactions"
+                  >
+                    +
+                  </button>
+                )}
+              </div>
+              <div className={styles.bubbleActionRow}>
                 <button
-                  key={emoji}
                   type="button"
-                  className={styles.quickReactionEmoji}
+                  className={styles.bubbleActionBtn}
                   onClick={(e) => {
                     e.stopPropagation();
-                    handleReactionClick(emoji, id, timestamp);
                     setReactionMenu(false);
+                    onReply(id, timestamp, msg);
                   }}
-                  title={`React with ${emoji}`}
                 >
-                  {emoji}
+                  Reply
                 </button>
-              ))}
-              {openEmojiPicker && (
-                <button
-                  type="button"
-                  className={styles.quickReactionMoreBtn}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openEmojiPicker(id, timestamp);
-                  }}
-                  title="More reactions"
-                >
-                  +
-                </button>
-              )}
+                {msg && !stickerItem && (
+                  <button
+                    type="button"
+                    className={styles.bubbleActionBtn}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigator.clipboard?.writeText(msg).catch(() => {});
+                      setReactionMenu(false);
+                    }}
+                  >
+                    Copy
+                  </button>
+                )}
+                {isMe && msg && !stickerItem && !message.poll && !isChatDisabled && (
+                  <button
+                    type="button"
+                    className={styles.bubbleActionBtn}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onEdit(timestamp, msg);
+                    }}
+                  >
+                    Edit
+                  </button>
+                )}
+                {(isMe || Boolean(owner && owner === user?.uid)) && (
+                  <button
+                    type="button"
+                    className={`${styles.bubbleActionBtn} ${styles.bubbleActionDanger}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDelete(id, timestamp);
+                    }}
+                  >
+                    Delete
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -1902,6 +2022,7 @@ const ChatMessageItem = ({
 
           {/* WhatsApp Inline Metadata (Time + Double Blue Ticks for sent) */}
           <div className={styles.messageMeta}>
+            {message.edited && <span className={styles.editedBadge}>edited</span>}
             <span>{formatWhatsAppTime(timestamp)}</span>
             {isMe && (
               <span
