@@ -452,8 +452,8 @@
   position: absolute;
   top: -5px;
   right: -5px;
-  background: #27272a;
-  color: #ffffff;
+  background: #f4f4f5;
+  color: #09090b;
   font-size: 9.5px;
   font-weight: 700;
   border-radius: 9999px;
@@ -680,7 +680,7 @@
 }
 
 .progressSection {
-  background: #a1a1aa !important;
+  background: #f4f4f5 !important;
   border-radius: 9999px;
   will-change: transform;
   box-shadow: none !important;
@@ -993,7 +993,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #27272a;
+  background: #e4e4e7;
   animation: timestampPulse 1.1s ease-in-out infinite;
 }
 

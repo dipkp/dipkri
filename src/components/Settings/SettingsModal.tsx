@@ -166,7 +166,7 @@ export const SettingsModal = ({
               {onSaveRoomSettings && isHost && (
                 <Button
                   size="sm"
-                  color="gray"
+                  style={{ background: "#f4f4f5", color: "#09090b" }}
                   onClick={onSaveRoomSettings}
                 >
                   Save Room Settings
@@ -261,8 +261,12 @@ export const SettingsModal = ({
                           {!isSelf && (
                             <Button
                               size="compact-xs"
-                              color="gray"
                               variant="outline"
+                              style={{
+                                borderColor: "rgba(248, 113, 113, 0.35)",
+                                color: "#fca5a5",
+                                background: "rgba(248, 113, 113, 0.06)",
+                              }}
                               onClick={() =>
                                 socket.emit("CMD:kickUser", {
                                   userToBeKicked: p.id,
@@ -594,17 +598,21 @@ export const SettingsModal = ({
           />
 
           {onTerminate && isHost && (
-            <div style={{ marginTop: "16px", padding: "14px", borderRadius: "10px", background: "rgba(255, 255, 255, 0.06)", border: "1px solid rgba(255, 255, 255, 0.11)" }}>
-              <div style={{ fontWeight: 600, fontSize: "14px", color: "#e4e4e7", marginBottom: "4px" }}>
+            <div style={{ marginTop: "16px", padding: "14px", borderRadius: "10px", background: "rgba(248, 113, 113, 0.05)", border: "1px solid rgba(248, 113, 113, 0.2)" }}>
+              <div style={{ fontWeight: 600, fontSize: "14px", color: "#fca5a5", marginBottom: "4px" }}>
                 🛑 End Watch Party
               </div>
-              <div style={{ fontSize: "12px", color: "#94a3b8", marginBottom: "12px" }}>
+              <div style={{ fontSize: "12px", color: "#a1a1aa", marginBottom: "12px" }}>
                 Close this room permanently for all participants, purge downloaded stream cache, and return home.
               </div>
               <Button
-                color="gray"
-                variant="filled"
+                variant="outline"
                 fullWidth
+                style={{
+                  borderColor: "rgba(248, 113, 113, 0.35)",
+                  color: "#fca5a5",
+                  background: "rgba(248, 113, 113, 0.08)",
+                }}
                 onClick={onTerminate}
               >
                 End Party for Everyone

@@ -593,9 +593,9 @@
 }
 
 .playRoomBtn {
-  background: #27272a;
-  color: #fff;
-  border: none;
+  background: #f4f4f5;
+  color: #09090b;
+  border: 1px solid #e4e4e7;
   border-radius: 8px;
   padding: 10px 20px;
   font-size: 13.5px;
@@ -611,7 +611,7 @@
 }
 
 .playRoomBtn:hover {
-  background: #434cd6;
+  background: #ffffff;
   box-shadow: none;
   transform: none;
 }

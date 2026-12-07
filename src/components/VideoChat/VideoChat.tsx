@@ -861,9 +861,9 @@ export class VideoChat extends React.Component<VideoChatProps> {
                     }}
                     title={`Kick ${nameMap[p.id] || "user"}`}
                     style={{
-                      background: "#18181b",
-                      border: "1px solid #3f3f46",
-                      color: "#e4e4e7",
+                      background: "rgba(248, 113, 113, 0.08)",
+                      border: "1px solid rgba(248, 113, 113, 0.3)",
+                      color: "#fca5a5",
                       borderRadius: 6,
                       padding: "2px 7px",
                       fontSize: 10.5,

@@ -367,8 +367,8 @@ a:hover {
 .mantine-Textarea-input:focus-within,
 .mantine-Input-input:focus-within,
 .mantine-PasswordInput-input:focus-within {
-  border-color: #3f3f46 !important;
-  box-shadow: 0 0 0 1px #d4d4d8 !important;
+  border-color: #52525b !important;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14) !important;
   background-color: #121217 !important;
 }
 
