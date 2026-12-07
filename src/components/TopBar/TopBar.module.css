@@ -120,6 +120,70 @@
   }
 }
 
+.modeSwitchGroup {
+  display: inline-flex;
+  align-items: center;
+  background: #121217;
+  border: 1px solid #27272A;
+  border-radius: 9999px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.modeSwitchBtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  border: none;
+  background: transparent;
+  color: #a1a1aa;
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.modeSwitchBtn:hover {
+  color: #f4f4f5;
+}
+
+.modeSwitchBtnActive {
+  background: #27272A;
+  color: #FAFAFA;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.modeUnreadDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #F43F5E;
+  flex-shrink: 0;
+}
+
+.modeMediaDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #6366f1;
+  flex-shrink: 0;
+}
+
+.modePlayingPulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10b981;
+  flex-shrink: 0;
+  animation: syncPulse 1.6s ease-in-out infinite;
+}
+
 .statusPill {
   display: inline-flex;
   align-items: center;

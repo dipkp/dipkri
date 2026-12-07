@@ -870,3 +870,203 @@
   transform: none;
   filter: none;
 }
+
+/* ==========================================================================
+   Sticker Picker Drawer & Borderless Sticker Bubble
+   ========================================================================== */
+
+.stickerDrawer {
+  position: absolute;
+  bottom: 64px;
+  left: 8px;
+  right: 8px;
+  max-width: 360px;
+  max-height: min(360px, 55vh);
+  display: flex;
+  flex-direction: column;
+  background: #121217;
+  border: 1px solid #27272A;
+  border-radius: 14px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.78);
+  z-index: 1000;
+  overflow: hidden;
+  animation: stickerPopIn 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.stickerHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 10px 8px 10px;
+  border-bottom: 1px solid #202026;
+  background: #09090B;
+}
+
+.stickerTabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.stickerTabs::-webkit-scrollbar {
+  display: none;
+}
+
+.stickerTab {
+  padding: 4px 10px;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #a1a1aa;
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.stickerTab:hover {
+  color: #FAFAFA;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.stickerTabActive {
+  background: #27272A;
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #FAFAFA;
+}
+
+.stickerSearchInput {
+  width: 100%;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: #121217;
+  border: 1px solid #27272A;
+  color: #FAFAFA;
+  font-size: 12px;
+  outline: none;
+}
+
+.stickerSearchInput:focus {
+  border-color: #6366f1;
+}
+
+.stickerSearchInput::placeholder {
+  color: #71717a;
+}
+
+.stickerGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 120px;
+}
+
+.stickerCell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.02);
+  cursor: pointer;
+  transition: transform 0.15s cubic-bezier(0.16, 1, 0.3, 1), background 0.15s ease, border-color 0.15s ease;
+}
+
+.stickerCell:hover {
+  transform: scale(1.07);
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.stickerCell:active {
+  transform: scale(0.96);
+}
+
+.stickerCellImg {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+
+.stickerCellLabel {
+  font-size: 10px;
+  color: #a1a1aa;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.stickerEmptyState {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px 12px;
+  color: #71717a;
+  font-size: 12px;
+}
+
+/* Borderless Sticker Message Card */
+.stickerBubble {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 4px 6px !important;
+}
+
+.stickerMessageWrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 2px 0;
+}
+
+.stickerMessageImg {
+  width: 124px;
+  height: 124px;
+  object-fit: contain;
+  display: block;
+  user-select: none;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45));
+  animation: stickerPopIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.replyStickerInline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.replyStickerThumb {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+@keyframes stickerPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.88) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}

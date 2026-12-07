@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+      <circle cx="64" cy="64" r="44" fill="#FEF08A" stroke="#18181B" stroke-width="4"/>
+      <path d="M40 72l14-24 10 10-8 22z" fill="#FDBA74" stroke="#18181B" stroke-width="3.5" stroke-linejoin="round"/>
+      <path d="M88 72L74 48 64 58l8 22z" fill="#FDBA74" stroke="#18181B" stroke-width="3.5" stroke-linejoin="round"/>
+      <path d="M64 26v-8M44 32l-6-6M84 32l6-6" stroke="#F43F5E" stroke-width="4" stroke-linecap="round"/>
+      <text x="64" y="98" text-anchor="middle" fill="#18181B" font-family="Arial,sans-serif" font-weight="900" font-size="12">BRAVO!</text>
+    </svg>

@@ -12,7 +12,8 @@ import { MetadataContext } from "../../MetadataContext";
 import {
   WPIconPlus,
   WPIconLogin,
-  WPIconSync,
+  WPIconChat,
+  WPIconVideo,
 } from "../Icons/CustomIcons";
 import { JoinRoomModal } from "../Modal/JoinRoomModal";
 import styles from "./TopBar.module.css";
@@ -226,6 +227,11 @@ export const TopBar = (props: {
   onSync?: () => void;
   onBeforeEndParty?: () => void;
   onEndParty?: () => void;
+  viewMode?: "chat" | "movie";
+  onViewModeChange?: (mode: "chat" | "movie") => void;
+  hasUnreadChat?: boolean;
+  isMediaPlaying?: boolean;
+  hasActiveMedia?: boolean;
 }) => {
   const [copied, setCopied] = useState(false);
   const [isEndModalOpen, setIsEndModalOpen] = useState(false);
@@ -319,8 +325,51 @@ export const TopBar = (props: {
         )}
       </div>
 
-      {/* Center: Live Sync, Lock & Participant Badges */}
+      {/* Center: Mode Switch, Live Sync, Lock & Participant Badges */}
       <div className={styles.centerSection}>
+        {props.roomId && props.viewMode && props.onViewModeChange && (
+          <div className={styles.modeSwitchGroup} role="tablist" aria-label="View mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={props.viewMode === "chat"}
+              className={`${styles.modeSwitchBtn} ${
+                props.viewMode === "chat" ? styles.modeSwitchBtnActive : ""
+              }`}
+              onClick={() => props.onViewModeChange?.("chat")}
+              title="Focus on Chat & Voice/Video"
+            >
+              <WPIconChat size={13} />
+              <span>Chat</span>
+              {props.viewMode === "movie" && props.hasUnreadChat && (
+                <span className={styles.modeUnreadDot} aria-label="Unread messages" />
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={props.viewMode === "movie"}
+              className={`${styles.modeSwitchBtn} ${
+                props.viewMode === "movie" ? styles.modeSwitchBtnActive : ""
+              }`}
+              onClick={() => props.onViewModeChange?.("movie")}
+              title="Watch Movie & Chat"
+            >
+              <WPIconVideo size={13} />
+              <span>Movie</span>
+              {props.viewMode === "chat" && (props.isMediaPlaying || props.hasActiveMedia) && (
+                <span
+                  className={
+                    props.isMediaPlaying
+                      ? styles.modePlayingPulse
+                      : styles.modeMediaDot
+                  }
+                  aria-label={props.isMediaPlaying ? "Media playing" : "Media loaded"}
+                />
+              )}
+            </button>
+          </div>
+        )}
         {props.roomId && (
           <Tooltip
             label={props.isBehind ? "Click to jump to room leader time" : "Video is perfectly synchronized"}

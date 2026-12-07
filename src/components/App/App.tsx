@@ -102,6 +102,8 @@ import {
   WPIconLock,
   WPIconMovie,
   WPIconPlay,
+  WPIconPause,
+  WPIconVideo,
   WPIconTrash,
   WPIconArrowUp,
   DipkriLogo,
@@ -225,6 +227,8 @@ interface AppState {
   isLandscape: boolean;
   isKeyboardOpen: boolean;
   isTyping: boolean;
+  viewMode: "chat" | "movie";
+  showMovieStartedPill: boolean;
   incomingReaction: { emoji: string; ts: number; senderId?: string } | null;
   desktopSidebarTab?: "chat" | "people" | "playlist" | "settings";
   audioBoost: number;
@@ -324,6 +328,8 @@ export class App extends React.Component<AppProps, AppState> {
     isLandscape: typeof window !== "undefined" ? window.innerWidth > window.innerHeight : false,
     isKeyboardOpen: false,
     isTyping: false,
+    viewMode: "chat",
+    showMovieStartedPill: false,
     desktopSidebarTab: "chat",
     roomMedia: "",
     detectedMediaName: "",
@@ -1538,7 +1544,34 @@ export class App extends React.Component<AppProps, AppState> {
         // Ignore, it's probably a reconnection
         return;
       }
-      const mediaChanged = this.state.roomMedia !== currentMedia || mediaVersionChanged;
+      const prevRoomMedia = this.state.roomMedia;
+      const mediaChanged = prevRoomMedia !== currentMedia || mediaVersionChanged;
+      let nextViewMode = this.state.viewMode;
+      if (!this.hasInitializedViewMode) {
+        this.hasInitializedViewMode = true;
+        const cleanRoom = (this.state.roomId || "").replace(/^\//, "");
+        let savedMode: string | null = null;
+        try {
+          if (cleanRoom) {
+            savedMode = window.sessionStorage.getItem(`wp_view_mode_${cleanRoom}`);
+          }
+        } catch { }
+        if (savedMode === "chat" || savedMode === "movie") {
+          nextViewMode = savedMode;
+        } else {
+          nextViewMode = currentMedia ? "movie" : "chat";
+        }
+      }
+      const startedFromEmpty =
+        this.hasInitializedViewMode &&
+        !prevRoomMedia &&
+        Boolean(currentMedia) &&
+        nextViewMode === "chat";
+      const nextShowMovieStartedPill = !currentMedia
+        ? false
+        : startedFromEmpty
+          ? true
+          : this.state.showMovieStartedPill;
       const mediaGen = ++this.mediaLoadGen;
       if (mediaChanged) {
         this.movieStartAt = 0;
@@ -1585,6 +1618,8 @@ export class App extends React.Component<AppProps, AppState> {
           controller: data.controller,
           hostClientId: data.hostClientId || this.state.hostClientId,
           isLiveStream: false,
+          viewMode: nextViewMode,
+          showMovieStartedPill: nextShowMovieStartedPill,
         },
         async () => {
           if (mediaGen !== this.mediaLoadGen) return;
@@ -4483,6 +4518,129 @@ export class App extends React.Component<AppProps, AppState> {
     }
   };
 
+  private hasInitializedViewMode = false;
+
+  setViewMode = (mode: "chat" | "movie") => {
+    if (mode === "chat" && this.state.fullScreen) {
+      this.exitFullScreen();
+    }
+    const cleanRoom = (this.state.roomId || "").replace(/^\//, "");
+    try {
+      if (cleanRoom) {
+        window.sessionStorage.setItem(`wp_view_mode_${cleanRoom}`, mode);
+      }
+    } catch { }
+    if (mode === "chat") {
+      this.setState({
+        viewMode: "chat",
+        currentTab: "chat",
+        unreadCount: 0,
+        desktopSidebarTab: "chat",
+      });
+      this.socket?.emit("CMD:chatSeen");
+    } else {
+      this.setState({
+        viewMode: "movie",
+        showMovieStartedPill: false,
+      });
+    }
+  };
+
+  renderMovieStartedPill = () => {
+    if (
+      this.state.viewMode !== "chat" ||
+      !this.state.showMovieStartedPill ||
+      !this.state.roomMedia
+    ) {
+      return null;
+    }
+    return (
+      <div className={styles.movieStartedPill} role="status">
+        <button
+          type="button"
+          className={styles.movieStartedBtn}
+          onClick={() => this.setViewMode("movie")}
+        >
+          <span className={styles.miniPlayerDotPlaying} />
+          <span>Movie started • Switch to Movie</span>
+        </button>
+        <button
+          type="button"
+          className={styles.movieStartedDismiss}
+          onClick={() => this.setState({ showMovieStartedPill: false })}
+          title="Dismiss"
+          aria-label="Dismiss movie notification"
+        >
+          <WPIconClose size={12} />
+        </button>
+      </div>
+    );
+  };
+
+  renderMiniPlayerBar = () => {
+    if (this.state.viewMode !== "chat" || !this.state.roomMedia) {
+      return null;
+    }
+    const title =
+      this.state.detectedMediaName ||
+      this.getMediaDisplayName(this.state.roomMedia) ||
+      "Playing media";
+    const isMuted = Boolean(this.Player()?.isMuted());
+    const isPlaying = !this.state.roomPaused;
+    return (
+      <div className={styles.miniPlayerBar} data-testid="mini-player-bar">
+        <div className={styles.miniPlayerLeft}>
+          <span
+            className={
+              isPlaying
+                ? styles.miniPlayerDotPlaying
+                : styles.miniPlayerDotPaused
+            }
+            title={isPlaying ? "Playing" : "Paused"}
+          />
+          <span className={styles.miniPlayerTitle} title={title}>
+            {title}
+          </span>
+        </div>
+        <div className={styles.miniPlayerActions}>
+          {this.haveLock() && (
+            <button
+              type="button"
+              className={styles.miniPlayerIconBtn}
+              onClick={this.roomTogglePlay}
+              title={isPlaying ? "Pause" : "Play"}
+              aria-label={isPlaying ? "Pause" : "Play"}
+            >
+              {isPlaying ? <WPIconPause size={14} /> : <WPIconPlay size={14} />}
+            </button>
+          )}
+          <button
+            type="button"
+            className={styles.miniPlayerIconBtn}
+            onClick={this.localToggleMute}
+            title={isMuted ? "Unmute" : "Mute"}
+            aria-label={isMuted ? "Unmute" : "Mute"}
+          >
+            {isMuted ? (
+              <WPIconVolumeOff size={14} />
+            ) : (
+              <WPIconVolumeOn size={14} />
+            )}
+          </button>
+          <button
+            type="button"
+            className={styles.miniPlayerExpandBtn}
+            onClick={() => this.setViewMode("movie")}
+            title="Switch to Movie mode"
+          >
+            <WPIconVideo size={13} />
+            <span>Movie</span>
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   isChatActuallyVisible = (): boolean => {
     if (this.state.fullScreen) return false;
     if (this.state.isMobileView) {
@@ -4490,8 +4648,11 @@ export class App extends React.Component<AppProps, AppState> {
         typeof window !== "undefined"
           ? window.innerWidth > window.innerHeight
           : this.state.isLandscape;
-      if (isLand) return false;
+      if (isLand && this.state.viewMode === "movie") return false;
       return this.state.currentTab === "chat";
+    }
+    if (this.state.viewMode === "chat") {
+      return (this.state.desktopSidebarTab ?? "chat") === "chat";
     }
     return Boolean(
       this.state.showChatColumn &&
@@ -6709,6 +6870,46 @@ export class App extends React.Component<AppProps, AppState> {
 
                 <div className={styles.mobileHeaderActions}>
                   {this.state.roomId && (
+                    <div className={styles.mobileModeSwitchGroup} role="tablist" aria-label="View mode">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={this.state.viewMode === "chat"}
+                        className={`${styles.mobileModeSwitchBtn} ${
+                          this.state.viewMode === "chat" ? styles.mobileModeSwitchBtnActive : ""
+                        }`}
+                        onClick={() => this.setViewMode("chat")}
+                        title="Chat Mode"
+                      >
+                        <span>Chat</span>
+                        {this.state.viewMode === "movie" && this.state.unreadCount > 0 && (
+                          <span className={styles.mobileModeUnreadDot} />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={this.state.viewMode === "movie"}
+                        className={`${styles.mobileModeSwitchBtn} ${
+                          this.state.viewMode === "movie" ? styles.mobileModeSwitchBtnActive : ""
+                        }`}
+                        onClick={() => this.setViewMode("movie")}
+                        title="Movie Mode"
+                      >
+                        <span>Movie</span>
+                        {this.state.viewMode === "chat" && this.state.roomMedia && (
+                          <span
+                            className={
+                              !this.state.roomPaused
+                                ? styles.mobileModePlayingPulse
+                                : styles.mobileModeMediaDot
+                            }
+                          />
+                        )}
+                      </button>
+                    </div>
+                  )}
+                  {this.state.roomId && (
                     <div
                       className={isBehind ? styles.mobileSyncDotBehind : styles.mobileSyncDot}
                       onClick={isBehind ? onSyncAction : undefined}
@@ -6754,11 +6955,14 @@ export class App extends React.Component<AppProps, AppState> {
             {/* Smart Portrait Video Player (auto-fits video aspect ratio so zero letterbox black bars) */}
             <div
               className={`${styles.mobileVideoWrapper} ${this.state.fullScreen ? styles.mobileVideoWrapperFullscreen : ""
-                } ${this.state.isKeyboardOpen ? styles.mobileVideoWrapperKeyboardOpen : ""}`}
+                } ${this.state.isKeyboardOpen ? styles.mobileVideoWrapperKeyboardOpen : ""} ${
+                this.state.viewMode === "chat" && !this.state.fullScreen ? styles.playerStageCollapsed : ""
+                }`}
               style={
                 !this.state.fullScreen &&
                 !this.state.isLandscape &&
                 !this.state.isKeyboardOpen &&
+                this.state.viewMode === "movie" &&
                 this.state.roomMedia &&
                 this.state.videoAspectRatio
                   ? { aspectRatio: String(this.state.videoAspectRatio) }
@@ -6773,6 +6977,8 @@ export class App extends React.Component<AppProps, AppState> {
               className={styles.mobileContentArea}
               style={this.state.fullScreen ? { display: "none" } : undefined}
             >
+                {this.renderMiniPlayerBar()}
+                {this.renderMovieStartedPill()}
                 {/* TAB 1: CHAT */}
                 <div
                   style={{
@@ -7132,6 +7338,15 @@ export class App extends React.Component<AppProps, AppState> {
                   this.getActiveVideoChat()?.stopWebRTC();
                 }}
                 onEndParty={this.executeTerminateRoom}
+                viewMode={this.state.viewMode}
+                onViewModeChange={this.setViewMode}
+                hasUnreadChat={
+                  this.state.unreadCount > 0 &&
+                  this.state.viewMode === "movie" &&
+                  !this.isChatActuallyVisible()
+                }
+                isMediaPlaying={Boolean(this.state.roomMedia && !this.state.roomPaused)}
+                hasActiveMedia={Boolean(this.state.roomMedia)}
               />
             )}
             <div
@@ -7143,7 +7358,13 @@ export class App extends React.Component<AppProps, AppState> {
               }
             >
               {/* Left Column: Cinema Media Stage */}
-              <div className={styles.desktopStageColumn}>
+              <div
+                className={`${styles.desktopStageColumn} ${
+                  this.state.viewMode === "chat" && !this.state.fullScreen
+                    ? styles.playerStageCollapsed
+                    : ""
+                }`}
+              >
                 {/* Cinema Media Bar */}
                 {!this.state.fullScreen && (
                   <div className={styles.desktopMediaBar}>
@@ -7331,18 +7552,26 @@ export class App extends React.Component<AppProps, AppState> {
                 </div>
               </div>
 
-              {/* Right Column: Desktop Command Center Sidebar (340px Compact) */}
+              {/* Right Column: Desktop Command Center Sidebar (340px Compact, or 820px Focused in Chat Mode) */}
               <div
-                className={styles.desktopSidebarColumn}
-                style={{
-                  width: this.state.showChatColumn ? 340 : 0,
-                  maxWidth: this.state.showChatColumn ? 340 : 0,
-                  opacity: this.state.showChatColumn ? 1 : 0,
-                  pointerEvents: this.state.showChatColumn ? "auto" : "none",
-                  borderWidth: this.state.showChatColumn ? 1 : 0,
-                  padding: this.state.showChatColumn ? undefined : 0,
-                }}
+                className={`${styles.desktopSidebarColumn} ${
+                  this.state.viewMode === "chat" ? styles.desktopChatFocusColumn : ""
+                }`}
+                style={
+                  this.state.viewMode === "chat"
+                    ? undefined
+                    : {
+                        width: this.state.showChatColumn ? 340 : 0,
+                        maxWidth: this.state.showChatColumn ? 340 : 0,
+                        opacity: this.state.showChatColumn ? 1 : 0,
+                        pointerEvents: this.state.showChatColumn ? "auto" : "none",
+                        borderWidth: this.state.showChatColumn ? 1 : 0,
+                        padding: this.state.showChatColumn ? undefined : 0,
+                      }
+                }
               >
+                {this.renderMiniPlayerBar()}
+                {this.renderMovieStartedPill()}
                 {/* Sidebar Header: Nickname Display + Invite */}
                 <div className={styles.desktopSidebarHeader}>
                   <div
@@ -7471,7 +7700,11 @@ export class App extends React.Component<AppProps, AppState> {
                       onPlayMovie={(url) => this.roomSetMedia(url)}
                       canControl={this.haveLock()}
                       ref={this.chatRef}
-                      hide={!this.state.showChatColumn || (this.state.desktopSidebarTab ?? "chat") !== "chat"}
+                      hide={
+                        this.state.viewMode === "chat"
+                          ? (this.state.desktopSidebarTab ?? "chat") !== "chat"
+                          : !this.state.showChatColumn || (this.state.desktopSidebarTab ?? "chat") !== "chat"
+                      }
                       videoPaused={this.state.roomPaused}
                     />
                   </div>

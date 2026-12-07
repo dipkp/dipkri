@@ -612,6 +612,8 @@ export const SettingsModal = ({
     );
   }
 
+  if (!modalOpen) return null;
+
   return (
     <>
       <Modal

@@ -31,6 +31,17 @@ import { UserMenu } from "../UserMenu/UserMenu";
 import { Socket } from "socket.io-client";
 import { CSSTransition } from "react-transition-group";
 import { MetadataContext } from "../../MetadataContext";
+import {
+  type StickerItem,
+  type StickerPack,
+  STICKER_PACK_META,
+  formatMessagePreview,
+  getRecentStickers,
+  makeStickerToken,
+  parseStickerToken,
+  recordRecentSticker,
+  searchStickers,
+} from "./stickerRegistry";
 
 const clientId = getOrCreateClientId();
 
@@ -180,6 +191,10 @@ export class Chat extends React.Component<ChatProps> {
       | undefined,
     isNearBottom: true,
     isPickerOpen: false,
+    isStickerDrawerOpen: false,
+    stickerTab: "couple" as "recent" | StickerPack,
+    stickerSearch: "",
+    recentStickers: getRecentStickers(),
     targetReactionMsg: null as { id: string; timestamp: string } | null,
     reactionMenu: {
       isOpen: false,
@@ -230,6 +245,7 @@ export class Chat extends React.Component<ChatProps> {
     this.props.socket?.on("REC:whisper", this.handleIncomingWhisper);
     if (typeof window !== "undefined") {
       window.addEventListener("dipkri-whisper-to", this.handleWhisperEvent as EventListener);
+      window.addEventListener("keydown", this.handleGlobalKeyDown);
     }
   }
 
@@ -245,9 +261,20 @@ export class Chat extends React.Component<ChatProps> {
     this.props.socket?.off("REC:whisper", this.handleIncomingWhisper);
     if (typeof window !== "undefined") {
       window.removeEventListener("dipkri-whisper-to", this.handleWhisperEvent as EventListener);
+      window.removeEventListener("keydown", this.handleGlobalKeyDown);
     }
     this.messagesRef.current?.removeEventListener("scroll", this.onScroll);
   }
+
+  handleGlobalKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && (this.state.isStickerDrawerOpen || this.state.isPickerOpen)) {
+      this.setState({
+        isStickerDrawerOpen: false,
+        isPickerOpen: false,
+        targetReactionMsg: null,
+      });
+    }
+  };
 
   handleIncomingWhisper = (w: {
     id: string;
@@ -569,6 +596,27 @@ export class Chat extends React.Component<ChatProps> {
     this.setState({ chatMsg: this.state.chatMsg + emoji.native });
   };
 
+  sendSticker = (sticker: StickerItem) => {
+    if (this.props.isChatDisabled) return;
+    const token = makeStickerToken(sticker.pack, sticker.id);
+    const chatPayload: ChatPayload =
+      this.state.replyTo?.id && this.state.replyTo.timestamp
+        ? {
+            msg: token,
+            replyToId: this.state.replyTo.id,
+            replyToTimestamp: this.state.replyTo.timestamp,
+          }
+        : { msg: token };
+    this.props.socket.emit("CMD:chatV2", chatPayload);
+    const updatedRecent = recordRecentSticker(sticker);
+    this.setState({
+      recentStickers: updatedRecent,
+      isStickerDrawerOpen: false,
+      stickerSearch: "",
+      replyTo: undefined,
+    });
+  };
+
   render() {
     let lastDate = "";
 
@@ -640,6 +688,96 @@ export class Chat extends React.Component<ChatProps> {
             </button>
           )}
         </div>
+
+        {/* Sticker Picker Drawer & Outside click backdrop */}
+        {this.state.isStickerDrawerOpen && (
+          <>
+            <div
+              className={styles.reactionBackdrop}
+              onClick={() => this.setState({ isStickerDrawerOpen: false })}
+              onTouchStart={() => this.setState({ isStickerDrawerOpen: false })}
+            />
+            <div
+              className={styles.stickerDrawer}
+              role="dialog"
+              aria-label="Sticker picker"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className={styles.stickerHeader}>
+                <div className={styles.stickerTabs} role="tablist" aria-label="Sticker categories">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={this.state.stickerTab === "recent"}
+                    className={`${styles.stickerTab} ${
+                      this.state.stickerTab === "recent" ? styles.stickerTabActive : ""
+                    }`}
+                    onClick={() => this.setState({ stickerTab: "recent" })}
+                  >
+                    Recent
+                  </button>
+                  {STICKER_PACK_META.map((pack) => (
+                    <button
+                      key={pack.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={this.state.stickerTab === pack.id}
+                      className={`${styles.stickerTab} ${
+                        this.state.stickerTab === pack.id ? styles.stickerTabActive : ""
+                      }`}
+                      onClick={() => this.setState({ stickerTab: pack.id })}
+                    >
+                      {pack.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  className={styles.stickerSearchInput}
+                  placeholder="Search stickers (hug, cinema, sus)..."
+                  value={this.state.stickerSearch}
+                  onChange={(e) => this.setState({ stickerSearch: e.target.value })}
+                />
+              </div>
+              <div className={styles.stickerGrid}>
+                {(() => {
+                  const query = this.state.stickerSearch.trim().toLowerCase();
+                  const items = query
+                    ? searchStickers(query)
+                    : this.state.stickerTab === "recent"
+                      ? this.state.recentStickers
+                      : searchStickers("", this.state.stickerTab);
+                  if (items.length === 0) {
+                    return (
+                      <div className={styles.stickerEmptyState}>
+                        {this.state.stickerTab === "recent" && !query
+                          ? "Tap any sticker to send — your recent picks appear here."
+                          : "No matching stickers found."}
+                      </div>
+                    );
+                  }
+                  return items.map((sticker) => (
+                    <button
+                      key={`${sticker.pack}/${sticker.id}`}
+                      type="button"
+                      className={styles.stickerCell}
+                      onClick={() => this.sendSticker(sticker)}
+                      title={sticker.label}
+                    >
+                      <img
+                        src={sticker.src}
+                        alt={sticker.label}
+                        className={styles.stickerCellImg}
+                        loading="lazy"
+                      />
+                      <span className={styles.stickerCellLabel}>{sticker.label}</span>
+                    </button>
+                  ));
+                })()}
+              </div>
+            </div>
+          </>
+        )}
 
         {/* Emoji Picker Popup & Outside click backdrop */}
         {this.state.isPickerOpen && (
@@ -714,7 +852,22 @@ export class Chat extends React.Component<ChatProps> {
                 {this.props.nameMap[this.state.replyTo.id] || "Unknown"}
               </span>
               <span className={styles.replyPreviewSnippet}>
-                {this.state.replyTo.msg || "Message"}
+                {(() => {
+                  const replySticker = parseStickerToken(this.state.replyTo?.msg);
+                  if (replySticker) {
+                    return (
+                      <span className={styles.replyStickerInline}>
+                        <img
+                          src={replySticker.src}
+                          alt={replySticker.label}
+                          className={styles.replyStickerThumb}
+                        />
+                        <span>{formatMessagePreview(this.state.replyTo?.msg)}</span>
+                      </span>
+                    );
+                  }
+                  return this.state.replyTo?.msg || "Message";
+                })()}
               </span>
             </div>
             <button
@@ -975,12 +1128,47 @@ export class Chat extends React.Component<ChatProps> {
               if (this.props.isChatDisabled) return;
               this.setState({
                 isPickerOpen: !this.state.isPickerOpen,
+                isStickerDrawerOpen: false,
                 targetReactionMsg: null,
               });
             }}
             title="Send emoji"
           >
             <WPIconReaction size={20} />
+          </button>
+
+          {/* Sticker Picker Button */}
+          <button
+            type="button"
+            tabIndex={-1}
+            className={styles.emojiButton}
+            disabled={this.props.isChatDisabled}
+            onPointerDown={(e) => {
+              e.preventDefault();
+            }}
+            onMouseDown={(e) => {
+              e.preventDefault();
+            }}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (this.props.isChatDisabled) return;
+              this.setState({
+                isStickerDrawerOpen: !this.state.isStickerDrawerOpen,
+                isPickerOpen: false,
+                targetReactionMsg: null,
+              });
+            }}
+            title="Send sticker"
+            aria-label="Send sticker"
+          >
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M15.5 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3Z" />
+              <path d="M15 3v6h6" />
+              <path d="M8 13h.01" />
+              <path d="M12 13h.01" />
+              <path d="M9 16.5c.8.7 2.2.7 3 0" />
+            </svg>
           </button>
 
           {/* Pill Message Input */}
@@ -1326,10 +1514,11 @@ const ChatMessageItem = ({
   const isMe = id === clientId;
   const authorName = nameMap[id] || id;
   const authorColor = getWhatsAppColor(id || authorName);
-  const isEmojiOnly = isEmojiString(msg);
+  const stickerItem = !cmd && !system ? parseStickerToken(msg) : null;
+  const isEmojiOnly = !stickerItem && isEmojiString(msg);
 
   const isLongMessage = Boolean(
-    msg && msg.length > CHAT_MSG_MAX_LENGTH && !imageMsg && !msg.includes("||"),
+    !stickerItem && msg && msg.length > CHAT_MSG_MAX_LENGTH && !imageMsg && !msg.includes("||"),
   );
   const displayedMsg =
     isLongMessage && !isExpanded && msg
@@ -1475,7 +1664,9 @@ const ChatMessageItem = ({
 
         <div
           ref={bubbleRef}
-          className={`${styles.bubble} ${isMe ? styles.outgoing : styles.incoming}`}
+          className={`${styles.bubble} ${isMe ? styles.outgoing : styles.incoming} ${
+            stickerItem ? styles.stickerBubble : ""
+          }`}
           style={{
             transform: swipeOffset !== 0 ? `translateX(${swipeOffset}px)` : undefined,
             transition: isSwiping ? "none" : "transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), background 0.15s ease",
@@ -1577,10 +1768,25 @@ const ChatMessageItem = ({
                 {nameMap[message.replyToUserId || message.replyToId || ""] || "User"}
               </span>
               <span className={styles.replyQuoteText}>
-                {truncateReply(
-                  (message.replyToMsg || "").replace(/\|\|.+?\|\|/gs, "[spoiler]"),
-                  50,
-                )}
+                {(() => {
+                  const quotedSticker = parseStickerToken(message.replyToMsg);
+                  if (quotedSticker) {
+                    return (
+                      <span className={styles.replyStickerInline}>
+                        <img
+                          src={quotedSticker.src}
+                          alt={quotedSticker.label}
+                          className={styles.replyStickerThumb}
+                        />
+                        <span>{formatMessagePreview(message.replyToMsg)}</span>
+                      </span>
+                    );
+                  }
+                  return truncateReply(
+                    formatMessagePreview(message.replyToMsg),
+                    50,
+                  );
+                })()}
               </span>
             </div>
           )}
@@ -1593,6 +1799,16 @@ const ChatMessageItem = ({
               canControl={canControl}
               onPlayMovie={onPlayMovie}
             />
+          ) : stickerItem ? (
+            <div className={styles.stickerMessageWrap}>
+              <img
+                src={stickerItem.src}
+                alt={stickerItem.label}
+                title={stickerItem.label}
+                className={styles.stickerMessageImg}
+                loading="lazy"
+              />
+            </div>
           ) : (
             <>
               <Linkify
