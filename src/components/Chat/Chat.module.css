@@ -1025,7 +1025,7 @@
 }
 
 /* Borderless Sticker Message Card */
-.stickerBubble {
+.bubble.stickerBubble {
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;

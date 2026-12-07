@@ -8,8 +8,6 @@ import {
   apiErrorHandler,
   corsOrigin,
   isMagnet,
-  rateLimit,
-  RATE_LIMITS,
   securityHeaders,
   streamKeyGuard,
   mintStreamKey,
@@ -28,7 +26,6 @@ import { Server } from "socket.io";
 import { searchYoutube, youtubePlaylist } from "./utils/youtube.ts";
 import { Room } from "./room.ts";
 import { redis, redisCount } from "./utils/redis.ts";
-import { initRateLimitRedis } from "./security.ts";
 import {
   getCustomerByUid,
   createSelfServicePortal,
@@ -55,11 +52,6 @@ import {
   handleTorrentSubtitle,
 } from "./torrent.ts";
 import { movieRouter } from "./movieService.ts";
-
-// Initialize Redis for distributed rate limiting (after all imports)
-if (redis) {
-  initRateLimitRedis(redis);
-}
 
 if (process.env.NODE_ENV === "development") {
   axios.interceptors.request.use(
@@ -219,7 +211,6 @@ app.use(
     credentials: true,
   }),
 );
-app.use(rateLimit(RATE_LIMITS.global));
 app.use(bodyParser.json());
 app.use(bodyParser.raw({ type: "text/plain", limit: 1000000 }));
 app.use("/api/movies", movieRouter);
@@ -805,7 +796,7 @@ function dropNamespace(key: string): void {
   }
 }
 
-app.post("/createRoom", rateLimit(RATE_LIMITS.rooms), async (req, res) => {
+app.post("/createRoom", async (req, res) => {
   const genName = () => "/" + makeRoomName(config.SHARD);
   let name = genName();
   console.log("createRoom: ", name);
@@ -1219,7 +1210,7 @@ app.get("/download/desktop", async (req, res) => {
   );
 });
 
-app.post("/streamKey", rateLimit(RATE_LIMITS.rooms), async (req, res) => {
+app.post("/streamKey", async (req, res) => {
   const isLocalhost = isDirectLocalSidecar(req);
   const token = String(req.body?.token || "");
   const decoded = await verifyIdTokenOnly(token);
@@ -1266,11 +1257,6 @@ app.use(
   ["/data", "/stream", "/progress", "/streamAudio", "/streamInfo", "/streamSubtitle"],
   streamKeyGuard(STREAM_AUTH_ON),
 );
-
-// Direct torrent streaming endpoints for BitTorrent magnet links.
-// A player issues many range requests, so these get their own, higher budget.
-app.use(["/data", "/stream", "/progress", "/streamAudio", "/streamInfo", "/streamSubtitle"],
-  rateLimit(RATE_LIMITS.stream));
 
 app.get("/data", handleTorrentData);
 app.get("/stream", handleTorrentStream);

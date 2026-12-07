@@ -869,7 +869,8 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                 // In the APK the sheet is full screen: auto-focusing the search box
                 // pops the keyboard over the catalogue the moment it opens.
                 autoFocus={
-                  typeof document === "undefined" ||
+                  typeof window !== "undefined" &&
+                  window.innerWidth > 900 &&
                   !document.body.classList.contains("native-android")
                 }
               />

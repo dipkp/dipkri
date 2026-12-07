@@ -351,6 +351,47 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 440px) {
+  .mobileHeader {
+    padding-left: 8px;
+    padding-right: 8px;
+    gap: 6px;
+  }
+
+  .mobileBrand {
+    gap: 5px !important;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .mobileBrandText {
+    display: none;
+  }
+
+  .mobileRoomPill {
+    max-width: 84px;
+    padding: 3px 8px;
+    font-size: 11px;
+  }
+
+  .mobileHeaderActions {
+    gap: 5px;
+  }
+
+  .mobileViewerBadge {
+    padding: 3px 7px;
+    font-size: 11px;
+  }
+
+  .mobileShareBtn,
+  .mobileTerminateBtn {
+    padding: 3px 9px;
+    font-size: 11px;
+  }
 }
 
 .mobileViewerBadge {
@@ -1372,6 +1413,7 @@
   max-width: 1px !important;
   max-height: 1px !important;
   opacity: 0 !important;
+  visibility: hidden !important;
   pointer-events: none !important;
   overflow: hidden !important;
   margin: 0 !important;
