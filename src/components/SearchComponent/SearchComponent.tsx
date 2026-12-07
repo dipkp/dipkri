@@ -11,6 +11,7 @@ import {
   StreamPathSearchResult,
 } from "../SearchResult/SearchResult";
 import { MetadataContext } from "../../MetadataContext";
+import { withStreamKey } from "../../utils/streamAuth";
 import { IconBrandYoutubeFilled, IconMovie } from "@tabler/icons-react";
 
 interface SearchComponentProps {
@@ -32,55 +33,73 @@ export class SearchComponent extends React.Component<SearchComponentProps> {
     inputMedia: undefined,
   };
 
+  private searchGen = 0;
+
   doSearch = async (value?: string) => {
-    this.setState({ inputMedia: value || "" });
-    this.setState({ loading: true });
-    let query = value || "";
+    const gen = ++this.searchGen;
+    this.setState({ inputMedia: value || "", loading: true });
+    const query = value || "";
     let results: SearchResult[] = [];
-    let timestamp = Date.now();
-    if (this.props.type === "youtube") {
-      results = await getYouTubeResults(query);
-    } else if (this.props.type === "stream" && this.context.streamPath) {
-      results = await getStreamPathResults(this.context.streamPath, query);
+    try {
+      if (this.props.type === "youtube") {
+        results = await getYouTubeResults(query);
+      } else if (this.props.type === "stream" && this.context.streamPath) {
+        results = await getStreamPathResults(this.context.streamPath, query);
+      }
+    } catch (e) {
+      console.warn("SearchComponent doSearch failed:", e);
     }
-    if (timestamp > this.state.lastResultTimestamp) {
+    if (gen === this.searchGen) {
       this.setState({
         loading: false,
         results,
-        lastResultTimestamp: timestamp,
       });
     }
   };
 
+  private debouncedSearch = debounce(this.doSearch, 500);
+
   onSelectItem = async (result: SearchResult) => {
+    const magnet = result.magnet?.trim();
+    if (!magnet) return;
     this.props.setShowMultiSelect(true);
     const basePath = this.context.streamPath || "";
-    let response = await fetch(
-      basePath +
-        "/data?torrent=" +
-        encodeURIComponent(result.magnet!),
-    );
-    let metadata = await response.json();
-    // console.log(metadata);
-    const multiStreamSelection = metadata.files.map((file: any, i: number) => ({
-      ...file,
-      url:
-        basePath +
-        "/stream?torrent=" +
-        encodeURIComponent(result.magnet!) +
-        "&fileIndex=" +
-        i,
-    }));
-    const candidate = pickSingleLargeFile<{ length: number; url: string }>(
-      multiStreamSelection,
-    );
-    if (candidate) {
-      // Only one file could be the video, so skip the picker
+    try {
+      const dataUrl = await withStreamKey(
+        basePath + "/data?torrent=" + encodeURIComponent(magnet),
+      );
+      const response = await fetch(dataUrl);
+      if (!response.ok) {
+        this.props.setShowMultiSelect(false);
+        return;
+      }
+      const metadata = await response.json();
+      if (!Array.isArray(metadata?.files)) {
+        this.props.setShowMultiSelect(false);
+        return;
+      }
+      const multiStreamSelection = metadata.files.map((file: any, i: number) => ({
+        ...file,
+        url:
+          basePath +
+          "/stream?torrent=" +
+          encodeURIComponent(magnet) +
+          "&fileIndex=" +
+          i,
+      }));
+      const candidate = pickSingleLargeFile<{ length: number; url: string }>(
+        multiStreamSelection,
+      );
+      if (candidate) {
+        this.props.setShowMultiSelect(false);
+        this.props.setMedia(candidate.url);
+        return;
+      }
+      this.props.setFileSelection(multiStreamSelection);
+    } catch (e) {
+      console.warn("SearchComponent onSelectItem failed:", e);
       this.props.setShowMultiSelect(false);
-      this.props.setMedia(candidate.url);
-      return;
     }
-    this.props.setFileSelection(multiStreamSelection);
   };
 
   render() {
@@ -122,7 +141,7 @@ export class SearchComponent extends React.Component<SearchComponentProps> {
         maxDropdownHeight={400}
         searchable
         placeholder={placeholder}
-        onSearchChange={debounce(this.doSearch, 500)}
+        onSearchChange={this.debouncedSearch}
         onKeyDown={(e: any) => {
           if (e.key === "Enter") {
             this.onSelectItem({

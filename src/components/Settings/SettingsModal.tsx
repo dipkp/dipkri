@@ -68,6 +68,7 @@ interface SettingsModalProps {
   nameMap?: StringDict;
   isHost?: boolean;
   isCohost?: boolean;
+  onSaveRoomSettings?: () => void;
 }
 
 export const SettingsModal = ({
@@ -93,6 +94,7 @@ export const SettingsModal = ({
   nameMap = {},
   isHost = false,
   isCohost = false,
+  onSaveRoomSettings,
 }: SettingsModalProps) => {
   const [updateTS, setUpdateTS] = useState(0);
   const [nickname, setNickname] = useState(myName || "");
@@ -159,6 +161,15 @@ export const SettingsModal = ({
                   value={password || ""}
                   onChange={(e) => setPassword(e.target.value)}
                 />
+              )}
+              {onSaveRoomSettings && isHost && (
+                <Button
+                  size="sm"
+                  color="indigo"
+                  onClick={onSaveRoomSettings}
+                >
+                  Save Room Settings
+                </Button>
               )}
             </div>
           </div>
@@ -607,6 +618,7 @@ export const SettingsModal = ({
         opened={modalOpen}
         onClose={() => setModalOpen(false)}
         centered
+        className={styles.settingsModal}
         title={
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <WPIconSettings size={20} color="#6366f1" />

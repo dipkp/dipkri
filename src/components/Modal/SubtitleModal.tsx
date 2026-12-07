@@ -9,6 +9,7 @@ import {
 } from "@mantine/core";
 import { Socket } from "socket.io-client";
 import { openFileSelector, serverPath } from "../../utils/utils";
+import { withStreamKey } from "../../utils/streamAuth";
 import { MetadataContext } from "../../MetadataContext";
 import { getSubPrefs, saveSubPrefs } from "../PlayerSettings/playerSettings";
 import {
@@ -144,7 +145,7 @@ export function parseMediaQuery(raw: string): ParsedMediaQuery {
   return { title: str, season, episode };
 }
 
-export function cleanMovieTitle(raw: string): string {
+function cleanMovieTitle(raw: string): string {
   return parseMediaQuery(raw).title;
 }
 
@@ -188,7 +189,7 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
       } else {
         localStorage.removeItem("dipkri-secondary-sub");
       }
-    } catch {}
+    } catch { }
     this.setState({ secondarySubtitle: url });
     if (typeof window !== "undefined") {
       window.dispatchEvent(
@@ -212,25 +213,31 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
 
   async componentDidMount() {
     let query = this.state.titleQuery;
-    if (this.props.roomMedia.includes("/stream?torrent=magnet")) {
-      const re = /&fileIndex=(\d+)$/;
+    if (
+      this.props.roomMedia.includes("/stream?torrent=magnet") ||
+      this.props.roomMedia.includes("torrent=magnet%3A")
+    ) {
+      const re = /(?:&|%26)fileIndex=(\d+)/i;
       const match = re.exec(this.props.roomMedia);
       if (match) {
         const fileIndex = match[1];
         if (fileIndex) {
           try {
-            const response = await fetch(
+            const dataUrl = await withStreamKey(
               this.props.roomMedia.replace("/stream", "/data"),
             );
-            const data = await response.json();
-            if (data?.files?.[fileIndex]?.name) {
-              const parsed = parseMediaQuery(data.files[fileIndex].name);
-              query = parsed.title;
-              this.setState({
-                titleQuery: parsed.title,
-                season: parsed.season,
-                episode: parsed.episode,
-              });
+            const response = await fetch(dataUrl);
+            if (response.ok) {
+              const data = await response.json();
+              if (data?.files?.[fileIndex]?.name) {
+                const parsed = parseMediaQuery(data.files[fileIndex].name);
+                query = parsed.title;
+                this.setState({
+                  titleQuery: parsed.title,
+                  season: parsed.season,
+                  episode: parsed.episode,
+                });
+              }
             }
           } catch (e) {
             console.warn("Failed to fetch torrent filename for subtitles:", e);
@@ -252,21 +259,32 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
       }
       const file = files[0];
       const reader = new FileReader();
+      reader.addEventListener("error", () => {
+        console.error("Subtitle file read error");
+      });
       reader.addEventListener("load", async (event) => {
-        const subData = event.target?.result;
-        const resp = await fetch(serverPath + "/subtitle", {
-          method: "POST",
-          body: subData,
-          headers: { "Content-Type": "text/plain" },
-        });
-        const json = await resp.json();
-        if (json?.hash) {
-          this.props.socket.emit(
-            "CMD:subtitle",
-            serverPath + "/subtitle/" + json.hash,
-          );
-          this.props.setSubtitleMode("showing");
-          this.setState({ isShowingSubtitles: true });
+        try {
+          const subData = event.target?.result;
+          const resp = await fetch(serverPath + "/subtitle", {
+            method: "POST",
+            body: subData,
+            headers: { "Content-Type": "text/plain" },
+          });
+          if (!resp.ok) {
+            console.error("Subtitle upload failed:", resp.status);
+            return;
+          }
+          const json = await resp.json();
+          if (json?.hash) {
+            this.props.socket.emit(
+              "CMD:subtitle",
+              serverPath + "/subtitle/" + json.hash,
+            );
+            this.props.setSubtitleMode("showing");
+            this.setState({ isShowingSubtitles: true });
+          }
+        } catch (err) {
+          console.error("Subtitle upload error:", err);
         }
       });
       reader.readAsText(file);
@@ -281,7 +299,7 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
     try {
       const params = new URLSearchParams({
         title: this.state.titleQuery.trim(),
-        lang: this.state.selectedLanguage === "ALL" ? "all" : this.state.selectedLanguage.toLowerCase(),
+        lang: "all",
       });
       if (this.state.season > 0 && this.state.episode > 0) {
         params.set("season", String(this.state.season));
@@ -328,8 +346,8 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
     try {
       const resp = await fetch(
         serverPath +
-          "/searchSubtitles?url=" +
-          encodeURIComponent(this.props.roomMedia),
+        "/searchSubtitles?url=" +
+        encodeURIComponent(this.props.roomMedia),
       );
       const json = await resp.json();
       this.setState({
@@ -407,10 +425,10 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
       this.state.selectedLanguage === "ALL"
         ? this.state.searchResults
         : this.state.searchResults.filter(
-            (r) =>
-              (r.attributes?.language || "EN").toUpperCase() ===
-              this.state.selectedLanguage,
-          );
+          (r) =>
+            (r.attributes?.language || "EN").toUpperCase() ===
+            this.state.selectedLanguage,
+        );
 
     const isMobile =
       typeof window !== "undefined" &&
@@ -418,8 +436,8 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
     const fsTarget =
       typeof document !== "undefined"
         ? ((document.fullscreenElement ||
-            (document as any).webkitFullscreenElement) as HTMLElement | null) ||
-          document.body
+          (document as any).webkitFullscreenElement) as HTMLElement | null) ||
+        document.body
         : undefined;
 
     return (
@@ -427,6 +445,7 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
         opened
         onClose={closeModal}
         centered
+        className={styles.subtitleModalRoot}
         fullScreen={isMobile}
         size={isMobile ? "100%" : "lg"}
         zIndex={2001}
@@ -781,6 +800,7 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
                     }, 300);
                   }}
                   onBlur={(e) => {
+                    if (!canControl) return;
                     if (this.subtitleInputDebounceTimer !== null) {
                       clearTimeout(this.subtitleInputDebounceTimer);
                       this.subtitleInputDebounceTimer = null;
@@ -792,7 +812,7 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
                     this.props.socket.emit("CMD:subtitle", url);
                   }}
                   onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
-                    if (e.key === "Enter") {
+                    if (e.key === "Enter" && canControl) {
                       if (this.subtitleInputDebounceTimer !== null) {
                         clearTimeout(this.subtitleInputDebounceTimer);
                         this.subtitleInputDebounceTimer = null;

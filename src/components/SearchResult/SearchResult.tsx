@@ -37,24 +37,6 @@ export const YouTubeSearchResult = (
   );
 };
 
-export const MediaPathSearchResult = (
-  props: SearchResult & { setMedia: (value: string) => void },
-) => {
-  const result = props;
-  const setMedia = props.setMedia;
-  return (
-    <div
-      onClick={(e) => {
-        setMedia(result.url);
-      }}
-      key={result.url}
-      // leftSection={<IconFile />}
-    >
-      {result.name}
-    </div>
-  );
-};
-
 export const StreamPathSearchResult = (
   props: SearchResult & {
     onSelectItem: (result: SearchResult) => void;

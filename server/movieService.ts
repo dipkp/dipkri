@@ -169,8 +169,8 @@ movieRouter.get("/details", async (req: Request, res: Response) => {
   const id = req.query.id ? String(req.query.id).trim() : "";
   const type = (req.query.type === "tv" ? "tv" : "movie") as "movie" | "tv";
 
-  if (!id) {
-    res.status(400).json({ error: "Missing id" });
+  if (!/^\d{1,12}$/.test(id)) {
+    res.status(400).json({ error: "Invalid id" });
     return;
   }
 
@@ -223,10 +223,10 @@ movieRouter.get("/details", async (req: Request, res: Response) => {
  */
 movieRouter.get("/season", async (req: Request, res: Response) => {
   const id = req.query.id ? String(req.query.id).trim() : "";
-  const seasonNumber = Number(req.query.season) || 1;
+  const seasonNumber = Math.max(1, Math.min(200, Math.floor(Number(req.query.season) || 1)));
 
-  if (!id) {
-    res.status(400).json({ error: "Missing id" });
+  if (!/^\d{1,12}$/.test(id)) {
+    res.status(400).json({ error: "Invalid id" });
     return;
   }
 
@@ -276,9 +276,18 @@ movieRouter.get("/streams", async (req: Request, res: Response) => {
   let imdbId = typeof req.query.imdbId === "string" ? req.query.imdbId.trim() : "";
   const tmdbId = typeof req.query.tmdbId === "string" ? req.query.tmdbId.trim() : "";
   const type = (req.query.type === "tv" ? "tv" : "movie") as "movie" | "tv";
-  const season = Number(req.query.season) || 1;
-  const episode = Number(req.query.episode) || 1;
+  const season = Math.max(1, Math.min(200, Math.floor(Number(req.query.season) || 1)));
+  const episode = Math.max(1, Math.min(2000, Math.floor(Number(req.query.episode) || 1)));
   const rawTitle = typeof req.query.title === "string" ? req.query.title.trim() : "";
+
+  if (imdbId && !/^tt\d{5,12}$/.test(imdbId)) {
+    res.status(400).json({ error: "Invalid imdbId" });
+    return;
+  }
+  if (tmdbId && !/^\d{1,12}$/.test(tmdbId)) {
+    res.status(400).json({ error: "Invalid tmdbId" });
+    return;
+  }
 
   // If no imdbId, attempt auto-resolution from TMDB
   if (!imdbId && tmdbId) {
@@ -286,7 +295,10 @@ movieRouter.get("/streams", async (req: Request, res: Response) => {
       const apiKey = config.TMDB_API_KEY;
       const url = `${TMDB_BASE_URL}/${type}/${tmdbId}?api_key=${apiKey}&append_to_response=external_ids`;
       const response = await fetchTmdb(url, 6000);
-      imdbId = response.data?.external_ids?.imdb_id || response.data?.imdb_id || "";
+      const resolved = response.data?.external_ids?.imdb_id || response.data?.imdb_id || "";
+      if (typeof resolved === "string" && /^tt\d{5,12}$/.test(resolved)) {
+        imdbId = resolved;
+      }
     } catch (e: any) {
       console.warn("[MovieService] Failed to resolve IMDb ID from TMDB:", e?.message || e);
     }

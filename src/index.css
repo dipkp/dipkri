@@ -51,13 +51,20 @@
   --glass-blur-sm: 8px;
 
   /* Z-Index Hierarchy — Clean layers, no collisions */
-  --z-bubbles: 48;           /* Floating webcam bubbles — above video overlays, below controls */
-  --z-captions: 32;          /* LiveCaptions — above bubbles, below controls */
-  --z-controls: 40;          /* Bottom controls bar — main player UI */
-  --z-top-overlays: 42;      /* Top-left title/magnet, top-right emoji bar */
-  --z-topbar: 150;           /* TopBar — always above in-player overlays */
-  --z-drawers: 50;           /* Chat/Video drawers */
-  --z-modals: 2000;          /* Modals, menus, dropdowns */
+  --z-captions: 32;
+  /* LiveCaptions — above video, below controls */
+  --z-controls: 40;
+  /* Bottom controls bar — main player UI */
+  --z-top-overlays: 42;
+  /* Top-left title/magnet, top-right emoji bar */
+  --z-bubbles: 48;
+  /* Floating webcam bubbles — above controls & top overlays */
+  --z-drawers: 50;
+  /* Chat/Video drawers */
+  --z-topbar: 150;
+  /* TopBar — always above in-player overlays */
+  --z-modals: 2000;
+  /* Modals, menus, dropdowns */
 
   /* Minimalist Mantine Theme Variable Overrides */
   --mantine-color-body: var(--bg-primary);
@@ -379,7 +386,8 @@ a:hover {
   gap: 5px;
   padding-right: 6px;
   padding-left: 10px;
-  background: #0f1118 !important; /* Completely solid opaque to conceal any scrolled text */
+  background: #0f1118 !important;
+  /* Completely solid opaque to conceal any scrolled text */
   height: 100%;
   border-radius: 0 12px 12px 0;
   z-index: 5;
@@ -429,6 +437,7 @@ a:hover {
 
 /* Media ComboBox: Responsive Mobile Styles */
 @media (max-width: 600px) {
+
   /* Hide cramped desktop buttons inside input on mobile */
   .dipkri-combobox-desktop-actions {
     display: none !important;
@@ -450,6 +459,7 @@ a:hover {
     margin-right: 8px;
     transition: background 150ms ease, color 150ms ease;
   }
+
   .dipkri-combobox-mobile-clear:active {
     background: rgba(255, 255, 255, 0.25);
     color: #ffffff;
@@ -578,6 +588,7 @@ a:hover {
   from {
     opacity: 0;
   }
+
   to {
     opacity: 1;
   }
@@ -588,6 +599,7 @@ a:hover {
     opacity: 0;
     transform: translateY(12px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
@@ -595,9 +607,12 @@ a:hover {
 }
 
 @keyframes pulse-glow {
-  0%, 100% {
+
+  0%,
+  100% {
     box-shadow: none;
   }
+
   50% {
     box-shadow: none;
   }
@@ -607,6 +622,7 @@ a:hover {
   0% {
     background-position: -200% 0;
   }
+
   100% {
     background-position: 200% 0;
   }
@@ -635,6 +651,7 @@ a:hover {
    ========================================================================== */
 
 @media (prefers-reduced-motion: reduce) {
+
   *,
   *::before,
   *::after {
@@ -676,6 +693,7 @@ video::-webkit-media-text-track-container {
   opacity: 0 !important;
   visibility: hidden !important;
 }
+
 /* ---------------------------------------------------------------------------
    Mobile foundation fixes
    --------------------------------------------------------------------------- */
@@ -689,6 +707,7 @@ body {
 }
 
 @media (max-width: 768px) {
+
   /* 16px stops iOS Safari from zooming when an input gains focus */
   input,
   textarea,
@@ -740,6 +759,7 @@ body.native-android img,
 body.native-android a {
   -webkit-user-drag: none;
 }
+
 /* Native shell: modals and drawers must clear the status bar / cutout and keep
    their header reachable instead of being clipped at the top edge. */
 body.native-android .mantine-Modal-content,

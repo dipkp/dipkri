@@ -3,7 +3,7 @@
 /** YOUTUBE_VIDEO_ID_REGEX.exec('https://youtube.com/?v=14634524364) */
 /** will return the id 14634524364 in the first exec group [1] */
 export const YOUTUBE_VIDEO_ID_REGEX =
-  /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/;
+  /(?:youtube\.com\/(?:embed\/|v\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/;
 
 /** These regexes allow us to find hours, minutes and seconds from a ISO 8601 time string */
 export const PT_HOURS_REGEX = /(\d{1,2})H/;
@@ -18,9 +18,9 @@ export function resolveMediaUrl(rawUrl: string): string {
   if (!rawUrl || typeof rawUrl !== "string") return rawUrl;
   let trimmed = rawUrl.trim();
 
-  // Decode common HTML entities like & into &
-  if (trimmed.includes("&")) {
-    trimmed = trimmed.replace(/&/g, "&");
+  // Decode common HTML entity &amp; into &
+  if (trimmed.includes("&amp;")) {
+    trimmed = trimmed.replace(/&amp;/g, "&");
   }
 
   // Reject dangerous protocols that could lead to XSS
@@ -72,8 +72,8 @@ export function resolveMediaUrl(rawUrl: string): string {
       const val = parsed.searchParams.get(key);
       if (val) {
         let candidate = val.trim();
-        if (candidate.includes("&")) {
-          candidate = candidate.replace(/&/g, "&");
+        if (candidate.includes("&amp;")) {
+          candidate = candidate.replace(/&amp;/g, "&");
         }
         if (candidate.startsWith("http://") || candidate.startsWith("https://")) {
           // If custom headers exist or if it came from a proxy like valhallastream:

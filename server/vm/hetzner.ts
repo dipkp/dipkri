@@ -61,7 +61,7 @@ export class Hetzner extends VMManager {
       headers: {
         Authorization: "Bearer " + HETZNER_TOKEN,
         "Content-Type": "application/json",
-        "User-Agent": "test",
+        "User-Agent": "dipkri-vm-manager/1.0",
       },
       data,
     });
@@ -75,7 +75,7 @@ export class Hetzner extends VMManager {
       url: `https://api.hetzner.cloud/v1/servers/${id}`,
       headers: {
         Authorization: "Bearer " + HETZNER_TOKEN,
-        "User-Agent": "test",
+        "User-Agent": "dipkri-vm-manager/1.0",
       },
     });
   };
@@ -87,7 +87,7 @@ export class Hetzner extends VMManager {
       url: `https://api.hetzner.cloud/v1/servers/${id}/actions/reboot`,
       headers: {
         Authorization: "Bearer " + HETZNER_TOKEN,
-        "User-Agent": "test",
+        "User-Agent": "dipkri-vm-manager/1.0",
       },
     });
     return;
@@ -100,7 +100,7 @@ export class Hetzner extends VMManager {
       url: `https://api.hetzner.cloud/v1/servers/${id}/actions/rebuild`,
       headers: {
         Authorization: "Bearer " + HETZNER_TOKEN,
-        "User-Agent": "test",
+        "User-Agent": "dipkri-vm-manager/1.0",
       },
       data: {
         image: Number(this.imageId),
@@ -115,7 +115,7 @@ export class Hetzner extends VMManager {
       url: `https://api.hetzner.cloud/v1/servers/${id}`,
       headers: {
         Authorization: "Bearer " + HETZNER_TOKEN,
-        "User-Agent": "test",
+        "User-Agent": "dipkri-vm-manager/1.0",
       },
     });
     console.log(
@@ -142,7 +142,7 @@ export class Hetzner extends VMManager {
           url: `https://api.hetzner.cloud/v1/servers`,
           headers: {
             Authorization: "Bearer " + HETZNER_TOKEN,
-            "User-Agent": "test",
+            "User-Agent": "dipkri-vm-manager/1.0",
           },
           params: {
             sort: "id:asc",
@@ -168,7 +168,7 @@ export class Hetzner extends VMManager {
         headers: {
           Authorization: "Bearer " + HETZNER_TOKEN,
           "Content-Type": "application/json",
-          "User-Agent": "test",
+          "User-Agent": "dipkri-vm-manager/1.0",
         },
       });
     } catch (e) {
@@ -213,7 +213,7 @@ export class Hetzner extends VMManager {
       headers: {
         Authorization: "Bearer " + HETZNER_TOKEN,
         "Content-Type": "application/json",
-        "User-Agent": "test",
+        "User-Agent": "dipkri-vm-manager/1.0",
       },
       data: {
         name: "vBrowserSnapshot",

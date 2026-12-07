@@ -17,10 +17,13 @@ import {
   verifyHostToken,
   isBlockedHost,
   hasPathTraversal,
+  validateSafeExternalUrl,
 } from "./security.ts";
 import { destroyTorrentClient, removeTorrent } from "./torrent.ts";
+import { cleanupPostgres } from "./cleanup.ts";
 import https from "node:https";
 import http from "node:http";
+import { pipeline } from "node:stream/promises";
 import { Server } from "socket.io";
 import { searchYoutube, youtubePlaylist } from "./utils/youtube.ts";
 import { Room } from "./room.ts";
@@ -90,10 +93,17 @@ process.on("unhandledRejection", (reason) => {
 server?.listen(config.PORT, config.HOST);
 
 const io = new Server(server, {
-  cors: {},
+  cors: {
+    origin: corsOrigin,
+    methods: ["GET", "POST", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Host-Token", "X-Sidecar-Secret"],
+    credentials: true,
+  },
   transports: ["websocket"],
   pingInterval: 25000,
   pingTimeout: 60000,
+  perMessageDeflate: false,
+  maxHttpBufferSize: 1e6,
 });
 io.engine.use(async (req: any, res: Response, next: () => void) => {
   const roomId = req._query.roomId;
@@ -104,8 +114,14 @@ io.engine.use(async (req: any, res: Response, next: () => void) => {
   // If it doesn't exist, we may fail later with "invalid namespace"
   const shard = resolveShard(roomId);
   const key = "/" + roomId;
+  if (rooms.has(key)) {
+    return next();
+  }
   // Check to make sure this shard should load this room
   const isCorrectShard = !config.SHARD || shard === Number(config.SHARD);
+  if (!isCorrectShard || rooms.size >= MAX_ROOMS) {
+    return next();
+  }
   // Get the room data from postgres (never let a DB hiccup hang the handshake)
   let persistedRoom: PersistentRoom | undefined;
   try {
@@ -119,7 +135,7 @@ io.engine.use(async (req: any, res: Response, next: () => void) => {
     console.warn("[WARNING]: room preload query failed: %s", e?.message ?? e);
   }
   // Only recover rooms that actually exist in Postgres (prevents bypassing /createRoom & MAX_ROOMS)
-  if (isCorrectShard && !rooms.has(key) && persistedRoom) {
+  if (!rooms.has(key) && persistedRoom) {
     const data = persistedRoom.data
       ? JSON.stringify(persistedRoom.data)
       : undefined;
@@ -147,7 +163,32 @@ const runSafely = (fn: () => unknown, label: string) => {
 };
 setInterval(() => runSafely(minuteMetrics, "minuteMetrics"), 60 * 1000);
 setInterval(() => runSafely(release, "release"), releaseInterval);
-setInterval(() => runSafely(saveRooms, "saveRooms"), 1000);
+const scheduleSaveRooms = () => {
+  setTimeout(async () => {
+    try {
+      await saveRooms();
+    } catch (e: any) {
+      console.warn("[WARNING]: saveRooms failed: %s", e?.message ?? e);
+    } finally {
+      scheduleSaveRooms();
+    }
+  }, config.SAVE_ROOMS_INTERVAL_MS);
+};
+scheduleSaveRooms();
+if (!config.SHARD || Number(config.SHARD) === 1) {
+  const schedulePostgresCleanup = () => {
+    setTimeout(async () => {
+      try {
+        await cleanupPostgres();
+      } catch (e: any) {
+        console.warn("[WARNING]: cleanupPostgres failed: %s", e?.message ?? e);
+      } finally {
+        schedulePostgresCleanup();
+      }
+    }, 5 * 60 * 1000);
+  };
+  void cleanupPostgres().finally(schedulePostgresCleanup);
+}
 if (process.env.NODE_ENV === "development") {
   try {
     import("./vmWorker.ts");
@@ -170,7 +211,14 @@ app.use(
     exposedHeaders: ["Content-Range", "Content-Length", "Accept-Ranges"],
   }),
 );
-app.use(cors({ origin: corsOrigin, methods: ["GET", "POST", "OPTIONS"] }));
+app.use(
+  cors({
+    origin: corsOrigin,
+    methods: ["GET", "POST", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Host-Token", "X-Sidecar-Secret"],
+    credentials: true,
+  }),
+);
 app.use(rateLimit(RATE_LIMITS.global));
 app.use(bodyParser.json());
 app.use(bodyParser.raw({ type: "text/plain", limit: 1000000 }));
@@ -225,7 +273,7 @@ app.post("/api/client-error", (req, res) => {
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
     console.error("[ClientError]", JSON.stringify(body));
-  } catch {}
+  } catch { }
   res.status(204).end();
 });
 
@@ -250,7 +298,8 @@ app.get("/api/ice-servers", (_req, res) => {
         for (const s of parsed) {
           if (s && s.urls) servers.push(s);
         }
-      }    } catch (e) {
+      }
+    } catch (e) {
       console.warn("[ice-servers] Failed to parse ICE_SERVERS_JSON:", e);
     }
   }
@@ -274,7 +323,6 @@ app.get("/api/ice-servers", (_req, res) => {
 // Bounded: every entry can be ~1 MB, and the box only has 1 GB of RAM.
 const SUBTITLE_CACHE_MAX = Number(process.env.SUBTITLE_CACHE_MAX || 150);
 const memorySubtitleCache = new Map<string, { buffer: Buffer; expiresAt: number }>();
-const roomHosts = new Map<string, string>();
 const MAX_ROOMS = Number(process.env.MAX_ROOMS || 200);
 
 function cacheSubtitle(hash: string, buffer: Buffer, ttlMs: number): void {
@@ -304,7 +352,10 @@ function readSubtitle(hash: string): Buffer | undefined {
 app.get("/subtitle/:hash", async (req, res) => {
   const hash = req.params.hash;
   const key = "subtitle:" + hash;
-  let buf = await redis?.getBuffer(key);
+  let buf: Buffer | null | undefined;
+  try {
+    buf = await redis?.getBuffer(key);
+  } catch { }
   if (!buf) {
     buf = readSubtitle(hash);
   }
@@ -312,24 +363,48 @@ app.get("/subtitle/:hash", async (req, res) => {
     res.status(404).end("not found");
     return;
   }
-  await redis?.expire(key, 24 * 60 * 60);
+  try {
+    await redis?.expire(key, 24 * 60 * 60);
+  } catch { }
   res.setHeader("Content-Encoding", "gzip");
   res.setHeader("Content-Type", "text/vtt; charset=utf-8");
   res.end(buf);
 });
 
-app.use(compression());
+app.use(
+  compression({
+    filter: (req, res) => {
+      const p = req.path || "";
+      if (
+        p.startsWith("/stream") ||
+        p.startsWith("/proxy") ||
+        p.startsWith("/data")
+      ) {
+        return false;
+      }
+      const ct = String(res.getHeader("Content-Type") || "");
+      if (
+        ct.startsWith("video/") ||
+        ct.startsWith("audio/") ||
+        ct === "application/octet-stream"
+      ) {
+        return false;
+      }
+      return compression.filter(req, res);
+    },
+  }),
+);
 
 app.post("/subtitle", async (req, res) => {
   const data = req.body;
-  if (!data) {
-    res.status(400).json({ error: "no subtitle data" });
+  if (!data || (typeof data !== "string" && !Buffer.isBuffer(data))) {
+    res.status(400).json({ error: "invalid subtitle data" });
     return;
   }
   // calculate hash, gzip and save
   const hash = crypto
     .createHash("sha256")
-    .update(data, "utf8")
+    .update(typeof data === "string" ? Buffer.from(data, "utf8") : data)
     .digest()
     .toString("hex");
   let gzipData = gzipSync(data);
@@ -339,9 +414,13 @@ app.post("/subtitle", async (req, res) => {
     res.status(413).json({ error: "Subtitle too large (max 1MB compressed)" });
     return;
   }
-  if (redis) {
-    await redis.setex("subtitle:" + hash, 24 * 60 * 60, gzipData);
-  } else {
+  try {
+    if (redis) {
+      await redis.setex("subtitle:" + hash, 24 * 60 * 60, gzipData);
+    } else {
+      cacheSubtitle(hash, gzipData, 24 * 60 * 60 * 1000);
+    }
+  } catch {
     cacheSubtitle(hash, gzipData, 24 * 60 * 60 * 1000);
   }
   redisCount("subUploads");
@@ -381,12 +460,27 @@ app.get("/downloadSubtitles", async (req, res) => {
       return;
     }
 
-    // Fetch subtitle text from directDownloadLink
-    const subResp = await axios.get(directDownloadLink, {
+    const safeTarget = await validateSafeExternalUrl(directDownloadLink);
+    if (!safeTarget) {
+      res.status(403).json({ error: "Blocked subtitle download URL" });
+      return;
+    }
+
+    // Fetch subtitle text from directDownloadLink with strict redirect & size limits
+    const subResp = await axios.get(safeTarget.url.toString(), {
       responseType: "arraybuffer",
       timeout: 10000,
+      maxRedirects: 0,
+      maxContentLength: 2 * 1024 * 1024,
+      maxBodyLength: 2 * 1024 * 1024,
+      httpAgent: safeTarget.httpAgent,
+      httpsAgent: safeTarget.httpsAgent,
     });
     const rawBuffer = Buffer.from(subResp.data);
+    if (rawBuffer.length > 2 * 1024 * 1024) {
+      res.status(413).json({ error: "Subtitle too large" });
+      return;
+    }
     const rawText = rawBuffer.toString("utf8");
 
     // Convert standard SRT to WebVTT format so all HTML5 video players can parse it
@@ -396,15 +490,23 @@ app.get("/downloadSubtitles", async (req, res) => {
     }
 
     const gzipData = gzipSync(Buffer.from(vttText, "utf8"));
+    if (gzipData.length > 1024 * 1024) {
+      res.status(413).json({ error: "Subtitle too large" });
+      return;
+    }
     const hash = crypto
       .createHash("sha256")
       .update(gzipData)
       .digest()
       .toString("hex");
 
-    if (redis) {
-      await redis.setex("subtitle:" + hash, 24 * 60 * 60, gzipData);
-    } else {
+    try {
+      if (redis) {
+        await redis.setex("subtitle:" + hash, 24 * 60 * 60, gzipData);
+      } else {
+        cacheSubtitle(hash, gzipData, 24 * 60 * 60 * 1000);
+      }
+    } catch {
       cacheSubtitle(hash, gzipData, 24 * 60 * 60 * 1000);
     }
 
@@ -437,7 +539,7 @@ app.get("/searchSubtitles", async (req, res) => {
       if (dnMatch) {
         try {
           title = decodeURIComponent(dnMatch[1].replace(/\+/g, " "));
-        } catch {}
+        } catch { }
       }
       if (!title) {
         try {
@@ -446,7 +548,7 @@ app.get("/searchSubtitles", async (req, res) => {
           if (p && p !== "stream") {
             title = decodeURIComponent(p);
           }
-        } catch {}
+        } catch { }
       }
     }
 
@@ -455,21 +557,34 @@ app.get("/searchSubtitles", async (req, res) => {
       try {
         let subUrl = "";
         if (url) {
+          const safeTarget = await validateSafeExternalUrl(url);
+          if (!safeTarget) {
+            res.status(403).json({ error: "Blocked subtitle hash URL" });
+            return;
+          }
           const startResp = await axios({
             method: "get",
-            url: url,
+            url: safeTarget.url.toString(),
             headers: { Range: "bytes=0-65535" },
             responseType: "arraybuffer",
             timeout: 5000,
+            maxRedirects: 0,
+            maxContentLength: 128 * 1024,
+            httpAgent: safeTarget.httpAgent,
+            httpsAgent: safeTarget.httpsAgent,
           });
           const start = startResp.data;
           const size = Number(startResp.headers["content-range"]?.split("/")[1]);
           const endResp = await axios({
             method: "get",
-            url: url,
+            url: safeTarget.url.toString(),
             headers: { Range: `bytes=${size - 65536}-` },
             responseType: "arraybuffer",
             timeout: 5000,
+            maxRedirects: 0,
+            maxContentLength: 128 * 1024,
+            httpAgent: safeTarget.httpAgent,
+            httpsAgent: safeTarget.httpsAgent,
           });
           const end = endResp.data;
           let hash = computeOpenSubtitlesHash(start, end, size);
@@ -644,9 +759,13 @@ app.get("/health/:metric", async (req, res) => {
 
 app.get("/timeSeries", async (req, res) => {
   if (req.query.key && req.query.key === config.STATS_KEY && redis) {
-    const timeSeriesData = await redis.lrange("timeSeries", 0, -1);
-    const timeSeries = timeSeriesData.map((entry) => JSON.parse(entry));
-    res.json(timeSeries);
+    try {
+      const timeSeriesData = await redis.lrange("timeSeries", 0, -1);
+      const timeSeries = timeSeriesData.map((entry) => JSON.parse(entry));
+      res.json(timeSeries);
+    } catch {
+      res.json([]);
+    }
   } else {
     res.status(403).json({ error: "Access Denied" });
   }
@@ -721,8 +840,11 @@ app.post("/createRoom", rateLimit(RATE_LIMITS.rooms), async (req, res) => {
   const decoded = decodedEarly;
   newRoom.creator = decoded?.email;
   newRoom.creatorUid = decoded?.uid;
-  if (req.body?.isPrivate === true && decoded?.uid) {
-    newRoom.lock = decoded.uid;
+  if (req.body?.isPrivate === true) {
+    (newRoom as any).isPrivate = true;
+    if (decoded?.uid) {
+      newRoom.lock = decoded.uid;
+    }
   }
   const preload = (req.body?.video || "").slice(0, 20000);
   if (preload) {
@@ -739,7 +861,6 @@ app.post("/createRoom", rateLimit(RATE_LIMITS.rooms), async (req, res) => {
   }
   const hostToken = mintHostToken(name, decoded?.uid || "");
   rooms.set(name, newRoom);
-  roomHosts.set(name, hostToken); // Keep for backwards compat, but verifyHostToken is source of truth
   res.json({ name, hostToken });
 });
 
@@ -760,8 +881,12 @@ app.post("/terminateRoom", async (req, res) => {
     res.status(403).json({ error: "Invalid or mismatched host token" });
     return;
   }
-  // Also verify the token's uid matches the room's creatorUid
-  if (room && room.creatorUid && verified.uid !== room.creatorUid) {
+  // Also verify the token's uid matches the room's creatorUid when creator was authenticated
+  if (room && (room as any).creatorAuthUid && verified.uid !== (room as any).creatorAuthUid) {
+    res.status(403).json({ error: "Host token does not match room creator" });
+    return;
+  }
+  if (room && !(room as any).creatorAuthUid && room.creatorUid && verified.uid && verified.uid !== room.creatorUid) {
     res.status(403).json({ error: "Host token does not match room creator" });
     return;
   }
@@ -778,11 +903,10 @@ app.post("/terminateRoom", async (req, res) => {
         // home instead of showing a stuck "Disconnected from server" modal.
         io.of(key).emit("REC:roomTerminated");
         io.of(key).disconnectSockets(true);
-      } catch {}
+      } catch { }
       const terminatedVideo = (room as any)?.video;
       room.destroy();
       rooms.delete(key);
-      roomHosts.delete(key);
       dropNamespace(key);
       // Purge any downloaded torrent chunks if no other active room is using the same video
       if (terminatedVideo) {
@@ -792,16 +916,16 @@ app.post("/terminateRoom", async (req, res) => {
         if (!stillInUse) {
           try {
             removeTorrent(terminatedVideo, `room ${key} terminated`);
-          } catch {}
+          } catch { }
         }
       }
       // Clean up Redis keys for this room
       if (redis) {
-        redis.del(`roomCounts:${key}`).catch(() => {});
-        redis.del(`roomRosters:${key}`).catch(() => {});
+        redis.del(`roomCounts:${key}`).catch(() => { });
+        redis.del(`roomRosters:${key}`).catch(() => { });
       }
       if (postgres) {
-        await postgres.query(`DELETE FROM room WHERE "roomId" = $1`, [key]).catch(() => {});
+        await postgres.query(`DELETE FROM room WHERE "roomId" = $1`, [key]).catch(() => { });
       }
     } catch (e) {
       console.warn("Failed to terminate room %s:", key, e);
@@ -870,8 +994,8 @@ app.post("/checkoutSub", async (req, res) => {
       {
         price:
           config.NODE_ENV === "development"
-            ? "price_HNGtabCzD5qyfd"
-            : "price_HNDBoPDI7yYRi9",
+            ? config.STRIPE_PRICE_ID_DEV || ""
+            : config.STRIPE_PRICE_ID_PROD || "",
         quantity: 1,
       },
     ],
@@ -927,8 +1051,13 @@ app.post("/manageSub", async (req, res) => {
 });
 
 app.delete("/deleteAccount", async (req, res) => {
-  // TODO pass this in req.query instead
-  const decoded = await validateUserToken(req.body?.uid, req.body?.token);
+  const bearer = req.headers.authorization?.startsWith("Bearer ")
+    ? req.headers.authorization.slice(7).trim()
+    : "";
+  const decoded = await validateUserToken(
+    req.body?.uid || String(req.query?.uid || ""),
+    bearer || req.body?.token || String(req.query?.token || ""),
+  );
   if (!decoded) {
     res.status(400).json({ error: "invalid user token" });
     return;
@@ -941,15 +1070,24 @@ app.delete("/deleteAccount", async (req, res) => {
       decoded.uid,
     ]);
   }
+  for (const room of rooms.values()) {
+    if (room.creatorAuthUid === decoded.uid || room.creatorUid === decoded.uid) {
+      room.creatorAuthUid = undefined;
+      room.creatorUid = undefined;
+    }
+  }
   await deleteUser(decoded.uid);
   redisCount("deleteAccount");
   res.json({});
 });
 
 app.get("/metadata", async (req, res) => {
+  const bearer = req.headers.authorization?.startsWith("Bearer ")
+    ? req.headers.authorization.slice(7).trim()
+    : "";
   const decoded = await validateUserToken(
-    String(req.query?.uid),
-    String(req.query?.token),
+    String(req.query?.uid || ""),
+    bearer || String(req.query?.token || ""),
   );
   let isSubscriber = await getIsSubscriberByUid(decoded?.uid);
   // Has the user ever been a subscriber?
@@ -983,9 +1121,9 @@ app.get("/metadata", async (req, res) => {
 // Adding the admin key must not lock out guests on its own: enforcement is a
 // deliberate flip (SEC_STREAM_AUTH=on) after the guest story is decided.
 const STREAM_AUTH_CONFIGURED = Boolean(config.FIREBASE_ADMIN_SDK_CONFIG);
-// STREAM_AUTH_ON can be enabled via environment variable SEC_STREAM_AUTH=on
-// Disabled by default so guest playback and direct browser stream elements are never blocked with 401
-const STREAM_AUTH_ON = (process.env.SEC_STREAM_AUTH === "on");
+const STREAM_AUTH_ON =
+  process.env.SEC_STREAM_AUTH === "on" ||
+  (Boolean(config.ADMIN_USER_EMAILS) && process.env.SEC_STREAM_AUTH !== "off");
 
 function isEmailAdmin(email?: string): boolean {
   if (!email) return false;
@@ -1026,7 +1164,7 @@ app.get("/.well-known/assetlinks.json", (_req, res) => {
   ]);
 });
 
-app.get("/download/android", (req, res) => {
+app.get("/download/android", async (req, res) => {
   const baseDir =
     typeof import.meta.dirname === "string"
       ? path.resolve(import.meta.dirname, "..")
@@ -1039,10 +1177,11 @@ app.get("/download/android", (req, res) => {
   ];
 
   for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
+    try {
+      await fs.promises.access(candidate);
       res.setHeader("Content-Type", "application/vnd.android.package-archive");
       return res.download(candidate, "Dipkri-WatchParty.apk");
-    }
+    } catch { }
   }
 
   res.status(404).send(
@@ -1053,7 +1192,7 @@ app.get("/download/android", (req, res) => {
   );
 });
 
-app.get("/download/desktop", (req, res) => {
+app.get("/download/desktop", async (req, res) => {
   const baseDir =
     typeof import.meta.dirname === "string"
       ? path.resolve(import.meta.dirname, "..")
@@ -1066,9 +1205,10 @@ app.get("/download/desktop", (req, res) => {
   ];
 
   for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
+    try {
+      await fs.promises.access(candidate);
       return res.download(candidate, "Dipkri-Desktop.exe");
-    }
+    } catch { }
   }
 
   res.status(404).send(
@@ -1123,13 +1263,13 @@ app.post("/streamKey", rateLimit(RATE_LIMITS.rooms), async (req, res) => {
 });
 
 app.use(
-  ["/data", "/stream", "/streamAudio", "/streamInfo", "/streamSubtitle"],
+  ["/data", "/stream", "/progress", "/streamAudio", "/streamInfo", "/streamSubtitle"],
   streamKeyGuard(STREAM_AUTH_ON),
 );
 
 // Direct torrent streaming endpoints for BitTorrent magnet links.
 // A player issues many range requests, so these get their own, higher budget.
-app.use(["/data", "/stream", "/streamAudio", "/streamInfo", "/streamSubtitle"],
+app.use(["/data", "/stream", "/progress", "/streamAudio", "/streamInfo", "/streamSubtitle"],
   rateLimit(RATE_LIMITS.stream));
 
 app.get("/data", handleTorrentData);
@@ -1150,15 +1290,8 @@ app.get("/resolveRoom/:vanity", async (req, res) => {
   res.json(result?.rows[0] ?? null);
 });
 
-app.get("/roomData/:roomId", async (req, res) => {
-  // Returns the room data given a room ID
-  // Only return data if the room doesn't have a password
-  // If it does, we could accept it as a URL parameter but for now just don't support
-  const result = await postgres?.query(
-    `SELECT data from room WHERE "roomId" = $1 and password IS NULL`,
-    ["/" + req.params.roomId],
-  );
-  res.json(result?.rows[0]?.data);
+app.get("/roomData/:roomId", (_req, res) => {
+  res.status(410).json({ error: "Endpoint removed" });
 });
 
 app.get("/resolveShard/:roomId", async (req, res) => {
@@ -1237,10 +1370,12 @@ app.post("/linkAccount", async (req, res) => {
 });
 
 app.delete("/linkAccount", async (req, res) => {
-  // TODO read from req.query instead
+  const bearer = req.headers.authorization?.startsWith("Bearer ")
+    ? req.headers.authorization.slice(7).trim()
+    : "";
   const decoded = await validateUserToken(
-    String(req.body?.uid),
-    String(req.body?.token),
+    String(req.body?.uid || req.query?.uid || ""),
+    bearer || String(req.body?.token || req.query?.token || ""),
   );
   if (!decoded) {
     res.status(400).json({ error: "invalid user token" });
@@ -1250,9 +1385,10 @@ app.delete("/linkAccount", async (req, res) => {
     res.status(400).json({ error: "invalid database client" });
     return;
   }
+  const kind = req.body?.kind ?? req.query?.kind;
   await postgres.query(
     "DELETE FROM link_account WHERE uid = $1 AND kind = $2",
-    [decoded.uid, req.body.kind],
+    [decoded.uid, kind],
   );
   res.json({});
 });
@@ -1280,47 +1416,66 @@ app.get("/proxy/*splat", async (req, res) => {
       return;
     }
 
-    // SSRF protection: block internal IPs and private ranges
-    if (await isBlockedHost(host)) {
+    // SSRF protection: validate URL, block internal/private IPs & pin DNS
+    const safeTarget = await validateSafeExternalUrl("https://" + host + pathname);
+    if (!safeTarget) {
       res.status(403).send("Blocked destination");
       return;
     }
 
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Security-Policy", "sandbox");
+
     if (pathname.endsWith("index-dvr.m3u8")) {
-      // VOD
-      // https://d2vjef5jvl6bfs.cloudfront.net/3012391a6c3e84c79ef6_gamesdonequick_41198403369_1681059003/chunked/index-dvr.m3u8
-      const resp = await axios.get("https://" + host + pathname);
-      const re2 = /(.*.ts)/g;
-      let repl = resp.data.replaceAll(re2, `$1?host=${host}`);
-      // Mark this as a VOD
+      const resp = await axios.get(safeTarget.url.toString(), {
+        timeout: 15000,
+        maxRedirects: 0,
+        maxContentLength: 10 * 1024 * 1024,
+        httpAgent: safeTarget.httpAgent,
+        httpsAgent: safeTarget.httpsAgent,
+      });
+      const re2 = /([^\s]+\.ts)/g;
+      let repl = String(resp.data || "").replaceAll(re2, `$1?host=${encodeURIComponent(host)}`);
       repl += "#EXT-X-ENDLIST";
+      res.setHeader("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8");
       res.send(repl);
     } else if (pathname.endsWith(".m3u8")) {
-      // Stream
-      // https://video-weaver.sea02.hls.ttvnw.net/v1/playlist/CrQEgv7Mz6nnsfJH3XtVQxeYXk8mViy1zNGWglcybvxZsI1rv3iLnjAnnqwCiVXCJ-DdD27J6RuFrLy7YUYwHUCKazIKICIupUCn9UXtaBYhBM5JIYqg9dz6NWYrCWU9HZJj2TGROv9mAOKuTR51YS82hdYL4PFZa3xxWXhgDsxXQHNDB03kY6S0aG0-EVva1xYrn5Ge6IAXRwug9QDGlb-ydtF3BtYppoTklVI7CVLySPPwbbt5Ow1JXdnKhLSwQEs4bh3BLwMnRBwUFI5nmE18BLYbkMOUivgYP5SSMgnGGlSkJO-iJNPWvepunEgyBUzB_7L-b1keTcV-Qak9IcWIITIWbRvmg6qB3ZSuWdcJgWKmdXdIn4qoRM4o16G1_0N_WRqPtMQFo0hmTlAVmHrzRArJQmaSgqAxZxRbFMd9RFeX6qjP9NtwguPbSeStdVbQxMNC34iavYUIxo8Ug812BHsG7J_kIlof2zkIqkEbP3oV3UkSByIo7xh9EEVargjaGDuQRt8zPQ6-fNBWJJe9F6IFu7lXBPIJ016lopyfcvTWjbLbBHsVkg6vG-3UISh0nud7KB5g5ipQePhtcFSI5hvjlfX1DAVHEpTWXkvlnL4wNqEqpBYL2btSXYeE1Cb-RAvrAT0s61usERcL2eI-S5aTcSO8_hxQ2afC7c9vlypOWgP6p6XNpViZHXmdXv4t-d68Z-MpLtSU7VbB3pRWnSswFFyA3W39ITic4lb97Djp3wHhGgz0Sy8aDb9r0tnphIYgASoJdXMtZWFzdC0yMKQG.m3u8
-      // Extract the edge URL host and add it to URL so proxy can fetch
-      const resp = await axios.get("https://" + host + pathname);
-      // const re = /https:\/\/(.*)\/v1\/segment\/(.*)/g;
-      // const match = re.exec(resp.data);
-      // const edgehost = match?.[1];
-      // const repl = resp.data.replaceAll(
-      //   re,
-      //   `/proxy/v1/segment/$2?host=${edgehost}`,
-      // );
+      const resp = await axios.get(safeTarget.url.toString(), {
+        timeout: 15000,
+        maxRedirects: 0,
+        maxContentLength: 10 * 1024 * 1024,
+        httpAgent: safeTarget.httpAgent,
+        httpsAgent: safeTarget.httpsAgent,
+      });
       const repl = resp.data;
+      res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
       res.send(repl);
     } else if (pathname.endsWith(".ts")) {
-      // Segment
-      const resp = await axios.get("https://" + host + pathname, {
-        responseType: "arraybuffer",
-      });
-      res.writeHead(200, {
-        "Content-Type": "application/octet-stream",
-        "Accept-Ranges": "bytes",
-        "Content-Length": resp.data.length,
-      });
-      res.write(resp.data);
-      res.end();
+      const abortCtrl = new AbortController();
+      const onClose = () => abortCtrl.abort();
+      req.on("close", onClose);
+      try {
+        const resp = await axios.get(safeTarget.url.toString(), {
+          responseType: "stream",
+          timeout: 15000,
+          maxRedirects: 0,
+          maxContentLength: 25 * 1024 * 1024,
+          httpAgent: safeTarget.httpAgent,
+          httpsAgent: safeTarget.httpsAgent,
+          signal: abortCtrl.signal,
+        });
+        const headers: Record<string, string> = {
+          "Content-Type": "application/octet-stream",
+          "Accept-Ranges": "bytes",
+        };
+        if (resp.headers["content-length"]) {
+          headers["Content-Length"] = String(resp.headers["content-length"]);
+        }
+        res.writeHead(200, headers);
+        await pipeline(resp.data, res);
+      } finally {
+        req.off("close", onClose);
+      }
     } else {
       res.status(404);
       res.end();
@@ -1342,20 +1497,21 @@ app.get("/stream-proxy", async (req, res) => {
       return;
     }
 
-    // SSRF protection: block internal IPs and private ranges
-    let targetHostname: string;
-    try {
-      targetHostname = new URL(rawUrl).hostname;
-    } catch {
-      res.status(400).send("Invalid URL format");
-      return;
-    }
-    if (await isBlockedHost(targetHostname)) {
+    // SSRF protection: validate URL, block internal/private IPs & pin DNS
+    const safeTarget = await validateSafeExternalUrl(rawUrl);
+    if (!safeTarget) {
       res.status(403).send("Blocked destination");
       return;
     }
 
-    let customHeaders: Record<string, string> = {
+    const ALLOWED_PROXY_REQ_HEADERS = new Set([
+      "referer",
+      "origin",
+      "user-agent",
+      "accept",
+      "accept-language",
+    ]);
+    const customHeaders: Record<string, string> = {
       "User-Agent":
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
     };
@@ -1364,9 +1520,13 @@ app.get("/stream-proxy", async (req, res) => {
       try {
         const parsed = JSON.parse(String(req.query.headers));
         if (typeof parsed === "object" && parsed !== null) {
-          customHeaders = { ...customHeaders, ...parsed };
+          for (const [k, v] of Object.entries(parsed)) {
+            if (ALLOWED_PROXY_REQ_HEADERS.has(k.toLowerCase()) && typeof v === "string") {
+              customHeaders[k] = v;
+            }
+          }
         }
-      } catch {}
+      } catch { }
     }
 
     if (req.query.referer) {
@@ -1376,18 +1536,22 @@ app.get("/stream-proxy", async (req, res) => {
       customHeaders["Origin"] = String(req.query.origin);
     }
 
+    const forwardHeaders: Record<string, string> = { ...customHeaders };
     const rangeHeader = req.headers.range ? String(req.headers.range) : undefined;
     if (rangeHeader) {
-      customHeaders["Range"] = rangeHeader;
+      forwardHeaders["Range"] = rangeHeader;
     }
 
     const isLikelyHls = rawUrl.includes(".m3u8");
-    const resp = await axios.get(rawUrl, {
-      headers: customHeaders,
+    const resp = await axios.get(safeTarget.url.toString(), {
+      headers: forwardHeaders,
       responseType: isLikelyHls ? "arraybuffer" : "stream",
       timeout: 15000,
       maxRedirects: 0,
+      maxContentLength: isLikelyHls ? 10 * 1024 * 1024 : undefined,
       validateStatus: () => true,
+      httpAgent: safeTarget.httpAgent,
+      httpsAgent: safeTarget.httpsAgent,
     });
     // Handle redirects safely with SSRF validation on Location
     if (resp.status >= 300 && resp.status < 400 && resp.headers.location) {
@@ -1407,19 +1571,22 @@ app.get("/stream-proxy", async (req, res) => {
     res.set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
     res.set("Access-Control-Allow-Headers", "*");
     res.set("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges");
+    res.set("X-Content-Type-Options", "nosniff");
+    res.set("Content-Security-Policy", "sandbox");
 
-    const contentType = resp.headers["content-type"] || "";
+    const rawCt = String(resp.headers["content-type"] || "");
+    const lowerCt = rawCt.toLowerCase();
 
     if (
       isLikelyHls &&
-      (contentType.includes("mpegurl") ||
-        contentType.includes("application/x-mpegURL") ||
+      (lowerCt.includes("mpegurl") ||
         rawUrl.includes(".m3u8") ||
-        contentType.includes("text/plain"))
+        lowerCt.includes("text/plain"))
     ) {
       const text = Buffer.from(resp.data).toString("utf-8");
       if (text.trim().startsWith("#EXTM3U")) {
         const lines = text.split("\n");
+        const encodedHeaders = encodeURIComponent(JSON.stringify(customHeaders));
         const rewritten = lines.map((line) => {
           const trimmed = line.trim();
           if (!trimmed) return line;
@@ -1427,13 +1594,13 @@ app.get("/stream-proxy", async (req, res) => {
           if (trimmed.startsWith("#")) {
             return line.replace(/URI="([^"]+)"/g, (_match, uriVal) => {
               const abs = new URL(uriVal, rawUrl).toString();
-              const proxied = `/stream-proxy?url=${encodeURIComponent(abs)}&headers=${encodeURIComponent(JSON.stringify(customHeaders))}`;
+              const proxied = `/stream-proxy?url=${encodeURIComponent(abs)}&headers=${encodedHeaders}`;
               return `URI="${proxied}"`;
             });
           }
 
           const abs = new URL(trimmed, rawUrl).toString();
-          return `/stream-proxy?url=${encodeURIComponent(abs)}&headers=${encodeURIComponent(JSON.stringify(customHeaders))}`;
+          return `/stream-proxy?url=${encodeURIComponent(abs)}&headers=${encodedHeaders}`;
         });
 
         res.set("Content-Type", "application/vnd.apple.mpegurl");
@@ -1442,8 +1609,11 @@ app.get("/stream-proxy", async (req, res) => {
       }
     }
 
+    const SAFE_MEDIA_CT = /^(video\/|audio\/|application\/(?:vnd\.apple\.mpegurl|x-mpegurl|octet-stream|mp4|dash\+xml)|text\/vtt)/i;
+    const safeContentType = SAFE_MEDIA_CT.test(lowerCt) ? rawCt : "application/octet-stream";
+
     res.status(resp.status || 200);
-    if (contentType) res.set("Content-Type", contentType);
+    res.set("Content-Type", safeContentType);
     if (resp.headers["content-range"]) res.set("Content-Range", resp.headers["content-range"]);
     if (resp.headers["content-length"]) res.set("Content-Length", resp.headers["content-length"]);
     res.set("Accept-Ranges", resp.headers["accept-ranges"] || "bytes");
@@ -1458,7 +1628,7 @@ app.get("/stream-proxy", async (req, res) => {
         }
       });
       req.on("close", () => {
-        try { upstream.destroy?.(); } catch {}
+        try { upstream.destroy?.(); } catch { }
       });
       upstream.pipe(res);
     } else {
@@ -1511,12 +1681,40 @@ async function saveRooms() {
   let saveCount = 0;
   let skipCount = 0;
   const start = Date.now();
+  const emptyIdleMs = config.EMPTY_ROOM_IDLE_MINUTES * 60 * 1000;
+  const zombieIdleMs = config.ZOMBIE_ROOM_IDLE_MINUTES * 60 * 1000;
+  const now = Date.now();
   await Promise.all(
     Array.from(rooms.entries()).map(async ([key, room]) => {
       if (
         room.roster.length === 0 &&
+        room.vBrowser &&
+        Number(room.lastUpdateTime) < now - emptyIdleMs
+      ) {
+        try {
+          await room.stopVBrowserInternal();
+        } catch (e: any) {
+          console.warn("stopVBrowserInternal failed in saveRooms for %s:", key, e?.message ?? e);
+        }
+        if (room.vBrowser) {
+          room.vBrowserReleaseAttempts += 1;
+          if (room.vBrowserReleaseAttempts >= 3) {
+            console.warn(
+              "[VBROWSER] Force-clearing stuck vBrowser lock in empty room %s after %d failed attempts",
+              key,
+              room.vBrowserReleaseAttempts,
+            );
+            room.vBrowser = undefined;
+            room.vBrowserQueue = undefined;
+            room.vBrowserReleaseAttempts = 0;
+          }
+        }
+      }
+
+      if (
+        room.roster.length === 0 &&
         !room.vBrowser &&
-        Number(room.lastUpdateTime) < Date.now() - 8 * 60 * 60 * 1000
+        Number(room.lastUpdateTime) < now - emptyIdleMs
       ) {
         console.log(
           "freeing room %s from memory on shard %s",
@@ -1531,13 +1729,69 @@ async function saveRooms() {
         dropNamespace(key);
         // Clean up Redis keys for this room
         if (redis) {
-          redis.del(`roomCounts:${key}`).catch(() => {});
-          redis.del(`roomRosters:${key}`).catch(() => {});
+          redis.del(`roomCounts:${key}`).catch(() => { });
+          redis.del(`roomRosters:${key}`).catch(() => { });
+        }
+      } else if (
+        room.roster.length > 0 &&
+        (room.paused || !room.video) &&
+        now - room.lastActivityTime > zombieIdleMs
+      ) {
+        console.log(
+          "[ZOMBIE_ROOM] Closing inactive room %s after %d min idle",
+          key,
+          config.ZOMBIE_ROOM_IDLE_MINUTES,
+        );
+        try {
+          io.of(key).emit("REC:chat", {
+            id: "",
+            system: true,
+            msg: "Room closed due to inactivity.",
+          });
+          io.of(key).emit("errorMessage", "Room closed due to inactivity");
+          io.of(key).emit("REC:roomTerminated", {
+            reason: "Room closed due to inactivity.",
+          });
+          io.of(key).disconnectSockets(true);
+        } catch { }
+        const terminatedVideo = (room as any)?.video;
+        if (room.vBrowser) {
+          try {
+            await room.stopVBrowserInternal();
+          } catch {
+            room.vBrowser = undefined;
+          }
+        }
+        await room.saveRoom();
+        room.destroy();
+        rooms.delete(key);
+        saveCount += 1;
+        dropNamespace(key);
+        if (terminatedVideo) {
+          const stillInUse = Array.from(rooms.values()).some(
+            (r: any) => r?.video && r.video === terminatedVideo,
+          );
+          if (!stillInUse) {
+            try {
+              removeTorrent(terminatedVideo, `zombie room ${key} closed`);
+            } catch { }
+          }
+        }
+        if (redis) {
+          redis.del(`roomCounts:${key}`).catch(() => { });
+          redis.del(`roomRosters:${key}`).catch(() => { });
         }
       } else if (room.roster.length) {
-        room.lastUpdateTime = new Date();
-        await room.saveRoom();
-        saveCount += 1;
+        if (!room.paused && Boolean(room.video)) {
+          room.lastActivityTime = now;
+        }
+        if (room.isDirty) {
+          room.lastUpdateTime = new Date();
+          await room.saveRoom();
+          saveCount += 1;
+        } else {
+          skipCount += 1;
+        }
       } else {
         skipCount += 1;
       }
@@ -1570,7 +1824,24 @@ async function release() {
         Date.now() - Number(room.lastUpdateTime) > 5 * 60 * 1000;
       if (isTimedOut || (isRoomEmpty && isRoomIdle)) {
         console.log("[RELEASE] VM in room:", room.roomId);
-        room.stopVBrowserInternal();
+        try {
+          await room.stopVBrowserInternal();
+        } catch (e: any) {
+          console.warn("[RELEASE] stopVBrowserInternal failed for %s:", room.roomId, e?.message ?? e);
+        }
+        if (room.vBrowser) {
+          room.vBrowserReleaseAttempts += 1;
+          if (room.vBrowserReleaseAttempts >= 3) {
+            console.warn(
+              "[RELEASE] Force-clearing stuck vBrowser lock for %s after %d attempts",
+              room.roomId,
+              room.vBrowserReleaseAttempts,
+            );
+            room.vBrowser = undefined;
+            room.vBrowserQueue = undefined;
+            room.vBrowserReleaseAttempts = 0;
+          }
+        }
         if (isTimedOut) {
           room.addChatMessage(null, {
             id: "",
@@ -1681,6 +1952,23 @@ async function gracefulShutdown(signal: string): Promise<void> {
   shuttingDown = true;
   console.log(`[shutdown] ${signal}: closing ${rooms.size} room(s)`);
 
+  // Force exit safety timer if cleanup hangs
+  const forceExitTimer = setTimeout(() => {
+    console.warn("[shutdown] Force-exiting after 10s timeout");
+    process.exit(1);
+  }, 10000);
+  forceExitTimer.unref();
+
+  try {
+    server?.close();
+  } catch { }
+
+  // Flush dirty rooms to Postgres before disconnecting
+  const dirtyRooms = Array.from(rooms.values()).filter((r) => r.isDirty);
+  if (dirtyRooms.length > 0) {
+    await Promise.allSettled(dirtyRooms.map((r) => r.saveRoom()));
+  }
+
   for (const [key, room] of rooms) {
     try {
       io.of(key).emit("REC:chat", {
@@ -1689,20 +1977,31 @@ async function gracefulShutdown(signal: string): Promise<void> {
         msg: "The server is restarting. The party will be back in a few seconds.",
       });
       io.of(key).disconnectSockets(true);
-    } catch (e) {
+    } catch {
       // a broken namespace must not block the shutdown
     }
     try {
       room.destroy();
-    } catch (e) {}
+    } catch { }
   }
   rooms.clear();
-  roomHosts.clear();
 
-  // Clean up WebTorrent client and cache sweepers
+  try {
+    await new Promise<void>((resolve) => io.close(() => resolve()));
+  } catch { }
+
+  // Clean up WebTorrent client, ffmpeg processes, and cache sweepers
   destroyTorrentClient();
 
-  setTimeout(() => process.exit(0), 900);
+  try {
+    await postgres?.end();
+  } catch { }
+  try {
+    await redis?.quit();
+  } catch { }
+
+  clearTimeout(forceExitTimer);
+  process.exit(0);
 }
 
 process.on("SIGTERM", () => void gracefulShutdown("SIGTERM"));

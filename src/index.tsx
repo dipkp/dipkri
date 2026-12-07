@@ -3,7 +3,7 @@ import "./index.css";
 
 import React, { lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Route } from "react-router-dom";
+import { BrowserRouter, Route, Switch, Redirect } from "react-router-dom";
 
 import { App } from "./components/App/App";
 import { Home } from "./components/Home/Home";
@@ -31,10 +31,9 @@ const theme = createTheme({
  * first render: CSS can then drop browser affordances (selection, bounce) and the
  * React tree can hide website-only sections.
  */
-export const isNativeAndroid =
-  typeof window !== "undefined" &&
-  (Boolean((window as any).dipkriAndroid) ||
-    /dipkriNative/i.test(navigator.userAgent || ""));
+import { isNativeAndroidShell } from './utils/utils';
+
+export const isNativeAndroid = isNativeAndroidShell;
 
 if (isNativeAndroid && typeof document !== "undefined") {
   document.documentElement.classList.add("native-android");
@@ -92,8 +91,10 @@ if (firebaseConfig) {
 
 // Redirect old-style URLs
 if (window.location.hash && window.location.pathname === "/") {
-  const hashRoomId = window.location.hash.substring(1);
-  window.location.href = "/watch/" + hashRoomId;
+  const hashRoomId = window.location.hash.substring(1).trim();
+  if (/^[a-zA-Z0-9_-]{1,64}$/.test(hashRoomId)) {
+    window.location.href = "/watch/" + encodeURIComponent(hashRoomId);
+  }
 }
 
 interface ErrorBoundaryProps {
@@ -128,7 +129,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
         ts: new Date().toISOString(),
       };
       navigator.sendBeacon("/api/client-error", JSON.stringify(payload));
-    } catch {}
+    } catch { }
   }
 
   render() {
@@ -195,18 +196,23 @@ class Dipkri extends React.Component<{}, typeof DEFAULT_STATE & { authResolved: 
     if (firebaseConfig) {
       firebase.auth().onAuthStateChanged(async (user: firebase.User | null) => {
         if (user) {
-          // console.log(user);
           this.setState({ user, authResolved: true });
-          const token = await user.getIdToken();
-          const response = await window.fetch(
-            serverPath + `/metadata?uid=${user.uid}&token=${token}`,
-          );
-          const data = await response.json();
-          this.setState({
-            isSubscriber: data.isSubscriber,
-            streamPath: data.streamPath,
-            beta: data.beta,
-          });
+          try {
+            const token = await user.getIdToken();
+            const response = await window.fetch(
+              serverPath + `/metadata?uid=${user.uid}`,
+              { headers: { Authorization: `Bearer ${token}` } },
+            );
+            if (!response.ok) return;
+            const data = await response.json();
+            this.setState({
+              isSubscriber: data.isSubscriber,
+              streamPath: data.streamPath,
+              beta: data.beta,
+            });
+          } catch (err) {
+            console.warn("Metadata fetch failed:", err);
+          }
         } else {
           this.setState({
             user: undefined,
@@ -230,65 +236,70 @@ class Dipkri extends React.Component<{}, typeof DEFAULT_STATE & { authResolved: 
       <MantineProvider theme={theme} forceColorScheme="dark">
         <MetadataContext.Provider value={this.state}>
           <BrowserRouter>
-            <Route
-              path="/"
-              exact
-              render={(props) => {
-                return (
-                  <React.Fragment>
-                    {!isNativeAndroid && this.state.authResolved && !this.state.user && <TopBar hideNewRoom />}
-                    <Home />
-                    <Footer />
-                  </React.Fragment>
-                );
-              }}
-            />
-            <Route
-              path="/create"
-              exact
-              render={() => {
-                return <Create />;
-              }}
-            />
-            <Route
-              path="/watch/:roomId"
-              exact
-              render={(props) => {
-                return <App urlRoomId={props.match.params.roomId} />;
-              }}
-            />
-            <Route
-              path="/r/:vanity"
-              exact
-              render={(props) => {
-                return <App vanity={props.match.params.vanity} />;
-              }}
-            />
-            <Route path="/terms">
-              <TopBar />
-              <Terms />
-              <Footer />
-            </Route>
-            <Route path="/privacy">
-              <TopBar />
-              <Privacy />
-              <Footer />
-            </Route>
-            <Route path="/faq">
-              <TopBar />
-              <FAQ />
-              <Footer />
-            </Route>
-            <Route path="/discord/auth" exact>
-              <Discord />
-            </Route>
-            <Route path="/debug">
-              <TopBar />
-              <Suspense fallback={null}>
-                <Debug />
-              </Suspense>
-              <Footer />
-            </Route>
+            <Switch>
+              <Route
+                path="/"
+                exact
+                render={(props) => {
+                  return (
+                    <React.Fragment>
+                      {!isNativeAndroid && this.state.authResolved && !this.state.user && <TopBar hideNewRoom />}
+                      <Home />
+                      <Footer />
+                    </React.Fragment>
+                  );
+                }}
+              />
+              <Route
+                path="/create"
+                exact
+                render={() => {
+                  return <Create />;
+                }}
+              />
+              <Route
+                path="/watch/:roomId"
+                exact
+                render={(props) => {
+                  return <App urlRoomId={props.match.params.roomId} />;
+                }}
+              />
+              <Route
+                path="/r/:vanity"
+                exact
+                render={(props) => {
+                  return <App vanity={props.match.params.vanity} />;
+                }}
+              />
+              <Route path="/terms">
+                <TopBar />
+                <Terms />
+                <Footer />
+              </Route>
+              <Route path="/privacy">
+                <TopBar />
+                <Privacy />
+                <Footer />
+              </Route>
+              <Route path="/faq">
+                <TopBar />
+                <FAQ />
+                <Footer />
+              </Route>
+              <Route path="/discord/auth" exact>
+                <Discord />
+              </Route>
+              <Route path="/debug">
+                <TopBar />
+                <Suspense fallback={null}>
+                  <Debug />
+                </Suspense>
+                <Footer />
+              </Route>
+              <Route path="*">
+                <Redirect to="/" />
+              </Route>
+            </Switch>
           </BrowserRouter>
         </MetadataContext.Provider>
       </MantineProvider>
@@ -312,7 +323,7 @@ try {
       if (value !== null) window.localStorage.setItem(nextKey, value);
     }
   }
-} catch {}
+} catch { }
 
 const root = createRoot(container!);
 root.render(
@@ -321,11 +332,11 @@ root.render(
   </ErrorBoundary>,
 );
 
-if (typeof window !== "undefined" && "serviceWorker" in navigator && !isNativeAndroid) {
+if (typeof window !== "undefined" && "serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker
-      .register("/sw.min.js")
-      .then((reg) => console.log("PWA Service Worker registered:", reg.scope))
-      .catch((err) => console.warn("PWA Service Worker registration error:", err));
+      .getRegistrations()
+      .then((regs) => regs.forEach((r) => r.unregister().catch(() => { })))
+      .catch(() => { });
   });
 }

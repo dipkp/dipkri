@@ -41,8 +41,7 @@ export class NekoClient extends BaseClient implements EventEmitter<any> {
     this.emit(EVENT.TRACK, track, streams[0]);
   }
 
-  protected [EVENT.DATA](data: any) {
-    console.log("[DATA]", data);
+  protected [EVENT.DATA](_data: any) {
   }
 
   /////////////////////////////

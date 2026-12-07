@@ -301,7 +301,6 @@
   right: 4px;
 }
 
-
 .bubble {
   position: relative;
   max-width: 80%;
@@ -355,16 +354,6 @@
   gap: 4px;
   line-height: 1.2;
   color: var(--accent-primary, #6366f1);
-}
-
-.subscriberBadge {
-  background: linear-gradient(135deg, var(--accent-primary, #6366f1), #ec4899);
-  color: #ffffff;
-  font-size: 9px;
-  font-weight: 800;
-  padding: 1px 4px;
-  border-radius: 4px;
-  text-transform: uppercase;
 }
 
 /* Reply Quoted Snippet - Glassmorphism */
@@ -465,7 +454,6 @@
   align-items: center;
   margin-left: 2px;
 }
-
 
 /* Floating Corner Reaction Pill - Glassmorphism */
 .reactionBadge {
@@ -631,6 +619,14 @@
 .sendButton:disabled {
   opacity: 0.35;
   cursor: not-allowed;
+}
+
+.sendActive {
+  opacity: 1;
+}
+
+.sendDisabled {
+  opacity: 0.35;
 }
 
 /* Reply Preview Bar - Glassmorphism */

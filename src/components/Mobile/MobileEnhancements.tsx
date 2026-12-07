@@ -1,13 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
 import styles from "./MobileEnhancements.module.css";
-import {
-  WPIconChat,
-  WPIconPeople,
-  WPIconPlaylist,
-  WPIconSync,
-  WPIconSettings,
-} from "../Icons/CustomIcons";
+import { WPIconSync } from "../Icons/CustomIcons";
 
 interface FlyingEmoji {
   id: number;
@@ -54,16 +48,14 @@ export const MobileFloatingReactions = ({
   useEffect(() => {
     const updateOrientation = () => {
       if (typeof window === "undefined") return;
-      const screenType = window.screen?.orientation?.type;
-      if (screenType) {
-        setIsLandscapeViewport(screenType.startsWith("landscape"));
-        return;
-      }
       const activeTag = document.activeElement?.tagName;
       const isTyping = activeTag === "INPUT" || activeTag === "TEXTAREA";
-      if (!isTyping) {
-        setIsLandscapeViewport(window.innerWidth > window.innerHeight);
+      if (isTyping) return;
+      if (typeof window.matchMedia === "function") {
+        setIsLandscapeViewport(window.matchMedia("(orientation: landscape)").matches);
+        return;
       }
+      setIsLandscapeViewport(window.innerWidth > window.innerHeight);
     };
     updateOrientation();
     window.addEventListener("resize", updateOrientation);
@@ -120,9 +112,7 @@ export const MobileFloatingReactions = ({
   useEffect(() => {
     if (incomingReaction && incomingReaction.emoji && incomingReaction.ts !== lastIncomingTsRef.current) {
       lastIncomingTsRef.current = incomingReaction.ts;
-      if (Date.now() - lastLocalClickTsRef.current > 280) {
-        spawnFountain(incomingReaction.emoji);
-      }
+      spawnFountain(incomingReaction.emoji);
     }
   }, [incomingReaction, spawnFountain]);
 
@@ -150,8 +140,8 @@ export const MobileFloatingReactions = ({
   const portalTarget =
     typeof document !== "undefined"
       ? (document.fullscreenElement ||
-          (document as any).webkitFullscreenElement ||
-          document.body)
+        (document as any).webkitFullscreenElement ||
+        document.body)
       : null;
 
   const burstLayer =
@@ -241,64 +231,5 @@ export const MobileFloatingReactions = ({
         )}
       </div>
     </>
-  );
-};
-
-export const MobileTabBar = ({
-  activeTab,
-  onTabChange,
-  onOpenSettings,
-  participantCount,
-  playlistCount,
-  unreadCount,
-}: {
-  activeTab: "chat" | "people" | "playlist";
-  onTabChange: (tab: "chat" | "people" | "playlist") => void;
-  onOpenSettings?: () => void;
-  participantCount: number;
-  playlistCount: number;
-  unreadCount?: number;
-}) => {
-  return (
-    <div className={styles.mobileTabBar}>
-      <button
-        className={`${styles.mobileTab} ${activeTab === "chat" ? styles.active : ""}`}
-        onClick={() => onTabChange("chat")}
-      >
-        <div style={{ position: "relative", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
-          <WPIconChat size={16} />
-          {Boolean(unreadCount && unreadCount > 0 && activeTab !== "chat") && (
-            <span className={styles.notificationBadge}>
-              {(unreadCount ?? 0) > 99 ? "99+" : unreadCount}
-            </span>
-          )}
-        </div>
-        <span>Chat</span>
-      </button>
-      <button
-        className={`${styles.mobileTab} ${activeTab === "people" ? styles.active : ""}`}
-        onClick={() => onTabChange("people")}
-      >
-        <WPIconPeople size={16} />
-        <span>People ({participantCount})</span>
-      </button>
-      <button
-        className={`${styles.mobileTab} ${activeTab === "playlist" ? styles.active : ""}`}
-        onClick={() => onTabChange("playlist")}
-      >
-        <WPIconPlaylist size={16} />
-        <span>Queue ({playlistCount})</span>
-      </button>
-      {onOpenSettings && (
-        <button
-          className={styles.mobileTab}
-          onClick={onOpenSettings}
-          title="Room & Local Settings"
-        >
-          <WPIconSettings size={16} />
-          <span>Settings</span>
-        </button>
-      )}
-    </div>
   );
 };

@@ -11,11 +11,10 @@ import {
   getSubPrefs,
 } from "../PlayerSettings/playerSettings";
 import { audioEnhancer } from "../PlayerSettings/audioEnhancer";
-import { cleanMovieTitle } from "../Modal/SubtitleModal";
-import { serverPath } from "../../utils/utils";
+import { serverPath, cleanMediaTitle } from "../../utils/utils";
 import { withStreamKey } from "../../utils/streamAuth";
 
-export interface SubtitleCue {
+interface SubtitleCue {
   start: number;
   end: number;
   text: string;
@@ -61,7 +60,7 @@ function parseTimestamp(timeStr: string): number {
  *   (e.g. "Hi, uh,\nis this 3250 Brighton Beach?" -> "Hi, uh, is this 3250 Brighton Beach?"),
  *   while cleanly preserving multi-speaker dialogue lines (lines beginning with -, –, —).
  */
-export function cleanSubtitleString(raw: string): string {
+function cleanSubtitleString(raw: string): string {
   if (!raw) return "";
   const decoded = raw
     .replace(/<[^>]*>/g, "")
@@ -100,7 +99,7 @@ export function cleanSubtitleString(raw: string): string {
  * Robust in-memory parser for both .srt and .vtt subtitle formats.
  * Handles UTF-8 BOM, Windows/Unix line breaks, formatting tags, and entity codes.
  */
-export function parseSubtitleText(content: string): SubtitleCue[] {
+function parseSubtitleText(content: string): SubtitleCue[] {
   const cues: SubtitleCue[] = [];
   if (!content) return cues;
 
@@ -111,15 +110,16 @@ export function parseSubtitleText(content: string): SubtitleCue[] {
 
   for (const block of blocks) {
     const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
-    const timeLine = lines.find((l) => l.includes("-->"));
-    if (!timeLine) continue;
+    const timeIdx = lines.findIndex((l) => l.includes("-->"));
+    if (timeIdx === -1) continue;
+    const timeLine = lines[timeIdx];
 
     const [startStr, endStr] = timeLine.split("-->");
     if (!startStr || !endStr) continue;
 
     const start = parseTimestamp(startStr.trim().split(" ")[0]);
     const end = parseTimestamp(endStr.trim().split(" ")[0]);
-    const textLines = lines.filter((l) => l !== timeLine && !/^\d+$/.test(l));
+    const textLines = lines.slice(timeIdx + 1);
     const text = cleanSubtitleString(textLines.join("\n"));
 
     if (text && !isNaN(start) && !isNaN(end) && end > start) {
@@ -127,21 +127,23 @@ export function parseSubtitleText(content: string): SubtitleCue[] {
     }
   }
 
-  // Ensure cues are strictly sorted by start time for O(1)/O(log N) binary search
+  // Ensure cues are strictly sorted by start time for O(log N) binary search
   return cues.sort((a, b) => a.start - b.start);
 }
 
 /**
- * Ultra-fast binary search to locate cue at the target timestamp in O(log N) time.
+ * Collects all overlapping cues active at `time` using binary search + neighbor scan.
  */
-function binarySearchCue(cues: SubtitleCue[], time: number): number {
+function collectMatchingCues(cues: SubtitleCue[], time: number): { idx: number; text: string } {
   let low = 0;
   let high = cues.length - 1;
+  let hit = -1;
   while (low <= high) {
     const mid = (low + high) >> 1;
     const cue = cues[mid];
     if (time >= cue.start && time <= cue.end) {
-      return mid;
+      hit = mid;
+      break;
     }
     if (time < cue.start) {
       high = mid - 1;
@@ -149,7 +151,27 @@ function binarySearchCue(cues: SubtitleCue[], time: number): number {
       low = mid + 1;
     }
   }
-  return -1;
+  if (hit === -1) {
+    // Scan nearby cues in case an earlier long-duration cue spans past a shorter one
+    for (let i = Math.max(0, low - 5); i < Math.min(cues.length, low + 2); i++) {
+      if (time >= cues[i].start && time <= cues[i].end) {
+        hit = i;
+        break;
+      }
+    }
+  }
+  if (hit === -1) return { idx: -1, text: "" };
+  let startIdx = hit;
+  while (startIdx > 0 && time >= cues[startIdx - 1].start && time <= cues[startIdx - 1].end) {
+    startIdx--;
+  }
+  const activeTexts: string[] = [];
+  for (let i = startIdx; i < cues.length && cues[i].start <= time; i++) {
+    if (time <= cues[i].end && cues[i].text) {
+      activeTexts.push(cues[i].text);
+    }
+  }
+  return { idx: startIdx, text: activeTexts.join("\n") };
 }
 
 
@@ -218,6 +240,9 @@ export const LiveCaptions: React.FC<LiveCaptionsProps> = ({
   const parsedCuesRef = useRef<SubtitleCue[]>([]);
   const secondaryCuesRef = useRef<SubtitleCue[]>([]);
   const lastCueIndexRef = useRef<number>(-1);
+  const offsetMsRef = useRef<number>(getSubPrefs().offsetMs || 0);
+  const directSubMediaRef = useRef<string | undefined>(roomMedia);
+  directSubMediaRef.current = roomMedia;
   const currentRenderedTextRef = useRef<string>("");
   const currentSecondaryTextRef = useRef<string>("");
   const animFrameRef = useRef<number | null>(null);
@@ -263,6 +288,7 @@ export const LiveCaptions: React.FC<LiveCaptionsProps> = ({
   // Sync with global player settings events (toggling live captions on/off, changing language, styling)
   useEffect(() => {
     const handleSettingsChange = (e: Event) => {
+      offsetMsRef.current = getSubPrefs().offsetMs || 0;
       const detail = (e as CustomEvent).detail;
       if (detail && detail.liveCaptions !== undefined) {
         setEnabled(detail.liveCaptions);
@@ -305,11 +331,13 @@ export const LiveCaptions: React.FC<LiveCaptionsProps> = ({
     const handleLoadDirectSub = async (e: Event) => {
       const url = (e as CustomEvent).detail?.url;
       const label = (e as CustomEvent).detail?.label;
+      const expectedMedia = directSubMediaRef.current;
       if (url) {
         try {
           const resp = await fetch(url);
-          if (resp.ok) {
+          if (resp.ok && directSubMediaRef.current === expectedMedia) {
             const text = await resp.text();
+            if (directSubMediaRef.current !== expectedMedia) return;
             const cues = parseSubtitleText(text);
             if (cues.length > 0) {
               parsedCuesRef.current = cues;
@@ -396,7 +424,15 @@ export const LiveCaptions: React.FC<LiveCaptionsProps> = ({
 
     const loadSubtitlesData = async () => {
       try {
-        const resp = await fetch(roomSubtitle);
+        const fetchUrl =
+          roomSubtitle.includes("/streamSubtitle") || roomSubtitle.includes("/stream?")
+            ? await withStreamKey(roomSubtitle)
+            : roomSubtitle;
+        const resp = await fetch(fetchUrl);
+        if (resp.status === 503) {
+          showNotice("Server is busy extracting subtitles — try again in a moment.", 3500);
+          return;
+        }
         if (!resp.ok) return;
         const text = await resp.text();
         if (!isCancelled) {
@@ -599,7 +635,7 @@ export const LiveCaptions: React.FC<LiveCaptionsProps> = ({
     autoSearchAttemptedRef.current = searchKey;
 
     let isDisposed = false;
-    const cleanTitle = cleanMovieTitle(roomMedia);
+    const cleanTitle = cleanMediaTitle(roomMedia);
 
     const autoLoadSubtitles = async () => {
       if (isDisposed || isYouTube) return;
@@ -684,7 +720,6 @@ export const LiveCaptions: React.FC<LiveCaptionsProps> = ({
                       lastCueIndexRef.current = -1;
                       setHasLoadedCues(true);
                       showNotice(`Captions: ${chosenTrackName} (${cues.length} lines)`, 2500);
-                      console.log(`[LiveCaptions] Auto-loaded ${cues.length} HLS cues for ${chosenTrackName}`);
                       return;
                     }
                   }
@@ -734,7 +769,8 @@ export const LiveCaptions: React.FC<LiveCaptionsProps> = ({
                     const base = roomMedia.includes("&fileIndex=")
                       ? roomMedia.split("&fileIndex=")[0]
                       : roomMedia;
-                    const subUrl = `${base}&fileIndex=${subFile.index}`;
+                    const rawSubUrl = `${base}&fileIndex=${subFile.index}`;
+                    const subUrl = await withStreamKey(rawSubUrl);
                     const sResp = await fetch(subUrl);
                     if (sResp.ok) {
                       const sText = await sResp.text();
@@ -805,7 +841,9 @@ export const LiveCaptions: React.FC<LiveCaptionsProps> = ({
                     `${serverPath}/streamSubtitle?torrent=${encodeURIComponent(cleanTorrent)}&streamIndex=${chosenTrack.streamIndex}${fileIndexParam}`,
                   );
                   const sResp = await fetch(subUrl);
-                  if (sResp.ok) {
+                  if (sResp.status === 503) {
+                    showNotice("Server is busy extracting subtitles — try again in a moment.", 3500);
+                  } else if (sResp.ok) {
                     const sText = await sResp.text();
                     const cues = parseSubtitleText(sText);
                     if (cues.length > 0 && !isDisposed) {
@@ -904,117 +942,88 @@ export const LiveCaptions: React.FC<LiveCaptionsProps> = ({
   // Ultra-Low Latency Zero-Gap (~0.03s) 60fps/120fps Synchronized Subtitle Render Loop
   // --------------------------------------------------------------------------
   useEffect(() => {
+    if (!isFeatureActive || paused) {
+      return;
+    }
     let isMounted = true;
 
     const renderLoop = () => {
       if (!isMounted) return;
 
-      if (!paused) {
-        let currentTime = 0;
-        if (isYouTube && getYoutubeTime) {
-          try {
-            currentTime = getYoutubeTime();
-          } catch {
-            currentTime = 0;
-          }
-        } else {
-          const video = getActiveVideo();
-          if (video) {
-            currentTime = video.currentTime;
-          }
+      let currentTime = 0;
+      if (isYouTube && getYoutubeTime) {
+        try {
+          currentTime = getYoutubeTime();
+        } catch {
+          currentTime = 0;
         }
-
-        // High-precision 30ms (0.030s) acoustic onset lead compensation + user offset + stream ?ss= offset
-        let ssOffset = 0;
-        if (roomMedia && roomMedia.includes("ss=")) {
-          const m = roomMedia.match(/[?&]ss=([\d.]+)/);
-          if (m) ssOffset = Number(m[1]) || 0;
+      } else {
+        const video = getActiveVideo();
+        if (video) {
+          currentTime = video.currentTime;
         }
-        const userOffsetSec = (getSubPrefs().offsetMs || 0) / 1000;
-        const syncTime = currentTime + ssOffset + userOffsetSec + 0.030;
+      }
 
-        let matchedText = "";
-        const cues = parsedCuesRef.current;
+      // High-precision 30ms (0.030s) acoustic onset lead compensation + user offset + stream ?ss= offset
+      let ssOffset = 0;
+      if (roomMedia && roomMedia.includes("ss=")) {
+        const m = roomMedia.match(/[?&]ss=([\d.]+)/);
+        if (m) ssOffset = Number(m[1]) || 0;
+      }
+      const userOffsetSec = offsetMsRef.current / 1000;
+      const syncTime = currentTime + ssOffset + userOffsetSec + 0.030;
 
-        if (cues.length > 0 && !isYouTube) {
-          const lastIdx = lastCueIndexRef.current;
-          let activeIdx = -1;
+      let matchedText = "";
+      const cues = parsedCuesRef.current;
 
-          if (
-            lastIdx >= 0 &&
-            lastIdx < cues.length &&
-            syncTime >= cues[lastIdx].start &&
-            syncTime <= cues[lastIdx].end
-          ) {
-            activeIdx = lastIdx;
-          } else if (
-            lastIdx + 1 < cues.length &&
-            syncTime >= cues[lastIdx + 1].start &&
-            syncTime <= cues[lastIdx + 1].end
-          ) {
-            activeIdx = lastIdx + 1;
-            lastCueIndexRef.current = activeIdx;
-          } else {
-            activeIdx = binarySearchCue(cues, syncTime);
-            if (activeIdx !== -1) {
-              lastCueIndexRef.current = activeIdx;
-            }
-          }
-
-          if (activeIdx !== -1) {
-            const cue = cues[activeIdx];
-            matchedText = cue.text;
-          }
+      if (cues.length > 0 && (!isYouTube || Boolean(roomSubtitle))) {
+        const match = collectMatchingCues(cues, syncTime);
+        if (match.idx !== -1) {
+          lastCueIndexRef.current = match.idx;
+          matchedText = match.text;
         }
+      }
 
-        if (isYouTube) {
-          matchedText = "";
-        }
-
-        // Secondary check on active textTracks from native video
-        if (!matchedText && !isYouTube) {
-          const video = getActiveVideo();
-          if (video && video.textTracks && video.textTracks.length > 0) {
-            for (let i = 0; i < video.textTracks.length; i++) {
-              const track = video.textTracks[i];
-              if (track.mode === "disabled") continue;
-              if (track.activeCues && track.activeCues.length > 0) {
-                const texts: string[] = [];
-                for (let c = 0; c < track.activeCues.length; c++) {
-                  const cue = track.activeCues[c] as any;
-                  if (cue?.text) {
-                    const cleaned = cleanSubtitleString(cue.text);
-                    if (cleaned) {
-                      texts.push(cleaned);
-                    }
+      // Secondary check on active textTracks from native video
+      if (!matchedText && !isYouTube) {
+        const video = getActiveVideo();
+        if (video && video.textTracks && video.textTracks.length > 0) {
+          for (let i = 0; i < video.textTracks.length; i++) {
+            const track = video.textTracks[i];
+            if (track.mode === "disabled") continue;
+            if (track.activeCues && track.activeCues.length > 0) {
+              const texts: string[] = [];
+              for (let c = 0; c < track.activeCues.length; c++) {
+                const cue = track.activeCues[c] as any;
+                if (cue?.text) {
+                  const cleaned = cleanSubtitleString(cue.text);
+                  if (cleaned) {
+                    texts.push(cleaned);
                   }
                 }
-                if (texts.length > 0) {
-                  matchedText = cleanSubtitleString(texts.join("\n"));
-                  break;
-                }
+              }
+              if (texts.length > 0) {
+                matchedText = cleanSubtitleString(texts.join("\n"));
+                break;
               }
             }
           }
         }
+      }
 
-        if (matchedText !== currentRenderedTextRef.current) {
-          currentRenderedTextRef.current = matchedText;
-          setActiveText(matchedText);
-        }
+      if (matchedText !== currentRenderedTextRef.current) {
+        currentRenderedTextRef.current = matchedText;
+        setActiveText(matchedText);
+      }
 
-        let secMatched = "";
-        const secCues = secondaryCuesRef.current;
-        if (secCues.length > 0 && !isYouTube) {
-          const secIdx = binarySearchCue(secCues, syncTime);
-          if (secIdx !== -1) {
-            secMatched = secCues[secIdx].text;
-          }
-        }
-        if (secMatched !== currentSecondaryTextRef.current) {
-          currentSecondaryTextRef.current = secMatched;
-          setSecondaryText(secMatched);
-        }
+      let secMatched = "";
+      const secCues = secondaryCuesRef.current;
+      if (secCues.length > 0 && (!isYouTube || Boolean(roomSubtitle))) {
+        secMatched = collectMatchingCues(secCues, syncTime).text;
+      }
+      if (secMatched !== currentSecondaryTextRef.current) {
+        currentSecondaryTextRef.current = secMatched;
+        setSecondaryText(secMatched);
       }
 
       animFrameRef.current = requestAnimationFrame(renderLoop);
@@ -1028,7 +1037,7 @@ export const LiveCaptions: React.FC<LiveCaptionsProps> = ({
         cancelAnimationFrame(animFrameRef.current);
       }
     };
-  }, [paused, isYouTube, getYoutubeTime, getActiveVideo]);
+  }, [isFeatureActive, paused, isYouTube, roomSubtitle, roomMedia, getYoutubeTime, getActiveVideo]);
 
   if (!isFeatureActive) {
     return null;

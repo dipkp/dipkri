@@ -29,6 +29,10 @@ export class YouTube implements Player {
     return this.dipkriYTPlayer?.getPlaybackRate() ?? 1;
   };
 
+  getVideoData = () => {
+    return (this.dipkriYTPlayer as any)?.getVideoData?.();
+  };
+
   setPlaybackRate = (rate: number) => {
     this.dipkriYTPlayer?.setPlaybackRate(rate);
   };

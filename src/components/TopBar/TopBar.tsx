@@ -58,7 +58,7 @@ export async function createRoom(
   let data: any = null;
   try {
     data = raw ? JSON.parse(raw) : null;
-  } catch {}
+  } catch { }
 
   // Without this guard a failed create still navigated to "/watchundefined",
   // which looks exactly like "the room was never created".
@@ -78,7 +78,7 @@ export async function createRoom(
   if (cleanName) {
     try {
       localStorage.setItem("wp_last_room", cleanName);
-    } catch {}
+    } catch { }
   }
   if (openNewTab) {
     window.open("/watch" + name);
@@ -87,7 +87,7 @@ export async function createRoom(
   }
 }
 
-export const NewRoomButton = (props: {
+const NewRoomButton = (props: {
   size?: string;
   openNewTab?: boolean;
 }) => {
@@ -138,7 +138,7 @@ export const NewRoomButton = (props: {
   );
 };
 
-export const JoinRoomButton = (props: { size?: string }) => {
+const JoinRoomButton = (props: { size?: string }) => {
   const [opened, setOpened] = React.useState(false);
   return (
     <>
@@ -158,7 +158,7 @@ export const JoinRoomButton = (props: { size?: string }) => {
 
 type SignInButtonProps = {};
 
-export class SignInButton extends React.Component<SignInButtonProps> {
+class SignInButton extends React.Component<SignInButtonProps> {
   static contextType = MetadataContext;
   declare context: React.ContextType<typeof MetadataContext>;
   public state = { isLoginOpen: false, isProfileOpen: false, userImage: null };
@@ -246,9 +246,13 @@ export const TopBar = (props: {
 
   const copyRoomLink = useCallback(() => {
     if (typeof window !== "undefined") {
-      navigator.clipboard.writeText(window.location.href);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      navigator.clipboard
+        ?.writeText(window.location.href)
+        .then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 2000);
+        })
+        .catch(() => { });
     }
   }, []);
 
@@ -260,7 +264,7 @@ export const TopBar = (props: {
     }
     try {
       props.onBeforeEndParty?.();
-    } catch {}
+    } catch { }
     const cleanId = props.roomId?.replace(/^\//, "");
     try {
       fetch(`${serverPath}/terminateRoom`, {
@@ -270,12 +274,12 @@ export const TopBar = (props: {
           roomId: cleanId,
           hostToken: cleanId ? localStorage.getItem(`wp_host_${cleanId}`) || "" : "",
         }),
-      }).catch(() => {});
+      }).catch(() => { });
       desktopRoomEnd(cleanId);
       localStorage.removeItem("wp_last_room");
       localStorage.removeItem("wp_active_party");
       if (cleanId) localStorage.removeItem(`wp_playback_${cleanId}`);
-    } catch {}
+    } catch { }
     window.location.assign("/");
   };
 
@@ -499,7 +503,7 @@ export const TopBar = (props: {
                       text: `Join my dipkri watch party ${displayRoomCode}`,
                       url: window.location.href,
                     })
-                    .catch(() => {});
+                    .catch(() => { });
                 }}
                 style={{
                   background: "rgba(255, 255, 255, 0.06)",

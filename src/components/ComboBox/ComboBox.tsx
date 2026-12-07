@@ -8,11 +8,11 @@ import {
   isYouTube,
   isMovie,
   resolveMediaUrl,
+  cleanMovieTitle,
 } from "../../utils/utils";
 import { examples } from "../../utils/examples";
 import ChatVideoCard from "../ChatVideoCard/ChatVideoCard";
 import { Autocomplete, type AutocompleteProps } from "@mantine/core";
-import { cleanMovieTitle } from "../Controls/Controls";
 
 type ComboBoxProps = {
   roomSetMedia: (value: string) => void;
@@ -55,54 +55,63 @@ export class ComboBox extends React.Component<ComboBoxProps, ComboBoxState> {
   };
 
 
+  private searchGen = 0;
+
   doSearch = async () => {
+    const gen = ++this.searchGen;
     const rawValue = this.state.inputMedia;
     this.setState({ loading: true });
     const query: string = resolveMediaUrl(rawValue || "");
     let items: SearchResult[] = [];
-    if (
-      query === "" ||
-      // Anything that doesn't pass this check we pass to YouTube as a search query
-      (query && (isHttp(query) || isMagnet(query) || isMovie(query)))
-    ) {
-      if (!query && this.props.mediaPath) {
-        items = await getMediaPathResults(this.props.mediaPath, "");
-      }
-      if (query) {
-        let type: SearchResult["type"] = "file";
-        if (isYouTube(query)) {
-          type = "youtube";
+    try {
+      if (
+        query === "" ||
+        // Anything that doesn't pass this check we pass to YouTube as a search query
+        (query && (isHttp(query) || isMagnet(query) || isMovie(query)))
+      ) {
+        if (!query && this.props.mediaPath) {
+          items = await getMediaPathResults(this.props.mediaPath, "");
         }
-        if (isMagnet(query)) {
-          type = "magnet";
+        if (query) {
+          let type: SearchResult["type"] = "file";
+          if (isYouTube(query)) {
+            type = "youtube";
+          }
+          if (isMagnet(query)) {
+            type = "magnet";
+          }
+          const clean = cleanMovieTitle(query);
+          const displayName = clean.title
+            ? `${clean.title}${clean.meta ? ` (${clean.meta})` : ""}`
+            : (this.props.getMediaDisplayName ? this.props.getMediaDisplayName(query) : query);
+          // Create entry from user input
+          items = [
+            {
+              name: displayName,
+              channel: isMovie(query)
+                ? "🎬 Movie Stream"
+                : isMagnet(query)
+                  ? "🧲 Torrent Stream"
+                  : "Direct Video Stream",
+              type,
+              url: query,
+              duration: 0,
+            },
+          ];
         }
-        const clean = cleanMovieTitle(query);
-        const displayName = clean.title
-          ? `${clean.title}${clean.meta ? ` (${clean.meta})` : ""}`
-          : (this.props.getMediaDisplayName ? this.props.getMediaDisplayName(query) : query);
-        // Create entry from user input
-        items = [
-          {
-            name: displayName,
-            channel: isMovie(query)
-              ? "🎬 Movie Stream"
-              : isMagnet(query)
-              ? "🧲 Torrent Stream"
-              : "Direct Video Stream",
-            type,
-            url: query,
-            duration: 0,
-          },
-        ];
+      } else {
+        const data = await getYouTubeResults(query);
+        items = data;
       }
-    } else {
-      const data = await getYouTubeResults(query);
-      items = data;
+    } catch (e) {
+      console.warn("ComboBox doSearch failed:", e);
     }
-    this.setState({
-      loading: false,
-      items,
-    });
+    if (gen === this.searchGen) {
+      this.setState({
+        loading: false,
+        items,
+      });
+    }
   };
 
   debouncedSearch = debounce(this.doSearch);
@@ -306,64 +315,62 @@ export class ComboBox extends React.Component<ComboBoxProps, ComboBoxState> {
               boxSizing: "border-box",
             },
           }}
-        onFocus={(e: any) => {
-          this.setState(
-            {
-              // Display the real string value (currentMedia) when focused
-              inputMedia:
-                isHttp(currentMedia) || isMagnet(currentMedia) || isMovie(currentMedia)
-                  ? currentMedia
-                  : getMediaDisplayName(currentMedia),
-            },
-            () => {
-              if (
-                !this.state.inputMedia ||
-                (this.state.inputMedia &&
-                  (isHttp(this.state.inputMedia) ||
-                    isMagnet(this.state.inputMedia) ||
-                    isMovie(this.state.inputMedia)))
-              ) {
-                this.doSearch();
-              }
-              e.target.select();
-            },
-          );
-        }}
-        onBlur={() => {
-          if (this.blurTimer) {
-            clearTimeout(this.blurTimer);
-          }
-          this.blurTimer = setTimeout(() => {
-            this.setState({
-              inputMedia: undefined,
-              items: [],
-            });
-          }, 180);
-        }}
-        onKeyDown={(e: any) => {
-          if (e.key === "Enter") {
-            if (!this.state.inputMedia?.trim()) return;
-            const resolved = resolveMediaUrl(this.state.inputMedia.trim());
-            if (e.shiftKey) {
-              this.props.playlistAdd(resolved);
-              this.setState({ inputMedia: undefined, items: [] });
-              e.target.blur();
-            } else {
-              this.setMediaAndClose(resolved);
-              e.target.blur();
+          onFocus={(e: any) => {
+            const isPlayable = isHttp(currentMedia) || isMagnet(currentMedia) || isMovie(currentMedia);
+            this.setState(
+              {
+                // Only prefill raw playable URLs; never treat display labels like "Alice's screen" as a URL/search
+                inputMedia: isPlayable ? currentMedia : "",
+              },
+              () => {
+                if (
+                  !this.state.inputMedia ||
+                  (this.state.inputMedia &&
+                    (isHttp(this.state.inputMedia) ||
+                      isMagnet(this.state.inputMedia) ||
+                      isMovie(this.state.inputMedia)))
+                ) {
+                  this.doSearch();
+                }
+                e.target.select();
+              },
+            );
+          }}
+          onBlur={() => {
+            if (this.blurTimer) {
+              clearTimeout(this.blurTimer);
             }
+            this.blurTimer = setTimeout(() => {
+              this.setState({
+                inputMedia: undefined,
+                items: [],
+              });
+            }, 180);
+          }}
+          onKeyDown={(e: any) => {
+            if (e.key === "Enter") {
+              if (!this.state.inputMedia?.trim()) return;
+              const resolved = resolveMediaUrl(this.state.inputMedia.trim());
+              if (e.shiftKey) {
+                this.props.playlistAdd(resolved);
+                this.setState({ inputMedia: undefined, items: [] });
+                e.target.blur();
+              } else {
+                this.setMediaAndClose(resolved);
+                e.target.blur();
+              }
+            }
+          }}
+          placeholder="Paste link or magnet..."
+          value={
+            this.state.inputMedia !== undefined
+              ? this.state.inputMedia
+              : getMediaDisplayName(currentMedia)
           }
-        }}
-        placeholder="Paste link or magnet..."
-        value={
-          this.state.inputMedia !== undefined
-            ? this.state.inputMedia
-            : getMediaDisplayName(currentMedia)
-        }
-        renderOption={renderOption}
-        data={this.state.items.map((item) => item.url)}
-        filter={({ options }) => options}
-      />
+          renderOption={renderOption}
+          data={this.state.items.map((item) => item.url)}
+          filter={({ options }) => options}
+        />
 
         {/* Mobile Action Bar: Thumb-friendly buttons below input on mobile when user types/pastes */}
         {hasInput && (

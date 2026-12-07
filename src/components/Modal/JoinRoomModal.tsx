@@ -19,15 +19,17 @@ export const JoinRoomModal = ({
     if (code.includes("/watch/")) {
       code = code.split("/watch/")[1];
     } else if (code.includes("/r/")) {
-      const vanity = code.split("/r/")[1];
-      window.location.assign(`/r/${vanity}`);
+      const vanity = code.split("/r/")[1].split(/[?#]/)[0].replace(/\/+$/, "");
+      if (vanity) {
+        window.location.assign(`/r/${encodeURIComponent(vanity)}`);
+      }
       return;
     } else if (code.startsWith("/")) {
       code = code.replace(/^\//, "");
     }
 
-    // Remove any trailing query parameters or slashes
-    code = code.split("?")[0].replace(/\/+$/, "");
+    // Remove any trailing query parameters, hash fragments, or slashes
+    code = code.split(/[?#]/)[0].replace(/\/+$/, "");
 
     // If it's a numeric code with spaces or hyphens (e.g. "748 291" or "748-291"), normalize to digits
     if (/^\d[\d\s-]+\d$/.test(code)) {

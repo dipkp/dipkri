@@ -44,7 +44,7 @@ export const stripWebsiteWatermarks = (raw: string): string => {
     "1TamilMV|TamilMV|TamilBlasters|TamilRockers|TamilYogi|Movierulz|Bolly4u|" +
     "KatmovieHD|Vegamovies|YTS|YIFY|PSA|GalaxyRG|TGx|ETRG|RARBG|Extratorrent|" +
     "TorrentCounter|Cinemavilla|Kuttymovies|Pagalworld|PaglaMovies|Isaimini|" +
-    "MadrasRockers|MalluMv|JioRockers|BalaRockers|1TamilBlasters|capital|www";
+    "MadrasRockers|MalluMv|JioRockers|BalaRockers|1TamilBlasters|www";
 
   const siteRegex = new RegExp(`\\b(?:${sites})\\b\\s*[-_–—:]*\\s*`, "gi");
   name = name.replace(siteRegex, "");

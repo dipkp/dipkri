@@ -85,7 +85,13 @@ export const RemoteAudioRenderer: React.FC<{
       try {
         const ctx = ensureContext();
         await ctx.resume();
-        setCtxRunning(ctx.state === "running");
+        const running = ctx.state === "running";
+        setCtxRunning(running);
+        if (running) {
+          document.removeEventListener("pointerdown", unlock);
+          document.removeEventListener("touchstart", unlock);
+          document.removeEventListener("keydown", unlock);
+        }
       } catch {
         setCtxRunning(false);
       }
@@ -93,6 +99,7 @@ export const RemoteAudioRenderer: React.FC<{
 
     if (ctxRef.current?.state === "running") {
       setCtxRunning(true);
+      return;
     }
 
     document.addEventListener("pointerdown", unlock);
@@ -109,6 +116,8 @@ export const RemoteAudioRenderer: React.FC<{
   const remoteVideoUsers = (participants || []).filter(
     (p) => p.isVideoChat && p.id !== selfId,
   );
+  const remoteVideoUsersRef = useRef(remoteVideoUsers);
+  remoteVideoUsersRef.current = remoteVideoUsers;
 
   // Wire every remote stream into the context once it is running.
   useEffect(() => {
@@ -176,7 +185,7 @@ export const RemoteAudioRenderer: React.FC<{
 
       let maxRms = 0;
       for (const [id, { analyser }] of nodes.entries()) {
-        const participant = remoteVideoUsers.find((u) => u.id === id);
+        const participant = remoteVideoUsersRef.current.find((u) => u.id === id);
         if (participant?.isMuted) continue;
         analyser.getByteTimeDomainData(buf);
         let sumSq = 0;

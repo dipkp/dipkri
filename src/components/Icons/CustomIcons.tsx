@@ -16,7 +16,7 @@ interface BaseIconProps extends WPIconProps {
   children?: React.ReactNode;
 }
 
-export const WPIconBase = React.forwardRef<SVGSVGElement, BaseIconProps>(
+const WPIconBase = React.forwardRef<SVGSVGElement, BaseIconProps>(
   (
     {
       size = 24,
@@ -152,29 +152,6 @@ export const WPIconSkipForward = React.forwardRef<SVGSVGElement, WPIconProps>(
 );
 WPIconSkipForward.displayName = "WPIconSkipForward";
 
-// 4. WPIconSkipBackward - Modern media player prev track icon (Stop Bar + Triangle)
-export const WPIconSkipBackward = React.forwardRef<SVGSVGElement, WPIconProps>(
-  (props, ref) => (
-    <WPIconBase ref={ref} {...props}>
-      <rect
-        x="4.3"
-        y="5"
-        width="2.5"
-        height="14"
-        rx="1.25"
-        fill="currentColor"
-        stroke="none"
-      />
-      <path
-        d="M18 5.8c0-.78-.85-1.27-1.52-.87l-8.2 4.9c-.67.4-.67 1.34 0 1.74l8.2 4.9c.67.4 1.52-.09 1.52-.87V5.8z"
-        fill="currentColor"
-        stroke="none"
-      />
-    </WPIconBase>
-  )
-);
-WPIconSkipBackward.displayName = "WPIconSkipBackward";
-
 // 5. WPIconRewind10 - 10-second rewind circular icon with "10" badge
 export const WPIconRewind10 = React.forwardRef<SVGSVGElement, WPIconProps>(
   (props, ref) => (
@@ -275,25 +252,6 @@ export const WPIconSync = React.forwardRef<SVGSVGElement, WPIconProps>(
   )
 );
 WPIconSync.displayName = "WPIconSync";
-
-// 8. WPIconLoop - Smooth infinity loop with direction
-export const WPIconLoop = React.forwardRef<SVGSVGElement, WPIconProps>(
-  (props, ref) => (
-    <WPIconBase ref={ref} fill="none" stroke="currentColor" {...props}>
-      <path
-        d="M18.18 8.18a4.5 4.5 0 0 0-6.36 0L12 8.36l-.18-.18a4.5 4.5 0 1 0-6.36 6.36L12 21.08l6.36-6.36a4.5 4.5 0 0 0 0-6.36z"
-        stroke="none"
-      />
-      <path
-        d="M6.5 15.5A4 4 0 0 1 6.5 7.5c2 0 3.5 1.5 5.5 4.5 2 3 3.5 4.5 5.5 4.5a4 4 0 0 0 0-8c-2 0-3.5 1.5-5.5 4.5"
-        strokeWidth="1.9"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </WPIconBase>
-  )
-);
-WPIconLoop.displayName = "WPIconLoop";
 
 // 9. WPIconCaptions - Sleek closed captions rounded badge (Centered, supporting empty vs filled)
 export const WPIconCaptions = React.forwardRef<SVGSVGElement, WPIconProps>(
@@ -490,7 +448,6 @@ export const WPIconVolumeOn = React.forwardRef<SVGSVGElement, WPIconProps>(
   )
 );
 WPIconVolumeOn.displayName = "WPIconVolumeOn";
-export const WPIconVolumeHigh = WPIconVolumeOn;
 
 // 16. WPIconVolumeLow - Speaker horn + single acoustic sound wave
 export const WPIconVolumeLow = React.forwardRef<SVGSVGElement, WPIconProps>(
@@ -713,31 +670,6 @@ export const WPIconScreenshare = React.forwardRef<SVGSVGElement, WPIconProps>(
   )
 );
 WPIconScreenshare.displayName = "WPIconScreenshare";
-
-// 27. WPIconVBrowser - Virtual browser globe inside screen
-export const WPIconVBrowser = React.forwardRef<SVGSVGElement, WPIconProps>(
-  (props, ref) => (
-    <WPIconBase ref={ref} fill="none" stroke="currentColor" {...props}>
-      <rect
-        x="3"
-        y="3"
-        width="18"
-        height="14"
-        rx="2.5"
-        strokeWidth="1.8"
-      />
-      <circle cx="12" cy="10" r="4.5" strokeWidth="1.6" />
-      <path
-        d="M12 5.5c-1.5 2-2 3.5-2 4.5s.5 2.5 2 4.5c1.5-2 2-3.5 2-4.5s-.5-2.5-2-4.5z"
-        strokeWidth="1.5"
-      />
-      <line x1="7.7" y1="10" x2="16.3" y2="10" strokeWidth="1.5" />
-      <line x1="8" y1="20" x2="16" y2="20" strokeWidth="1.8" strokeLinecap="round" />
-      <line x1="12" y1="17" x2="12" y2="20" strokeWidth="1.8" strokeLinecap="round" />
-    </WPIconBase>
-  )
-);
-WPIconVBrowser.displayName = "WPIconVBrowser";
 
 // 28. WPIconFile - Document with folded corner
 export const WPIconFile = React.forwardRef<SVGSVGElement, WPIconProps>(
@@ -1068,26 +1000,6 @@ export const WPIconYouTube = React.forwardRef<SVGSVGElement, WPIconProps>(
 );
 WPIconYouTube.displayName = "WPIconYouTube";
 
-// 45. WPIconDiscord - Stylized controller/Discord mascot
-export const WPIconDiscord = React.forwardRef<SVGSVGElement, WPIconProps>(
-  (props, ref) => (
-    <WPIconBase ref={ref} fill="currentColor" stroke="none" {...props}>
-      <path d="M19.3 5.4A15.8 15.8 0 0 0 15.3 4a11 11 0 0 0-.5 1.1 14.8 14.8 0 0 0-5.6 0A10.8 10.8 0 0 0 8.7 4a15.9 15.9 0 0 0-4 1.4C2.1 9.3 1.4 17 2.1 19.8a16 16 0 0 0 4.9 2.5 12 12 0 0 0 1.1-1.7 10.3 10.3 0 0 1-1.7-.8c.1-.1.3-.2.4-.3a11.3 11.3 0 0 0 10.4 0c.1.1.3.2.4.3a10.3 10.3 0 0 1-1.7.8c.3.6.7 1.2 1.1 1.7a16 16 0 0 0 4.9-2.5c.8-3.4.1-10.8-2.6-14.4zM8.5 15.5c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2zm7 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2z" />
-    </WPIconBase>
-  )
-);
-WPIconDiscord.displayName = "WPIconDiscord";
-
-// 46. WPIconGitHub - Clean Octocat silhouette
-export const WPIconGitHub = React.forwardRef<SVGSVGElement, WPIconProps>(
-  (props, ref) => (
-    <WPIconBase ref={ref} fill="currentColor" stroke="none" {...props}>
-      <path d="M12 2C6.48 2 2 6.48 2 12c0 4.42 2.87 8.17 6.84 9.5.5.08.66-.23.66-.5v-1.69c-2.77.6-3.36-1.34-3.36-1.34-.46-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.87 1.52 2.34 1.07 2.91.83.1-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.92 0-1.11.38-2 1.03-2.71-.1-.25-.45-1.29.1-2.64 0 0 .84-.27 2.75 1.02.79-.22 1.65-.33 2.5-.33.85 0 1.71.11 2.5.33 1.91-1.29 2.75-1.02 2.75-1.02.55 1.35.2 2.39.1 2.64.65.71 1.03 1.6 1.03 2.71 0 3.82-2.34 4.66-4.57 4.91.36.31.69.92.69 1.85V21c0 .27.16.59.67.5C19.14 20.16 22 16.42 22 12A10 10 0 0 0 12 2z" />
-    </WPIconBase>
-  )
-);
-WPIconGitHub.displayName = "WPIconGitHub";
-
 // 47. WPIconDatabase - Stacked cylinder server database
 export const WPIconDatabase = React.forwardRef<SVGSVGElement, WPIconProps>(
   (props, ref) => (
@@ -1175,55 +1087,6 @@ export const WPIconSearch = React.forwardRef<SVGSVGElement, WPIconProps>(
   )
 );
 WPIconSearch.displayName = "WPIconSearch";
-
-// 53. WPIconHelp - Rounded question mark
-export const WPIconHelp = React.forwardRef<SVGSVGElement, WPIconProps>(
-  (props, ref) => (
-    <WPIconBase ref={ref} fill="none" stroke="currentColor" {...props}>
-      <circle cx="12" cy="12" r="10" strokeWidth="1.8" />
-      <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-      <line x1="12" y1="17" x2="12.01" y2="17" strokeWidth="2.5" strokeLinecap="round" />
-    </WPIconBase>
-  )
-);
-WPIconHelp.displayName = "WPIconHelp";
-
-// 54. WPIconSave - Modern save / floppy disk icon
-export const WPIconSave = React.forwardRef<SVGSVGElement, WPIconProps>(
-  (props, ref) => (
-    <WPIconBase ref={ref} fill="none" stroke="currentColor" {...props}>
-      <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-      <polyline points="17 21 17 13 7 13 7 21" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-      <polyline points="7 3 7 8 15 8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </WPIconBase>
-  )
-);
-WPIconSave.displayName = "WPIconSave";
-
-// 55. WPIconPaint - Artist palette / color picker
-export const WPIconPaint = React.forwardRef<SVGSVGElement, WPIconProps>(
-  (props, ref) => (
-    <WPIconBase ref={ref} fill="none" stroke="currentColor" {...props}>
-      <path d="M12 3a9 9 0 0 0-9 9c0 3.6 2.4 6.6 6 8.2.4.2.8-.1.8-.5v-1.2c0-.6.4-1 1-1h1.5c3.6 0 6.5-2.9 6.5-6.5C21 6.8 17 3 12 3z" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="7.5" cy="10.5" r="1.2" fill="currentColor" stroke="none" />
-      <circle cx="12" cy="7.5" r="1.2" fill="currentColor" stroke="none" />
-      <circle cx="16.5" cy="10.5" r="1.2" fill="currentColor" stroke="none" />
-    </WPIconBase>
-  )
-);
-WPIconPaint.displayName = "WPIconPaint";
-
-// 56. WPIconClipboard - Clipboard / paste icon
-export const WPIconClipboard = React.forwardRef<SVGSVGElement, WPIconProps>(
-  (props, ref) => (
-    <WPIconBase ref={ref} fill="none" stroke="currentColor" {...props}>
-      <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-      <rect x="8" y="2" width="8" height="4" rx="1" ry="1" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M9 12h6M9 16h4" strokeWidth="1.8" strokeLinecap="round" />
-    </WPIconBase>
-  )
-);
-WPIconClipboard.displayName = "WPIconClipboard";
 
 // 57. DipkriLogo - Official Dipkri Popcorn Brand Mark
 export const DipkriLogo = React.forwardRef<

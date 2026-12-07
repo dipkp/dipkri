@@ -61,7 +61,7 @@ export const EVENT = {
   },
 } as const;
 
-export type Events = typeof EVENT;
+type Events = typeof EVENT;
 
 export type WebSocketEvents =
   | SystemEvents
@@ -99,7 +99,7 @@ export type ScreenEvents =
   | typeof EVENT.SCREEN.RESOLUTION
   | typeof EVENT.SCREEN.SET;
 
-export type BroadcastEvents =
+type BroadcastEvents =
   | typeof EVENT.BROADCAST.STATUS
   | typeof EVENT.BROADCAST.CREATE
   | typeof EVENT.BROADCAST.DESTROY;

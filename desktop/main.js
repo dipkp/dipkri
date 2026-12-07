@@ -91,6 +91,9 @@ function startSidecar() {
 
   // Keep the child alive while we are alive; if the shell is force-killed the
   // pings stop and the sidecar cleans up after itself.
+  if (global.__dipkriHeartbeat) {
+    clearInterval(global.__dipkriHeartbeat);
+  }
   const heartbeat = setInterval(() => {
     if (!sidecar || !sidecar.connected) return;
     try {
@@ -98,11 +101,13 @@ function startSidecar() {
     } catch (e) {}
   }, 15000);
   heartbeat.unref();
+  global.__dipkriHeartbeat = heartbeat;
 
   sidecar.on("message", (msg) => {
     if (msg && msg.type === "ready" && Number.isInteger(msg.port)) {
       sidecarPort = msg.port;
       sidecarReady = true;
+      sidecarRestarts = 0;
       goneHandled = false;
       logLine(process.stdout, `[desktop] sidecar ready on ${sidecarUrl()}\n`);
       sendToWindow("dipkri:sidecar-port", sidecarPort);
@@ -130,7 +135,29 @@ function handleSidecarGone() {
     goneHandled = false;
     if (!quitting) {
       console.warn(`[desktop] restarting sidecar (${sidecarRestarts}/3)`);
-      startSidecar();
+      try {
+      session.defaultSession.setPermissionRequestHandler((_wc, _perm, callback) => {
+        callback(false);
+      });
+    } catch (e) {}
+
+    app.on("web-contents-created", (_event, contents) => {
+      contents.on("will-attach-webview", (e) => {
+        e.preventDefault();
+      });
+      if (mainWindow && contents !== mainWindow.webContents) {
+        const guardPopup = (e, url, _isInPlace, isMainFrame) => {
+          if (isMainFrame === false) return;
+          if (isAllowedPopup(url, APP_ORIGIN, AUTH_DOMAIN) || isAppUrl(url)) return;
+          e.preventDefault();
+        };
+        contents.on("will-navigate", guardPopup);
+        contents.on("will-redirect", guardPopup);
+        contents.setWindowOpenHandler(() => ({ action: "deny" }));
+      }
+    });
+
+    startSidecar();
     }
   }, 1500 * sidecarRestarts);
 }
@@ -165,7 +192,12 @@ function createWindow() {
     return {
       action: "allow",
       overrideBrowserWindowOptions: {
-        webPreferences: { preload: path.join(__dirname, "popup-preload.js") },
+        webPreferences: {
+          preload: path.join(__dirname, "popup-preload.js"),
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
       },
     };
   });
@@ -220,20 +252,32 @@ ipcMain.handle("dipkri:sidecar", (event) => {
 // app really leaves no video files behind.
 function stopSidecar() {
   return new Promise((resolve) => {
+    if (global.__dipkriHeartbeat) {
+      clearInterval(global.__dipkriHeartbeat);
+      global.__dipkriHeartbeat = null;
+    }
     if (!sidecar || sidecar.killed || sidecar.exitCode !== null) return resolve();
 
-    const done = () => resolve();
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
     // The child may need destroy (5 s) + cache retries (~2.5 s); killing it
     // earlier would leave the files behind.
     const timer = setTimeout(() => {
       try {
         sidecar.kill();
       } catch (e) {}
-      resolve();
+      done();
     }, 12000);
 
     const onCleanup = (msg) => {
-      if (msg && msg.type === "cleanup") resolve();
+      if (msg && msg.type === "cleanup") {
+        clearTimeout(timer);
+        setTimeout(done, 250);
+      }
     };
     sidecar.on("message", onCleanup);
 
@@ -295,6 +339,28 @@ if (!app.requestSingleInstanceLock()) {
         `Mozilla/5.0 (${platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`
       );
     } catch (e) {}
+
+    try {
+      session.defaultSession.setPermissionRequestHandler((_wc, _perm, callback) => {
+        callback(false);
+      });
+    } catch (e) {}
+
+    app.on("web-contents-created", (_event, contents) => {
+      contents.on("will-attach-webview", (e) => {
+        e.preventDefault();
+      });
+      if (mainWindow && contents !== mainWindow.webContents) {
+        const guardPopup = (e, url, _isInPlace, isMainFrame) => {
+          if (isMainFrame === false) return;
+          if (isAllowedPopup(url, APP_ORIGIN, AUTH_DOMAIN) || isAppUrl(url)) return;
+          e.preventDefault();
+        };
+        contents.on("will-navigate", guardPopup);
+        contents.on("will-redirect", guardPopup);
+        contents.setWindowOpenHandler(() => ({ action: "deny" }));
+      }
+    });
 
     startSidecar();
     createWindow();

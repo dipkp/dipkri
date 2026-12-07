@@ -35,7 +35,7 @@ import React from "react";
 //   </Modal>
 // );
 
-export function getDefaultSettings(): Settings {
+function getDefaultSettings(): Settings {
   return {};
 }
 
@@ -56,7 +56,7 @@ export function getCurrentSettings(): Settings {
 /**
  * Validate a setting string. Return a parsed setting object if valid, otherwise throw exception
  */
-export function validateSettingsString(
+function validateSettingsString(
   setting: string | null,
 ): Settings | null {
   if (!setting) {

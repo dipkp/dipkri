@@ -21,7 +21,6 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -29,6 +28,8 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -63,7 +64,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rootContainer: FrameLayout
     private lateinit var customViewContainer: FrameLayout
     private lateinit var webView: WebView
-    private val bridge = Bridge()
     private val googleSignInInFlight = AtomicBoolean(false)
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
@@ -157,7 +157,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(rootContainer)
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, insets ->
             val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
-            val imeBottom = if (imeVisible) {
+            val imeBottom = if (imeVisible && isEffectivelyImmersive()) {
                 insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
             } else {
                 0
@@ -192,9 +192,7 @@ class MainActivity : AppCompatActivity() {
             userAgentString = if (baseUa.contains("dipkriNative")) baseUa else "$baseUa dipkriNative"
         }
         webView.overScrollMode = View.OVER_SCROLL_NEVER
-        webView.isLongClickable = false
-        webView.isHapticFeedbackEnabled = false
-        webView.setOnLongClickListener { true }
+        webView.isLongClickable = true
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onShowFileChooser(
@@ -373,9 +371,7 @@ class MainActivity : AppCompatActivity() {
             ): Boolean {
                 val uri = request?.url ?: return false
                 val scheme = uri.scheme?.lowercase() ?: ""
-                val host = uri.host?.lowercase() ?: ""
-                val isAppOrigin = scheme == "https" && host == APP_HOST
-                if (isAppOrigin) {
+                if (isAppOrigin(uri)) {
                     return false
                 }
                 if (request?.isForMainFrame != true) {
@@ -393,7 +389,92 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        webView.addJavascriptInterface(bridge, "dipkriAndroid")
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(
+                webView,
+                "dipkriAndroidChannel",
+                setOf("https://$APP_HOST")
+            ) { _, message, sourceOrigin, isMainFrame, _ ->
+                if (!isMainFrame ||
+                    !sourceOrigin.scheme.equals("https", ignoreCase = true) ||
+                    !sourceOrigin.host.equals(APP_HOST, ignoreCase = true) ||
+                    (sourceOrigin.port != -1 && sourceOrigin.port != 443)
+                ) {
+                    return@addWebMessageListener
+                }
+                val raw = message.data ?: return@addWebMessageListener
+                val payload = try {
+                    JSONObject(raw)
+                } catch (_: Throwable) {
+                    return@addWebMessageListener
+                }
+                val action = payload.optString("action", "")
+                when (action) {
+                    "startNativeGoogleSignIn" -> runOnUiThread {
+                        if (!isTrustedOrigin()) {
+                            deliverGoogleError("Untrusted origin cannot initiate Google Sign-In.")
+                            return@runOnUiThread
+                        }
+                        launchNativeGoogleSignIn()
+                    }
+                    "clearCache" -> runOnUiThread {
+                        if (!isTrustedOrigin()) return@runOnUiThread
+                        if (::webView.isInitialized && !isFinishing && !isDestroyed) {
+                            webView.clearCache(true)
+                        }
+                    }
+                    "setPipAllowed" -> runOnUiThread {
+                        if (!isTrustedOrigin()) return@runOnUiThread
+                        val allowed = payload.optBoolean("allowed", false)
+                        pipAllowed = allowed
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+                        ) {
+                            buildPipParams(allowed)?.let { params ->
+                                try {
+                                    setPictureInPictureParams(params)
+                                } catch (_: Throwable) { }
+                            }
+                        }
+                    }
+                    "enterPictureInPicture" -> runOnUiThread {
+                        if (!isTrustedOrigin()) return@runOnUiThread
+                        val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+                        if (supported) {
+                            enterPictureInPictureInternal()
+                        }
+                    }
+                    "setFullscreenOrientation" -> runOnUiThread {
+                        if (!isTrustedOrigin()) return@runOnUiThread
+                        val fullscreen = payload.optBoolean("fullscreen", false)
+                        jsFullscreenMode = fullscreen
+                        if (fullscreen) {
+                            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+                            applySystemUiAndCutout(true)
+                        } else {
+                            if (customView != null) {
+                                hideCustomViewInternal()
+                            } else {
+                                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                                syncSystemBarsForCurrentState()
+                            }
+                            webView.post {
+                                ViewCompat.requestApplyInsets(webView)
+                            }
+                        }
+                    }
+                    "setVideoPlaying" -> runOnUiThread {
+                        if (!isTrustedOrigin()) return@runOnUiThread
+                        if (payload.optBoolean("playing", false)) {
+                            acquireWakeLock()
+                        } else {
+                            releaseWakeLock()
+                        }
+                    }
+                }
+            }
+        }
 
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -425,11 +506,13 @@ class MainActivity : AppCompatActivity() {
                         "handled" -> Unit
                         "stay-in-room" -> {
                             val now = System.currentTimeMillis()
-                            if (now - lastStayInRoomToastAt > 4000L) {
+                            if (now - lastStayInRoomToastAt < 2500L) {
+                                webView.loadUrl("https://$APP_HOST/?home=1")
+                            } else {
                                 lastStayInRoomToastAt = now
                                 android.widget.Toast.makeText(
                                     this@MainActivity,
-                                    "Room active — tap 'End' or Home icon to leave",
+                                    "Press Back again to leave room",
                                     android.widget.Toast.LENGTH_SHORT
                                 ).show()
                             }
@@ -481,14 +564,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun isVideoPlaying(): Boolean {
-        // Check if we're in a watch party room with active video
-        // Use pipAllowed flag (synced from JS) or check for room URLs (/watch or #room)
-        if (::webView.isInitialized) {
-            val url = webView.url ?: ""
-            // Consider video playing if: PiP is allowed (JS says so), or URL contains /watch or # (room paths)
-            return pipAllowed || url.contains("/watch") || url.contains("#")
-        }
-        return false
+        return pipAllowed
     }
 
     private fun syncSystemBarsForCurrentState() {
@@ -564,10 +640,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (::webView.isInitialized) {
+            webView.removeCallbacks(reapplyInsetsRunnable)
             webView.stopLoading()
-            webView.setOnLongClickListener(null)
             webView.webChromeClient = null
-            webView.removeJavascriptInterface("dipkriAndroid")
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                WebViewCompat.removeWebMessageListener(webView, "dipkriAndroidChannel")
+            }
             if (::rootContainer.isInitialized) {
                 rootContainer.removeView(webView)
             }
@@ -577,18 +655,20 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private val reapplyInsetsRunnable = Runnable {
+        if (::webView.isInitialized && !isFinishing && !isDestroyed) {
+            ViewCompat.requestApplyInsets(webView)
+        }
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         syncSystemBarsForCurrentState()
         // Force WebView to re-apply safe-area insets for CSS env(safe-area-inset-*)
         // after orientation change
-        webView.post {
-            ViewCompat.requestApplyInsets(webView)
-        }
-        // Delayed retry in case insets haven't propagated yet
-        webView.postDelayed({
-            ViewCompat.requestApplyInsets(webView)
-        }, 250)
+        webView.post(reapplyInsetsRunnable)
+        webView.removeCallbacks(reapplyInsetsRunnable)
+        webView.postDelayed(reapplyInsetsRunnable, 250)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -622,6 +702,10 @@ class MainActivity : AppCompatActivity() {
             )
         }
         if (!isInPictureInPictureMode) {
+            if (jsFullscreenMode) {
+                jsFullscreenMode = false
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
             syncSystemBarsForCurrentState()
         }
     }
@@ -730,102 +814,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Only allow native bridge calls when the WebView is displaying APP_ORIGIN. */
-    private fun isTrustedOrigin(): Boolean {
-        if (!::webView.isInitialized) return false
-        val currentUrl = webView.url ?: return false
-        val uri = Uri.parse(currentUrl)
+    private fun isAppOrigin(uri: Uri?): Boolean {
+        if (uri == null) return false
         return uri.scheme.equals("https", ignoreCase = true) &&
             uri.host.equals(APP_HOST, ignoreCase = true) &&
             (uri.port == -1 || uri.port == 443)
     }
 
-    inner class Bridge {
-        @JavascriptInterface
-        fun startNativeGoogleSignIn() {
-            runOnUiThread {
-                if (!isTrustedOrigin()) {
-                    deliverGoogleError("Untrusted origin cannot initiate Google Sign-In.")
-                    return@runOnUiThread
-                }
-                launchNativeGoogleSignIn()
-            }
-        }
-
-        @JavascriptInterface
-        fun clearCache() {
-            runOnUiThread {
-                if (!isTrustedOrigin()) return@runOnUiThread
-                if (::webView.isInitialized && !isFinishing && !isDestroyed) {
-                    webView.clearCache(true)
-                }
-            }
-        }
-
-        @JavascriptInterface
-        fun setPipAllowed(allowed: Boolean) {
-            runOnUiThread {
-                if (!isTrustedOrigin()) return@runOnUiThread
-                pipAllowed = allowed
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                    packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
-                ) {
-                    buildPipParams(allowed)?.let { params ->
-                        try {
-                            setPictureInPictureParams(params)
-                        } catch (_: Throwable) { }
-                    }
-                }
-            }
-        }
-
-        @JavascriptInterface
-        fun enterPictureInPicture(): Boolean {
-            val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
-            if (!supported) return false
-            runOnUiThread {
-                if (!isTrustedOrigin()) return@runOnUiThread
-                enterPictureInPictureInternal()
-            }
-            return true
-        }
-
-        @JavascriptInterface
-        fun setFullscreenOrientation(fullscreen: Boolean) {
-            runOnUiThread {
-                if (!isTrustedOrigin()) return@runOnUiThread
-                jsFullscreenMode = fullscreen
-                if (fullscreen) {
-                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
-                    applySystemUiAndCutout(true)
-                } else {
-                    if (customView != null) {
-                        hideCustomViewInternal()
-                    } else {
-                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                        syncSystemBarsForCurrentState()
-                    }
-                    // Force WebView to re-apply safe-area insets for CSS env(safe-area-inset-*)
-                    // after exiting fullscreen
-                    webView.post {
-                        ViewCompat.requestApplyInsets(webView)
-                    }
-                }
-            }
-        }
-
-        @JavascriptInterface
-        fun setVideoPlaying(playing: Boolean) {
-            runOnUiThread {
-                if (!isTrustedOrigin()) return@runOnUiThread
-                if (playing) {
-                    acquireWakeLock()
-                } else {
-                    releaseWakeLock()
-                }
-            }
-        }
+    /** Only allow native bridge calls when the WebView is displaying APP_ORIGIN. */
+    private fun isTrustedOrigin(): Boolean {
+        if (!::webView.isInitialized) return false
+        val currentUrl = webView.url ?: return false
+        return isAppOrigin(Uri.parse(currentUrl))
     }
 
     companion object {

@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useEffect, useRef, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { Badge, Menu, Progress } from "@mantine/core";
 import {
   formatTimestamp,
@@ -8,9 +9,11 @@ import {
   serverPath,
   type MovieServer,
   isMovie,
+  isNativeAndroidShell,
+  postAndroidBridgeMessage,
+  cleanMovieTitle,
 } from "../../utils/utils";
 import styles from "./Controls.module.css";
-import { stripWebsiteWatermarks } from "../../utils/regex";
 import {
   WPIconPlay,
   WPIconPause,
@@ -49,6 +52,8 @@ import {
 import {
   getPlayerSettings,
   setPlayerSettings,
+  getSubPrefs,
+  saveSubPrefs,
   PLAYER_SETTINGS_CHANGED_EVENT,
   PlayerSettingsState,
   CaptionSize,
@@ -60,57 +65,6 @@ import { qualityManager, QUALITY_PRESETS } from "../PlayerSettings/qualityManage
 import { audioEnhancer } from "../PlayerSettings/audioEnhancer";
 import { Chat } from "../Chat/Chat";
 import { PlayerSettingsMenu } from "./PlayerSettingsMenu";
-
-export const cleanMovieTitle = (raw: string): { title: string; meta: string } => {
-  if (!raw) return { title: "", meta: "" };
-  let name = raw;
-  const dnMatch = name.match(/[?&]dn=([^&]+)/i);
-  if (dnMatch) {
-    try {
-      name = decodeURIComponent(dnMatch[1].replace(/\+/g, " "));
-      if (name.includes("%")) {
-        try { name = decodeURIComponent(name); } catch {}
-      }
-    } catch {}
-  } else if (name.startsWith("magnet:")) {
-    const match = name.match(/dn=([^&]+)/i);
-    if (match) {
-      name = decodeURIComponent(match[1].replace(/\+/g, " "));
-    }
-  } else if (name.startsWith("http://") || name.startsWith("https://") || name.startsWith("/")) {
-    try {
-      const u = new URL(name, typeof window !== "undefined" ? window.location.origin : "http://localhost");
-      const torrentParam = u.searchParams.get("torrent");
-      if (torrentParam) {
-        const tDn = torrentParam.match(/[?&]dn=([^&]+)/i);
-        if (tDn) {
-          name = decodeURIComponent(tDn[1].replace(/\+/g, " "));
-        }
-      } else {
-        const last = u.pathname.split("/").filter(Boolean).pop();
-        if (last && last !== "stream") {
-          name = decodeURIComponent(last);
-        }
-      }
-    } catch {}
-  }
-  name = name.replace(/\.(mkv|mp4|webm|avi|mov|flv|m4v|ts)$/i, "");
-
-  // Strip website watermarks / domains e.g. www.1TamilMV.capital, [1TamilMV.org], etc.
-  name = stripWebsiteWatermarks(name);
-
-
-  name = name.replace(/[\._\-]/g, " ").replace(/\s+/g, " ").trim();
-
-  const yearMatch = name.match(/[\(\[]?\b(19\d\d|20\d\d)\b[\)\]]?/);
-  if (yearMatch && typeof yearMatch.index === "number") {
-    const endIdx = yearMatch.index + yearMatch[0].length;
-    const titlePart = name.slice(0, endIdx).trim();
-    const metaPart = name.slice(endIdx).replace(/^[\)\]\s\-_.]+/, "").trim();
-    return { title: titlePart, meta: metaPart };
-  }
-  return { title: name.trim(), meta: "" };
-};
 
 interface ControlsProps {
   duration: number;
@@ -186,6 +140,7 @@ interface ControlsProps {
   onScreenLockChange?: (locked: boolean) => void;
   hotMoments?: Array<{ timestamp: number; topEmoji: string; count: number }>;
   onStartIntermission?: (durationSec: number) => void;
+  hideCenterControls?: boolean;
 }
 
 export const Controls = (props: ControlsProps) => {
@@ -239,7 +194,8 @@ export const Controls = (props: ControlsProps) => {
 
   const [aspectRatio, setAspectRatio] = useState<string>("default");
   const [videoFlip, setVideoFlip] = useState<string>("normal");
-  const [subtitleOffset, setSubtitleOffset] = useState<number>(0);
+  const [subtitleOffset, setSubtitleOffset] = useState<number>(() => (getSubPrefs().offsetMs || 0) / 1000);
+  const touchScrubTimeRef = useRef<number | null>(null);
   const [isScreenLocked, setIsScreenLocked] = useState<boolean>(false);
   const [showLockOnly, setShowLockOnly] = useState<boolean>(false);
   const [brightness, setBrightness] = useState<number>(1);
@@ -257,8 +213,12 @@ export const Controls = (props: ControlsProps) => {
     };
   }, []);
   const [isPlayerSettingsOpen, setIsPlayerSettingsOpen] = useState<boolean>(false);
-  const [audioBoost, setAudioBoost] = useState<number>(1);
-  const [selectedQuality, setSelectedQuality] = useState<string>("auto");
+  const [audioBoost, setAudioBoost] = useState<number>(() =>
+    Math.max(1, Math.round((getPlayerSettings().audioBoost || 100) / 100)),
+  );
+  const [selectedQuality, setSelectedQuality] = useState<string>(
+    () => getPlayerSettings().quality || "auto",
+  );
 
   const isPlayerSettingsOpenRef = useRef(isPlayerSettingsOpen);
   isPlayerSettingsOpenRef.current = isPlayerSettingsOpen;
@@ -354,6 +314,12 @@ export const Controls = (props: ControlsProps) => {
     const handlePlayerSettingsChange = (e: any) => {
       if (e?.detail) {
         setPlayerSettingsState((prev) => ({ ...prev, ...e.detail }));
+        if (typeof e.detail.audioBoost === "number") {
+          setAudioBoost(Math.max(1, Math.round(e.detail.audioBoost / 100)));
+        }
+        if (typeof e.detail.quality === "string") {
+          setSelectedQuality(e.detail.quality);
+        }
       }
     };
     window.addEventListener(PLAYER_SETTINGS_CHANGED_EVENT, handlePlayerSettingsChange);
@@ -623,7 +589,11 @@ export const Controls = (props: ControlsProps) => {
       setIsPipActive(Boolean(document.pictureInPictureElement));
     };
 
-    const hasNativePip = Boolean((window as any).dipkriAndroid?.enterPictureInPicture);
+    const hasNativePip = Boolean(
+      isNativeAndroidShell ||
+        (window as any).dipkriAndroidChannel?.postMessage ||
+        (window as any).dipkriAndroid?.enterPictureInPicture,
+    );
     if ((document.pictureInPictureEnabled && !props.isYouTube) || hasNativePip) {
       setIsPipSupported(true);
     }
@@ -775,6 +745,21 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
   }, [props.video]);
 
   useEffect(() => {
+    return () => {
+      if (lockTimerRef.current) clearTimeout(lockTimerRef.current);
+      if (gestureHudTimerRef.current) clearTimeout(gestureHudTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isFullBleedVideo && isScreenLocked) {
+      setIsScreenLocked(false);
+      setShowLockOnly(false);
+      props.onScreenLockChange?.(false);
+    }
+  }, [isFullBleedVideo, isScreenLocked]);
+
+  useEffect(() => {
     if (!showUpNextCard || !nextPlaylistItem) {
       setUpNextCountdown(10);
       return;
@@ -796,7 +781,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, [showUpNextCard, nextPlaylistItem?.url, props.disabled]);
+  }, [showUpNextCard, nextPlaylistItem?.url, props.disabled, props.socket, props.video, props.roomPlaylistPlay]);
 
   const onMouseOver = () => {
     setShowTimestamp(true);
@@ -981,13 +966,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
 
   // Picture in Picture toggle (Native Android PiP or Web PiP)
   const togglePictureInPicture = async () => {
-    const androidBridge = (window as any).dipkriAndroid;
-    if (androidBridge?.enterPictureInPicture) {
-      try {
-        androidBridge.enterPictureInPicture();
-      } catch (err) {
-        console.warn("Android Picture-in-Picture error:", err);
-      }
+    if (postAndroidBridgeMessage("enterPictureInPicture")) {
       return;
     }
     const videoEl = document.getElementById("leftVideo") as HTMLVideoElement | null;
@@ -1383,7 +1362,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
               nameMap={props.nameMap}
               pictureMap={props.pictureMap || {}}
               socket={props.socket}
-              scrollTimestamp={Date.now()}
+              scrollTimestamp={props.chat?.length || 0}
               getMediaDisplayName={props.getMediaDisplayName || ((s) => s || "")}
               isChatDisabled={props.isChatDisabled}
               owner={props.owner}
@@ -1607,6 +1586,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
       )}
 
       {/* Center Playback Controls Overlay (Cinematic Netflix-style) */}
+      {!props.hideCenterControls && (
       <div className={styles.centerControlsRow}>
         {/* -10s Rewind */}
         <button
@@ -1650,6 +1630,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
           <WPIconForward10 size={22} />
         </button>
       </div>
+      )}
 
       {/* Bottom Controls Bar - Netflix/Prime Cinema Style */}
       <div
@@ -1705,7 +1686,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
                 if (!Number.isFinite(len) || len <= 0) return;
                 const target = len * pct;
                 if (Number.isFinite(target)) {
-                  roomSeek(target);
+                  touchScrubTimeRef.current = target;
                   resetHideTimer();
                 }
               } catch (err) {
@@ -1727,7 +1708,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
                 if (!Number.isFinite(len) || len <= 0) return;
                 const target = len * pct;
                 if (Number.isFinite(target)) {
-                  roomSeek(target);
+                  touchScrubTimeRef.current = target;
                   resetHideTimer();
                 }
               } catch (err) {
@@ -1736,6 +1717,10 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
             }}
             onTouchEnd={(e: any) => {
               e.stopPropagation();
+              if (!disabled && touchScrubTimeRef.current !== null && Number.isFinite(touchScrubTimeRef.current)) {
+                roomSeek(touchScrubTimeRef.current);
+              }
+              touchScrubTimeRef.current = null;
               resetHideTimer();
             }}
           >
@@ -2144,131 +2129,144 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
         </div>
       </div>
     
-      {/* Floating Settings Menu Popup (Images 2, 3, 4, 5) with Blue Theme (#38bdf8) */}
-      {isPlayerSettingsOpen && (
-        <>
-          <div
-            className={`${styles.settingsBackdrop} ${isPortraitMobile ? styles.settingsBackdropMobilePortrait : ""}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              setIsPlayerSettingsOpen(false);
-              resetHideTimer();
-            }}
-          />
-          <div
-            className={`${styles.settingsPopupWrapper} ${isPortraitMobile ? styles.settingsPopupWrapperMobilePortrait : ""}`}
-            onClick={(e) => e.stopPropagation()}
-            onTouchStart={(e) => e.stopPropagation()}
-            onTouchMove={(e) => e.stopPropagation()}
-            onTouchEnd={(e) => e.stopPropagation()}
-          >
-            <PlayerSettingsMenu
-
-              onOpenMovieLibrary={props.onOpenMovieModal}
-              isBottomSheet={isPortraitMobile}
-              onClose={() => {
+      {/* Floating Settings Menu Popup (portaled to fullscreenElement or body to escape playerOverlayWrapper stacking context) */}
+      {isPlayerSettingsOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <>
+            <div
+              className={`${styles.settingsBackdrop} ${isPortraitMobile ? styles.settingsBackdropMobilePortrait : ""}`}
+              onClick={(e) => {
+                e.stopPropagation();
                 setIsPlayerSettingsOpen(false);
                 resetHideTimer();
               }}
-              playbackRate={props.playbackRate || 1}
-              onSetPlaybackRate={(rate) => {
-                roomSetPlaybackRate(rate);
-                resetHideTimer();
-              }}
-              aspectRatio={aspectRatio}
-              onSetAspectRatio={(ratio) => {
-                setAspectRatio(ratio);
-                resetHideTimer();
-              }}
-              videoFlip={videoFlip}
-              onSetVideoFlip={(flip) => {
-                setVideoFlip(flip);
-                resetHideTimer();
-              }}
-              subtitleOffset={subtitleOffset}
-              onSetSubtitleOffset={(offset) => {
-                setSubtitleOffset(offset);
-                resetHideTimer();
-              }}
-              subtitled={subtitled}
-              onToggleSubtitles={(show) => {
-                props.localSetSubtitleMode(show ? "showing" : "hidden");
-                setPlayerSettings({ liveCaptions: show });
-                resetHideTimer();
-              }}
-              onUploadSubtitle={() => {
-                localSubtitleModal();
-                setIsPlayerSettingsOpen(false);
-              }}
-              subtitleTracks={attachedSubtitleTracks}
-              onSelectSubtitleTrack={(idx) => {
-                if (idx >= 100) {
-                  const embeddedTrack = attachedSubtitleTracks.find((t) => t.index === idx);
-                  if (embeddedTrack && (embeddedTrack as any).url) {
-                    props.socket?.emit("CMD:subtitle", (embeddedTrack as any).url);
-                    window.dispatchEvent(
-                      new CustomEvent("dipkri-load-embedded-subtitle", {
-                        detail: { url: (embeddedTrack as any).url, label: embeddedTrack.label },
-                      })
-                    );
-                  }
-                } else {
-                  props.localSetSubtitleMode("showing", undefined, idx);
-                }
-                resetHideTimer();
-              }}
-              currentSubtitleLabel={
-                attachedSubtitleTracks.find((t) => t.active)?.label ||
-                (props.roomSubtitle ? "Room Sub" : undefined)
-              }
-              audioBoost={audioBoost}
-              onSetAudioBoost={(boost) => {
-                setAudioBoost(boost);
-                setPlayerSettings({ audioBoost: boost * 100 });
-                const videoEl = document.getElementById("leftVideo") as HTMLMediaElement | null;
-                audioEnhancer.setBoost(boost * 100, videoEl || undefined);
-                resetHideTimer();
-              }}
-              quality={selectedQuality}
-              onSetQuality={(q) => {
-                setSelectedQuality(q);
-                qualityManager.applyQuality(q, props.isYouTube);
-                resetHideTimer();
-              }}
-              audioTracks={audioTracks}
-              currentAudioTrack={playerSettingsState.audioTrack ?? 0}
-              onSelectAudioTrack={(idx) => {
-                setPlayerSettings({ audioTrack: idx });
-                audioEnhancer.selectTrack(
-                  idx,
-                  document.getElementById("leftVideo") as HTMLMediaElement,
-                );
-                resetHideTimer();
-              }}
-              roomMedia={props.video}
-              socket={props.socket}
-              isYouTube={props.isYouTube}
-              downloaded={props.downloaded}
-              total={props.total}
-              speed={props.speed}
-              connections={props.connections}
-              downloadPercent={props.downloadPercent}
-              bufferedSeconds={props.bufferedSeconds}
-              serverPercent={props.serverPercent}
-              convertProgress={props.convertProgress}
-              showStatsOverlay={playerSettingsState.showStatsOverlay}
-              onToggleStatsOverlay={() => {
-                setPlayerSettings({ showStatsOverlay: !playerSettingsState.showStatsOverlay });
-                resetHideTimer();
-              }}
-              isMovie={props.isMovie ?? (props.video ? isMovie(props.video) : false)}
-              movieServer={props.movieServer}
-              onSelectMovieServer={props.onSelectMovieServer}
-              onChangeMovie={props.onOpenMovieModal}
             />
-          </div>
-        </>
-      )}
+            <div
+              className={`${styles.settingsPopupWrapper} ${isPortraitMobile ? styles.settingsPopupWrapperMobilePortrait : ""}`}
+              onClick={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onTouchMove={(e) => e.stopPropagation()}
+              onTouchEnd={(e) => e.stopPropagation()}
+            >
+              <PlayerSettingsMenu
+                disabled={disabled}
+                onOpenMovieLibrary={props.onOpenMovieModal}
+                isBottomSheet={isPortraitMobile}
+                onClose={() => {
+                  setIsPlayerSettingsOpen(false);
+                  resetHideTimer();
+                }}
+                playbackRate={props.playbackRate || 1}
+                onSetPlaybackRate={(rate) => {
+                  roomSetPlaybackRate(rate);
+                  resetHideTimer();
+                }}
+                aspectRatio={aspectRatio}
+                onSetAspectRatio={(ratio) => {
+                  setAspectRatio(ratio);
+                  resetHideTimer();
+                }}
+                videoFlip={videoFlip}
+                onSetVideoFlip={(flip) => {
+                  setVideoFlip(flip);
+                  resetHideTimer();
+                }}
+                subtitleOffset={subtitleOffset}
+                onSetSubtitleOffset={(offset) => {
+                  setSubtitleOffset(offset);
+                  const offsetMs = Math.round(offset * 1000);
+                  saveSubPrefs({ offsetMs });
+                  try {
+                    window.dispatchEvent(
+                      new CustomEvent(PLAYER_SETTINGS_CHANGED_EVENT, {
+                        detail: { subtitleOffsetMs: offsetMs },
+                      }),
+                    );
+                  } catch {}
+                  resetHideTimer();
+                }}
+                subtitled={subtitled}
+                onToggleSubtitles={(show) => {
+                  props.localSetSubtitleMode(show ? "showing" : "hidden");
+                  setPlayerSettings({ liveCaptions: show });
+                  resetHideTimer();
+                }}
+                onUploadSubtitle={() => {
+                  localSubtitleModal();
+                  setIsPlayerSettingsOpen(false);
+                }}
+                subtitleTracks={attachedSubtitleTracks}
+                onSelectSubtitleTrack={(idx) => {
+                  if (idx >= 100) {
+                    const embeddedTrack = attachedSubtitleTracks.find((t) => t.index === idx);
+                    if (embeddedTrack && (embeddedTrack as any).url) {
+                      props.socket?.emit("CMD:subtitle", (embeddedTrack as any).url);
+                      window.dispatchEvent(
+                        new CustomEvent("dipkri-load-embedded-subtitle", {
+                          detail: { url: (embeddedTrack as any).url, label: embeddedTrack.label },
+                        })
+                      );
+                    }
+                  } else {
+                    props.localSetSubtitleMode("showing", undefined, idx);
+                  }
+                  resetHideTimer();
+                }}
+                currentSubtitleLabel={
+                  attachedSubtitleTracks.find((t) => t.active)?.label ||
+                  (props.roomSubtitle ? "Room Sub" : undefined)
+                }
+                audioBoost={audioBoost}
+                onSetAudioBoost={(boost) => {
+                  setAudioBoost(boost);
+                  setPlayerSettings({ audioBoost: boost * 100 });
+                  const videoEl = document.getElementById("leftVideo") as HTMLMediaElement | null;
+                  audioEnhancer.setBoost(boost * 100, videoEl || undefined);
+                  resetHideTimer();
+                }}
+                quality={selectedQuality}
+                onSetQuality={(q) => {
+                  setSelectedQuality(q);
+                  setPlayerSettings({ quality: q });
+                  qualityManager.applyQuality(q, props.isYouTube);
+                  resetHideTimer();
+                }}
+                audioTracks={audioTracks}
+                currentAudioTrack={playerSettingsState.audioTrack ?? 0}
+                onSelectAudioTrack={(idx) => {
+                  setPlayerSettings({ audioTrack: idx });
+                  audioEnhancer.selectTrack(
+                    idx,
+                    document.getElementById("leftVideo") as HTMLMediaElement,
+                  );
+                  resetHideTimer();
+                }}
+                roomMedia={props.video}
+                socket={props.socket}
+                isYouTube={props.isYouTube}
+                downloaded={props.downloaded}
+                total={props.total}
+                speed={props.speed}
+                connections={props.connections}
+                downloadPercent={props.downloadPercent}
+                bufferedSeconds={props.bufferedSeconds}
+                serverPercent={props.serverPercent}
+                convertProgress={props.convertProgress}
+                showStatsOverlay={playerSettingsState.showStatsOverlay}
+                onToggleStatsOverlay={() => {
+                  setPlayerSettings({ showStatsOverlay: !playerSettingsState.showStatsOverlay });
+                  resetHideTimer();
+                }}
+                isMovie={props.isMovie ?? (props.video ? isMovie(props.video) : false)}
+                movieServer={props.movieServer}
+                onSelectMovieServer={props.onSelectMovieServer}
+                onChangeMovie={props.onOpenMovieModal}
+              />
+            </div>
+          </>,
+          document.fullscreenElement || (document as any).webkitFullscreenElement || document.body,
+        )}
     </div>
   );
 };

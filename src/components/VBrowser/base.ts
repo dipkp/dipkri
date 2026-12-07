@@ -78,11 +78,11 @@ export abstract class BaseClient extends EventEmitter<any> {
       this._ws = new WebSocket(
         `${url}?password=${encodeURIComponent(password)}`,
       );
-      this.emit("debug", `connecting to ${this._ws.url}`);
+      this.emit("debug", `connecting to ${url}`);
       this._ws.onmessage = this.onMessage.bind(this);
-      this._ws.onerror = () => this.onError.bind(this);
+      this._ws.onerror = (ev) => this.onError(ev);
       this._ws.onclose = () =>
-        this.onDisconnected.bind(this, new Error("websocket closed"));
+        this.onDisconnected(new Error("websocket closed"));
       this._timeout = window.setTimeout(this.onTimeout.bind(this), 15000);
     } catch (err: any) {
       this.onDisconnected(err);
@@ -350,7 +350,7 @@ export abstract class BaseClient extends EventEmitter<any> {
         "useinbandfec=1;stereo=1",
       );
 
-      this._peer!.setLocalDescription(d);
+      await this._peer!.setLocalDescription(d);
 
       this._ws!.send(
         JSON.stringify({
@@ -406,7 +406,7 @@ export abstract class BaseClient extends EventEmitter<any> {
       const { data } = payload as SignalCandidatePayload;
       const candidate: RTCIceCandidate = JSON.parse(data);
       if (this._peer) {
-        this._peer.addIceCandidate(candidate);
+        await this._peer.addIceCandidate(candidate);
       } else {
         this._candidates.push(candidate);
       }

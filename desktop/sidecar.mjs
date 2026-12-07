@@ -137,17 +137,9 @@ function mimeFor(name) {
 
 function corsHeaders(req) {
   const origin = String(req.headers.origin || "").toLowerCase();
-  if (!origin) {
-    // No origin header (e.g., <video> tag, curl) — allow all for media endpoints
-    return {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Headers": "x-dipkri-token, content-type, range",
-      "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
-      "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
-      Vary: "Origin",
-    };
+  if (!origin || !ALLOWED_ORIGINS.has(origin)) {
+    return { Vary: "Origin" };
   }
-  if (!ALLOWED_ORIGINS.has(origin)) return {};
   return {
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Headers": "x-dipkri-token, content-type, range",
@@ -487,15 +479,19 @@ async function handleStream(req, res, url) {
   if (res.destroyed) return;
 
   torrent.__active = (torrent.__active || 0) + 1;
+  file.__activeStreams = (file.__activeStreams || 0) + 1;
   let released = false;
   const release = () => {
     if (released) return;
     released = true;
     torrent.__active = Math.max(0, (torrent.__active || 1) - 1);
+    file.__activeStreams = Math.max(0, (file.__activeStreams || 1) - 1);
     torrent.__lastAccess = Date.now();
-    try {
-      file.deselect();
-    } catch (e) {}
+    if (file.__activeStreams === 0) {
+      try {
+        file.deselect();
+      } catch (e) {}
+    }
   };
   res.on("close", release);
 

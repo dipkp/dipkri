@@ -1,14 +1,31 @@
-import React, { useContext, useRef } from "react";
+import React, { useContext, useEffect, useRef, useState, useCallback } from "react";
 import { createRoom } from "../TopBar/TopBar";
-import { Loader } from "@mantine/core";
+import { Button, Loader } from "@mantine/core";
 import { MetadataContext } from "../../MetadataContext";
 
 export const Create = () => {
-  const { user } = useContext(MetadataContext);
-  const buttonEl = useRef<HTMLButtonElement>(null);
-  setTimeout(() => {
-    buttonEl?.current?.click();
-  }, 1000);
+  const { user, authResolved } = useContext(MetadataContext);
+  const didStartRef = useRef(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const launchCreate = useCallback(async () => {
+    setErrorMsg(null);
+    try {
+      const video =
+        new URLSearchParams(window.location.search).get("video") ?? undefined;
+      await createRoom(user, false, video);
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Failed to create room. Please try again.");
+      didStartRef.current = false;
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (!authResolved || didStartRef.current) return;
+    didStartRef.current = true;
+    void launchCreate();
+  }, [authResolved, launchCreate]);
+
   return (
     <div
       style={{
@@ -16,24 +33,29 @@ export const Create = () => {
         flexDirection: "column",
         justifyContent: "center",
         alignItems: "center",
+        gap: 12,
         width: "100vw",
         height: "100vh",
       }}
     >
-      <Loader></Loader>
-      <div>Creating room. . .</div>
-      <button
-        style={{ display: "none" }}
-        ref={buttonEl}
-        onClick={() => {
-          createRoom(
-            user,
-            false,
-            new URLSearchParams(window.location.search).get("video") ??
-              undefined,
-          );
-        }}
-      />
+      {errorMsg ? (
+        <>
+          <div style={{ color: "#f87171", fontWeight: 600 }}>{errorMsg}</div>
+          <Button
+            onClick={() => {
+              didStartRef.current = true;
+              void launchCreate();
+            }}
+          >
+            Retry
+          </Button>
+        </>
+      ) : (
+        <>
+          <Loader />
+          <div>Creating room. . .</div>
+        </>
+      )}
     </div>
   );
 };

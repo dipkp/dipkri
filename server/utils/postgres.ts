@@ -1,13 +1,19 @@
-import { Client, type QueryResult } from "pg";
+import { Client, Pool, type QueryResult } from "pg";
 import config from "../config.ts";
 
-export let postgres: Client | undefined = undefined;
+export let postgres: Pool | undefined = undefined;
 if (config.DATABASE_URL) {
-  postgres = new Client({
+  postgres = new Pool({
     connectionString: config.DATABASE_URL,
     ssl: { rejectUnauthorized: false },
+    max: 10,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 5000,
+    statement_timeout: 15000,
   });
-  postgres.connect();
+  postgres.on("error", (err) => {
+    console.warn("[postgres] pool error:", err?.message ?? err);
+  });
 }
 
 /**
@@ -19,16 +25,21 @@ export function newPostgres() {
   if (!config.DATABASE_URL) {
     throw new Error("postgres not configured");
   }
-  const postgres = new Client({
+  const client = new Client({
     connectionString: config.DATABASE_URL,
     ssl: { rejectUnauthorized: false },
   });
-  postgres.connect();
-  return postgres;
+  client.on("error", (err) => {
+    console.warn("[postgres] client error:", err?.message ?? err);
+  });
+  client.connect().catch((err) => {
+    console.warn("[postgres] connect failed:", err?.message ?? err);
+  });
+  return client;
 }
 
 export async function updateObject(
-  postgres: Client,
+  postgres: Pool | Client,
   table: string,
   object: AnyDict,
   condition: AnyDict,
@@ -50,7 +61,7 @@ export async function updateObject(
 }
 
 export async function insertObject(
-  postgres: Client,
+  postgres: Pool | Client,
   table: string,
   object: AnyDict,
 ): Promise<QueryResult<any>> {
@@ -65,7 +76,7 @@ export async function insertObject(
 }
 
 export async function upsertObject(
-  postgres: Client,
+  postgres: Pool | Client,
   table: string,
   object: AnyDict,
   conflict: BooleanDict,

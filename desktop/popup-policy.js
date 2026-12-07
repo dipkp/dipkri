@@ -42,4 +42,4 @@ function isAllowedPopup(rawUrl, appOrigin, authDomain) {
   return Boolean(allowedAuth) && host === allowedAuth;
 }
 
-module.exports = { isAllowedPopup, normaliseHost, IDENTITY_HOSTS };
+module.exports = { isAllowedPopup };

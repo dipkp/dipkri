@@ -49,7 +49,7 @@ const WA_COLORS = [
   "#10b981", // mint
 ];
 
-export const getWhatsAppColor = (str: string) => {
+const getWhatsAppColor = (str: string) => {
   let hash = 0;
   for (let i = 0; i < str.length; i++) {
     hash = str.charCodeAt(i) + ((hash << 5) - hash);
@@ -57,7 +57,7 @@ export const getWhatsAppColor = (str: string) => {
   return WA_COLORS[Math.abs(hash) % WA_COLORS.length];
 };
 
-export const getCleanVideoTitle = (raw?: string): string => {
+const getCleanVideoTitle = (raw?: string): string => {
   if (!raw) return "video";
   // If screenshare
   if (raw.startsWith("screenshare://")) {
@@ -78,7 +78,7 @@ export const getCleanVideoTitle = (raw?: string): string => {
       } catch {
         const m = raw.match(/torrent=([^&]+)/);
         if (m) {
-          try { magnetUri = decodeURIComponent(m[1]); } catch {}
+          try { magnetUri = decodeURIComponent(m[1]); } catch { }
         }
       }
     }
@@ -189,12 +189,10 @@ export class Chat extends React.Component<ChatProps> {
       xPosition: 0,
     },
     typingUsers: {} as Record<string, string>,
-    activePoll: null as RoomPoll | null,
     isPollCreatorOpen: false,
     pollOpt1: "",
     pollOpt2: "",
     pollOpt3: "",
-    pollSecondsLeft: 0,
     whisperTarget: null as { id: string; name: string } | null,
     whispers: [] as Array<{
       id: string;
@@ -212,7 +210,6 @@ export class Chat extends React.Component<ChatProps> {
   blurTimeout: any = null;
   typingStopTimer: ReturnType<typeof setTimeout> | null = null;
   typingExpiryTimers: Record<string, ReturnType<typeof setTimeout>> = {};
-  pollTickInterval: ReturnType<typeof setInterval> | null = null;
   isSending = false;
 
   haveLock = () => {
@@ -230,7 +227,6 @@ export class Chat extends React.Component<ChatProps> {
       this.props.socket?.emit("CMD:chatSeen");
     }
     this.props.socket?.on("REC:typing", this.handleIncomingTyping);
-    this.props.socket?.on("REC:pollUpdate", this.handlePollUpdate);
     this.props.socket?.on("REC:whisper", this.handleIncomingWhisper);
     if (typeof window !== "undefined") {
       window.addEventListener("dipkri-whisper-to", this.handleWhisperEvent as EventListener);
@@ -244,12 +240,8 @@ export class Chat extends React.Component<ChatProps> {
     if (this.typingStopTimer) {
       clearTimeout(this.typingStopTimer);
     }
-    if (this.pollTickInterval) {
-      clearInterval(this.pollTickInterval);
-    }
     Object.values(this.typingExpiryTimers).forEach((t) => clearTimeout(t));
     this.props.socket?.off("REC:typing", this.handleIncomingTyping);
-    this.props.socket?.off("REC:pollUpdate", this.handlePollUpdate);
     this.props.socket?.off("REC:whisper", this.handleIncomingWhisper);
     if (typeof window !== "undefined") {
       window.removeEventListener("dipkri-whisper-to", this.handleWhisperEvent as EventListener);
@@ -309,32 +301,11 @@ export class Chat extends React.Component<ChatProps> {
     }
   };
 
-  handlePollUpdate = (poll: RoomPoll | null) => {
-    if (this.pollTickInterval) {
-      clearInterval(this.pollTickInterval);
-      this.pollTickInterval = null;
-    }
-    const secs = poll && !poll.ended ? Math.max(0, Math.ceil((poll.endsAt - Date.now()) / 1000)) : 0;
-    this.setState({ activePoll: poll, pollSecondsLeft: secs });
-    if (poll && !poll.ended && secs > 0) {
-      this.pollTickInterval = setInterval(() => {
-        const left = Math.max(0, Math.ceil((poll.endsAt - Date.now()) / 1000));
-        this.setState({ pollSecondsLeft: left });
-        if (left <= 0 && this.pollTickInterval) {
-          clearInterval(this.pollTickInterval);
-          this.pollTickInterval = null;
-        }
-      }, 1000);
-    }
-  };
-
   componentDidUpdate(prevProps: ChatProps) {
     if (this.props.socket !== prevProps.socket) {
       prevProps.socket?.off("REC:typing", this.handleIncomingTyping);
-      prevProps.socket?.off("REC:pollUpdate", this.handlePollUpdate);
       prevProps.socket?.off("REC:whisper", this.handleIncomingWhisper);
       this.props.socket?.on("REC:typing", this.handleIncomingTyping);
-      this.props.socket?.on("REC:pollUpdate", this.handlePollUpdate);
       this.props.socket?.on("REC:whisper", this.handleIncomingWhisper);
     }
     if (this.props.scrollTimestamp !== prevProps.scrollTimestamp) {
@@ -342,16 +313,13 @@ export class Chat extends React.Component<ChatProps> {
         this.scrollToBottom();
       }
     }
-    const wasChatVisible = !prevProps.hide;
     const isChatVisible = !this.props.hide;
 
     if (this.props.hide !== prevProps.hide) {
       this.scrollToBottom();
-      if (!this.props.hide) {
+      if (isChatVisible) {
         this.props.socket?.emit("CMD:chatSeen");
       }
-    } else if (isChatVisible && !wasChatVisible) {
-      this.props.socket?.emit("CMD:chatSeen");
     } else if (this.props.chat.length !== prevProps.chat.length && isChatVisible) {
       this.props.socket?.emit("CMD:chatSeen");
     }
@@ -464,7 +432,6 @@ export class Chat extends React.Component<ChatProps> {
         text,
       });
       this.setState({ chatMsg: "" }, keepKeyboardAlive);
-      keepKeyboardAlive();
       return;
     }
 
@@ -476,13 +443,11 @@ export class Chat extends React.Component<ChatProps> {
       };
       this.props.socket.emit("CMD:chatV2", chatPayload);
       this.setState({ chatMsg: "", replyTo: undefined }, keepKeyboardAlive);
-      keepKeyboardAlive();
       return;
     }
 
     this.setState({ chatMsg: "", replyTo: undefined }, keepKeyboardAlive);
     this.props.socket.emit("CMD:chat", text);
-    keepKeyboardAlive();
   };
 
   setReplyTo = (id: string, timestamp: string, msg?: string) => {
@@ -509,9 +474,9 @@ export class Chat extends React.Component<ChatProps> {
     return (
       this.messagesRef.current &&
       this.messagesRef.current.scrollHeight -
-        this.messagesRef.current.scrollTop -
-        this.messagesRef.current.offsetHeight <
-        60
+      this.messagesRef.current.scrollTop -
+      this.messagesRef.current.offsetHeight <
+      60
     );
   };
 
@@ -627,7 +592,7 @@ export class Chat extends React.Component<ChatProps> {
             }
 
             return (
-              <React.Fragment key={msg.timestamp + msg.id + index}>
+              <React.Fragment key={`${msg.timestamp}-${msg.id}`}>
                 {showDateHeader && (
                   <div className={styles.dateSeparator}>
                     {currentDate}
@@ -968,15 +933,15 @@ export class Chat extends React.Component<ChatProps> {
 
         {/* Authentic WhatsApp Composer Bar */}
         <div
-          className={`${styles.whatsappComposer} ${
-            this.props.isKeyboardOpen ? styles.composerKeyboardOpen : ""
-          }`}
+          className={`${styles.whatsappComposer} ${this.props.isKeyboardOpen ? styles.composerKeyboardOpen : ""
+            }`}
         >
           {/* V4: Poll Trigger */}
           <button
             type="button"
             tabIndex={-1}
             className={styles.emojiButton}
+            disabled={this.props.isChatDisabled}
             onPointerDown={(e) => e.preventDefault()}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
@@ -1082,9 +1047,8 @@ export class Chat extends React.Component<ChatProps> {
           <button
             type="button"
             tabIndex={-1}
-            className={`${styles.sendButton} ${
-              this.state.chatMsg.trim() ? styles.sendActive : styles.sendDisabled
-            }`}
+            className={`${styles.sendButton} ${this.state.chatMsg.trim() ? styles.sendActive : styles.sendDisabled
+              }`}
             style={{
               cursor: this.state.chatMsg.trim() ? "pointer" : "default",
               pointerEvents: this.props.isChatDisabled ? "none" : "auto",
@@ -1144,7 +1108,7 @@ const SpoilerPill: React.FC<{ text: string }> = ({ text }) => {
 
 const SpoilerText: React.FC<{ text?: string }> = ({ text }) => {
   if (!text || !text.includes("||")) return <>{text}</>;
-  const parts = text.split(/(\|\|[^|]+\|\|)/g);
+  const parts = text.split(/(\|\|.+?\|\|)/gs);
   return (
     <>
       {parts.map((part, idx) => {
@@ -1365,7 +1329,7 @@ const ChatMessageItem = ({
   const isEmojiOnly = isEmojiString(msg);
 
   const isLongMessage = Boolean(
-    msg && msg.length > CHAT_MSG_MAX_LENGTH && !imageMsg,
+    msg && msg.length > CHAT_MSG_MAX_LENGTH && !imageMsg && !msg.includes("||"),
   );
   const displayedMsg =
     isLongMessage && !isExpanded && msg
@@ -1396,7 +1360,7 @@ const ChatMessageItem = ({
       if (typeof navigator !== "undefined" && navigator.vibrate) {
         try {
           navigator.vibrate(30);
-        } catch {}
+        } catch { }
       }
     }, 350);
   };
@@ -1444,7 +1408,7 @@ const ChatMessageItem = ({
       if (typeof navigator !== "undefined" && navigator.vibrate) {
         try {
           navigator.vibrate(35);
-        } catch {}
+        } catch { }
       }
     }
     setIsSwiping(false);
@@ -1522,10 +1486,6 @@ const ChatMessageItem = ({
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
           onTouchCancel={handleTouchEnd}
-          onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
-          onMouseLeave={handleMouseUp}
           onContextMenu={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -1580,211 +1540,218 @@ const ChatMessageItem = ({
           {!isMe && (
             <div className={styles.senderName} style={{ color: authorColor }}>
               <UserMenu
-              displayName={authorName}
-              timestamp={timestamp}
-              socket={socket}
-              userToManage={id}
-              isChatMessage
-              disabled={!Boolean(owner && owner === user?.uid)}
-              trigger={
-                <span>
-                  {authorName}
-                </span>
-              }
-            />
-          </div>
-        )}
-
-        {/* WhatsApp Quoted Reply snippet inside bubble */}
-        {(message.replyToUserId || message.replyToId) && (
-          <div
-            className={`${styles.replyQuote} ${isMe ? styles.outgoingQuote : ""}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              const targetTime = message.replyToTimestamp;
-              const targetId = message.replyToUserId || message.replyToId;
-              if (targetTime && targetId) {
-                const targetEl = document.getElementById(`msg-${targetId}-${targetTime}`);
-                if (targetEl) {
-                  targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
-                }
-              }
-            }}
-            title="Jump to quoted message"
-            style={{ cursor: "pointer" }}
-          >
-            <span className={styles.replyQuoteName}>
-              {nameMap[message.replyToUserId || message.replyToId || ""] || "User"}
-            </span>
-            <span className={styles.replyQuoteText}>
-              {truncateReply(
-                (message.replyToMsg || "").replace(/\|\|.+?\|\|/gs, "[spoiler]"),
-                50,
-              )}
-            </span>
-          </div>
-        )}
-
-        {/* Message Content */}
-        {message.poll ? (
-          <WhatsAppPollCard
-            poll={message.poll}
-            socket={socket}
-            canControl={canControl}
-            onPlayMovie={onPlayMovie}
-          />
-        ) : (
-          <>
-            <Linkify
-              componentDecorator={(decoratedHref: string, decoratedText: string, key: string) => (
-                <SecureLink href={decoratedHref} key={key} style={{ color: isMe ? "#a7f3d0" : "#53bdeb" }}>
-                  {decoratedText}
-                </SecureLink>
-              )}
-            >
-              <span className={`${styles.messageText} ${isEmojiOnly ? styles.emojiOnly : ""}`}>
-                <SpoilerText text={displayedMsg} />
-                {isLongMessage && (
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setIsExpanded(!isExpanded);
-                    }}
-                    className={styles.readMoreLink}
-                  >
-                    {isExpanded ? " (Show less)" : " Read more"}
+                displayName={authorName}
+                timestamp={timestamp}
+                socket={socket}
+                userToManage={id}
+                isChatMessage
+                disabled={!Boolean(owner && owner === user?.uid)}
+                trigger={
+                  <span>
+                    {authorName}
                   </span>
+                }
+              />
+            </div>
+          )}
+
+          {/* WhatsApp Quoted Reply snippet inside bubble */}
+          {(message.replyToUserId || message.replyToId) && (
+            <div
+              className={`${styles.replyQuote} ${isMe ? styles.outgoingQuote : ""}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                const targetTime = message.replyToTimestamp;
+                const targetId = message.replyToUserId || message.replyToId;
+                if (targetTime && targetId) {
+                  const targetEl = document.getElementById(`msg-${targetId}-${targetTime}`);
+                  if (targetEl) {
+                    targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+                  }
+                }
+              }}
+              title="Jump to quoted message"
+              style={{ cursor: "pointer" }}
+            >
+              <span className={styles.replyQuoteName}>
+                {nameMap[message.replyToUserId || message.replyToId || ""] || "User"}
+              </span>
+              <span className={styles.replyQuoteText}>
+                {truncateReply(
+                  (message.replyToMsg || "").replace(/\|\|.+?\|\|/gs, "[spoiler]"),
+                  50,
                 )}
               </span>
-            </Linkify>
+            </div>
+          )}
 
-            {imageMsg}
-          </>
-        )}
+          {/* Message Content */}
+          {message.poll ? (
+            <WhatsAppPollCard
+              poll={message.poll}
+              socket={socket}
+              canControl={canControl}
+              onPlayMovie={onPlayMovie}
+            />
+          ) : (
+            <>
+              <Linkify
+                componentDecorator={(decoratedHref: string, decoratedText: string, key: string) => (
+                  <SecureLink href={decoratedHref} key={key} style={{ color: isMe ? "#a7f3d0" : "#53bdeb" }}>
+                    {decoratedText}
+                  </SecureLink>
+                )}
+              >
+                <span className={`${styles.messageText} ${isEmojiOnly ? styles.emojiOnly : ""}`}>
+                  <SpoilerText text={displayedMsg} />
+                  {isLongMessage && (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsExpanded(!isExpanded);
+                      }}
+                      className={styles.readMoreLink}
+                    >
+                      {isExpanded ? " (Show less)" : " Read more"}
+                    </span>
+                  )}
+                </span>
+              </Linkify>
 
-        {/* Rich YouTube Video Card Preview inside WhatsApp Bubble */}
-        {ytVideoId && (
-          <div className={styles.videoLinkPreviewCard}>
-            <a
-              href={`https://www.youtube.com/watch?v=${ytVideoId}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={styles.videoLinkThumbWrapper}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <img
-                src={`https://img.youtube.com/vi/${ytVideoId}/mqdefault.jpg`}
-                alt="YouTube Thumbnail"
-                className={styles.videoLinkThumb}
-                loading="lazy"
-              />
-              <div className={styles.videoLinkPlayBadge}>
-                <WPIconPlay size={18} />
-              </div>
-            </a>
-            <div className={styles.videoLinkMeta}>
-              <div className={styles.videoLinkTitle}>YouTube Video</div>
-              <div className={styles.videoLinkSub}>youtu.be/{ytVideoId}</div>
-              <div className={styles.videoLinkActions}>
-                <button
-                  type="button"
-                  className={styles.videoLinkBtn}
-                  disabled={!canControl}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    socket.emit("CMD:host", `https://www.youtube.com/watch?v=${ytVideoId}`);
-                  }}
-                  title={canControl ? "Play this video for the whole room" : "Only host can change video"}
-                >
-                  <WPIconPlay size={12} />
-                  <span>Play in Room</span>
-                </button>
-                <button
-                  type="button"
-                  className={styles.videoLinkBtnSecondary}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    socket.emit("CMD:playlistAdd", `https://www.youtube.com/watch?v=${ytVideoId}`);
-                  }}
-                  title="Add this video to the room playlist"
-                >
-                  <WPIconPlus size={12} />
-                  <span>Queue</span>
-                </button>
+              {imageMsg}
+            </>
+          )}
+
+          {/* Rich YouTube Video Card Preview inside WhatsApp Bubble */}
+          {ytVideoId && (
+            <div className={styles.videoLinkPreviewCard}>
+              <a
+                href={`https://www.youtube.com/watch?v=${ytVideoId}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={styles.videoLinkThumbWrapper}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <img
+                  src={`https://img.youtube.com/vi/${ytVideoId}/mqdefault.jpg`}
+                  alt="YouTube Thumbnail"
+                  className={styles.videoLinkThumb}
+                  loading="lazy"
+                />
+                <div className={styles.videoLinkPlayBadge}>
+                  <WPIconPlay size={18} />
+                </div>
+              </a>
+              <div className={styles.videoLinkMeta}>
+                <div className={styles.videoLinkTitle}>YouTube Video</div>
+                <div className={styles.videoLinkSub}>youtu.be/{ytVideoId}</div>
+                <div className={styles.videoLinkActions}>
+                  <button
+                    type="button"
+                    className={styles.videoLinkBtn}
+                    disabled={!canControl}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      socket.emit("CMD:host", `https://www.youtube.com/watch?v=${ytVideoId}`);
+                    }}
+                    title={canControl ? "Play this video for the whole room" : "Only host can change video"}
+                  >
+                    <WPIconPlay size={12} />
+                    <span>Play in Room</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.videoLinkBtnSecondary}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      socket.emit("CMD:playlistAdd", `https://www.youtube.com/watch?v=${ytVideoId}`);
+                    }}
+                    title="Add this video to the room playlist"
+                  >
+                    <WPIconPlus size={12} />
+                    <span>Queue</span>
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* WhatsApp Inline Metadata (Time + Double Blue Ticks for sent) */}
-        <div className={styles.messageMeta}>
-          <span>{formatWhatsAppTime(timestamp)}</span>
-          {isMe && (
-            <span
-              className={isSeen ? styles.doubleTickBlue : styles.doubleTickGray}
-              title={isSeen ? "Seen by others" : "Delivered"}
-            >
-              <WPIconDoubleCheck size={14} />
-            </span>
+          {/* WhatsApp Inline Metadata (Time + Double Blue Ticks for sent) */}
+          <div className={styles.messageMeta}>
+            <span>{formatWhatsAppTime(timestamp)}</span>
+            {isMe && (
+              <span
+                className={isSeen ? styles.doubleTickBlue : styles.doubleTickGray}
+                title={isSeen ? "Seen by others" : "Delivered"}
+              >
+                <WPIconDoubleCheck size={14} />
+              </span>
+            )}
+          </div>
+
+          {/* WhatsApp Floating Corner Reaction Pill */}
+          {reactionKeys.length > 0 && (
+            <div style={{ display: "flex", gap: 3, position: "absolute", bottom: -9, [isMe ? "right" : "left"]: 6 }}>
+              {reactionKeys.map((key) => {
+                const count = reactions?.[key]?.length || 0;
+                if (count === 0) return null;
+                const hasReacted = reactions?.[key]?.includes(clientId);
+
+                return (
+                  <HoverCard key={key} openDelay={100}>
+                    <HoverCard.Target>
+                      <div
+                        className={`${styles.reactionBadge} ${hasReacted ? styles.highlighted : ""}`}
+                        onClick={() => handleReactionClick(key, id, timestamp)}
+                      >
+                        <span>{key}</span>
+                        {count > 1 && <span className={styles.reactionCounter}>{count}</span>}
+                      </div>
+                    </HoverCard.Target>
+                    <HoverCard.Dropdown className={styles.replyTooltip}>
+                      {(reactions?.[key] || [])
+                        .map((uId) => nameMap[uId] || "User")
+                        .join(", ")}
+                    </HoverCard.Dropdown>
+                  </HoverCard>
+                );
+              })}
+            </div>
           )}
         </div>
-
-        {/* WhatsApp Floating Corner Reaction Pill */}
-        {reactionKeys.length > 0 && (
-          <div style={{ display: "flex", gap: 3, position: "absolute", bottom: -9, [isMe ? "right" : "left"]: 6 }}>
-            {reactionKeys.map((key) => {
-              const count = reactions?.[key]?.length || 0;
-              if (count === 0) return null;
-              const hasReacted = reactions?.[key]?.includes(clientId);
-
-              return (
-                <HoverCard key={key} openDelay={100}>
-                  <HoverCard.Target>
-                    <div
-                      className={`${styles.reactionBadge} ${hasReacted ? styles.highlighted : ""}`}
-                      onClick={() => handleReactionClick(key, id, timestamp)}
-                    >
-                      <span>{key}</span>
-                      {count > 1 && <span className={styles.reactionCounter}>{count}</span>}
-                    </div>
-                  </HoverCard.Target>
-                  <HoverCard.Dropdown className={styles.replyTooltip}>
-                    {(reactions?.[key] || [])
-                      .map((uId) => nameMap[uId] || "User")
-                      .join(", ")}
-                  </HoverCard.Dropdown>
-                </HoverCard>
-              );
-            })}
-          </div>
-        )}
       </div>
     </div>
-  </div>
-);
+  );
 };
 
-export const renderImageString = (
+const renderImageString = (
   input: string | undefined,
 ): React.ReactNode | null => {
-  let regex =
-    /^https?:\/\/.*\/.*\.(png|gif|webp|jpeg|jpg|heic|heif|jfif)\??.*$/gim;
-  if (String(input)?.match(regex)) {
-    return (
-      <img
-        style={{
-          maxWidth: "100%",
-          maxHeight: 240,
-          borderRadius: 6,
-          marginTop: 4,
-          display: "block",
-        }}
-        src={input}
-        alt="User uploaded media"
-      />
-    );
+  if (!input || input.length > 2048) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(input.trim());
+  } catch {
+    return null;
   }
-  return null;
+  if (parsed.protocol !== "https:") return null;
+  if (!/\.(png|gif|webp|jpeg|jpg|heic|heif|jfif)$/i.test(parsed.pathname)) {
+    return null;
+  }
+  return (
+    <img
+      style={{
+        maxWidth: "100%",
+        maxHeight: 240,
+        borderRadius: 6,
+        marginTop: 4,
+        display: "block",
+      }}
+      src={parsed.toString()}
+      alt="User uploaded media"
+      referrerPolicy="no-referrer"
+    />
+  );
 };

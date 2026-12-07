@@ -30,17 +30,26 @@ const Debug = () => {
     last: {} as Record<string, any>,
   });
   useEffect(() => {
+    const controller = new AbortController();
     let last = state.current;
     const update = async () => {
-      const resp = await fetch(statsUrl);
-      const json = await resp.json();
-      const nextState = { current: json, last };
-      setState(nextState);
-      // Save the value for the next update
-      last = nextState.current;
+      try {
+        const resp = await fetch(statsUrl, { signal: controller.signal });
+        if (!resp.ok) return;
+        const json = await resp.json();
+        const nextState = { current: json, last };
+        setState(nextState);
+        last = nextState.current;
+      } catch {
+        // Ignore offline/aborted stats fetch
+      }
     };
     update();
-    setInterval(update, 10000);
+    const id = setInterval(update, 10000);
+    return () => {
+      controller.abort();
+      clearInterval(id);
+    };
   }, []);
   // Get the keys from the last/mostrecent element
   const keys = Object.keys(timeSeries.slice(-1)[0] ?? {});
@@ -58,8 +67,8 @@ const Debug = () => {
         {Object.keys(state.current).map((k) => {
           if (k === "vmManagerStats") {
             return (
-              <div style={{ overflow: "auto" }}>
-                <pre style={{ fontSize: 12 }} key={k}>
+              <div key={k} style={{ overflow: "auto" }}>
+                <pre style={{ fontSize: 12 }}>
                   {JSON.stringify(state.current[k], null, 2)}
                 </pre>
               </div>
@@ -68,21 +77,22 @@ const Debug = () => {
             // One column table
             return (
               <div
+                key={k}
                 style={{
                   maxWidth: k === "currentRoomData" ? "400px" : undefined,
                   overflow: "auto",
                 }}
               >
-                <Table style={{}} key={k}>
+                <Table style={{}}>
                   <Table.Thead>
                     <Table.Tr>
                       <Table.Th>{k}</Table.Th>
                     </Table.Tr>
                   </Table.Thead>
                   <Table.Tbody>
-                    {state.current[k].map((row) => {
+                    {state.current[k].map((row, idx) => {
                       return (
-                        <Table.Tr>
+                        <Table.Tr key={idx}>
                           <Table.Td>
                             {k === "currentRoomData" ? (
                               <div style={{ wordBreak: "break-all" }}>
@@ -99,13 +109,15 @@ const Debug = () => {
                 </Table>
               </div>
             );
-          } else {
+          } else if (typeof state.current[k] === "object" && state.current[k] !== null) {
             // Map
             return (
-              <div style={{ overflow: "auto" }}>
-                <Table style={{}} key={k}>
+              <div key={k} style={{ overflow: "auto" }}>
+                <Table style={{}}>
                   <Table.Thead>
-                    <div>{k}</div>
+                    <Table.Tr>
+                      <Table.Th colSpan={2}>{k}</Table.Th>
+                    </Table.Tr>
                     <Table.Tr>
                       <Table.Th>Key</Table.Th>
                       <Table.Th>Value</Table.Th>
@@ -114,7 +126,7 @@ const Debug = () => {
                   <Table.Tbody>
                     {Object.keys(state.current[k]).map((key) => {
                       return (
-                        <Table.Tr>
+                        <Table.Tr key={key}>
                           <Table.Td>{key}</Table.Td>
                           <Table.Td>
                             <CountUp
@@ -135,6 +147,7 @@ const Debug = () => {
               </div>
             );
           }
+          return null;
         })}
       </div>
       {keys
@@ -142,6 +155,7 @@ const Debug = () => {
         .map((key) => {
           return (
             <LineChart
+              key={key}
               width={1400}
               height={400}
               data={rev}

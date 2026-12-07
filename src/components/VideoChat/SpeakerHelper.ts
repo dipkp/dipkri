@@ -39,16 +39,19 @@ async function getSpeakerDeviceId(): Promise<string> {
       return "";
     }
     // Prefer a device whose label explicitly mentions speaker/phone/loudspeaker.
-    const named = devices.find(
-      (d) => d.kind === "audiooutput" && d.label.toLowerCase().includes("speaker"),
+    const audioOutputs = devices.filter((d) => d.kind === "audiooutput");
+    const hasLabels = audioOutputs.some((d) => Boolean(d.label));
+    const named = audioOutputs.find((d) =>
+      d.label.toLowerCase().includes("speaker"),
     );
     if (named) {
       _cachedId = named.deviceId;
-    } else {
-      // No identified loudspeaker — keep empty so setSinkId is never called.
+    } else if (hasLabels) {
+      // Only cache "" when labels are populated (permission granted); otherwise retry later.
       _cachedId = "";
     }
-    return _cachedId;
+    _resolving = null;
+    return _cachedId ?? "";
   })();
   return _resolving;
 }
@@ -104,14 +107,17 @@ export const warmSpeakerLookup = (): void => {
       _cachedId = "";
       return "";
     }
-    const named = devices.find(
-      (d) => d.kind === "audiooutput" && d.label.toLowerCase().includes("speaker"),
+    const audioOutputs = devices.filter((d) => d.kind === "audiooutput");
+    const hasLabels = audioOutputs.some((d) => Boolean(d.label));
+    const named = audioOutputs.find((d) =>
+      d.label.toLowerCase().includes("speaker"),
     );
     if (named) {
       _cachedId = named.deviceId;
-    } else {
+    } else if (hasLabels) {
       _cachedId = "";
     }
-    return _cachedId;
+    _resolving = null;
+    return _cachedId ?? "";
   })();
 };

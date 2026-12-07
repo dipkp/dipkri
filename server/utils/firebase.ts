@@ -42,13 +42,6 @@ export async function verifyIdTokenOnly(rawCred?: string) {
   }
 }
 
-export async function writeData(key: string, value: string) {
-  if (!config.FIREBASE_ADMIN_SDK_CONFIG) {
-    return;
-  }
-  await admin.database().ref(key).set(value);
-}
-
 export async function getUser(uid: string) {
   if (!config.FIREBASE_ADMIN_SDK_CONFIG) {
     return null;

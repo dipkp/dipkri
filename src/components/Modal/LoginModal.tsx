@@ -460,16 +460,3 @@ export class LoginModal extends React.Component<{
     );
   }
 }
-
-// Export legacy modals for backwards compatibility if referenced anywhere
-export class CreateModal extends React.Component<{ closeModal: () => void }> {
-  render() {
-    return <LoginModal closeModal={this.props.closeModal} />;
-  }
-}
-
-export class ResetModal extends React.Component<{ closeModal: () => void }> {
-  render() {
-    return <LoginModal closeModal={this.props.closeModal} />;
-  }
-}

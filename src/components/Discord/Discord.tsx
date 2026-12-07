@@ -8,31 +8,39 @@ export const Discord = () => {
   const { user } = useContext(MetadataContext);
   useEffect(() => {
     async function auth() {
-      const fragment = new URLSearchParams(window.location.hash.slice(1));
-      const [accessToken, tokenType] = [
-        fragment.get("access_token"),
-        fragment.get("token_type"),
-      ];
-      const token = await user?.getIdToken();
-      const authResponse = await fetch(serverPath + "/linkAccount", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          uid: user?.uid,
-          kind: "discord",
-          token: token,
-          tokenType,
-          accessToken,
-        }),
-      });
-      if (authResponse.status !== 200) {
-        const body = await authResponse.json();
-        setErrorMsg(body.error);
-      } else {
-        window.opener.location.reload(false);
-        window.close();
+      try {
+        const fragment = new URLSearchParams(window.location.hash.slice(1));
+        const [accessToken, tokenType] = [
+          fragment.get("access_token"),
+          fragment.get("token_type"),
+        ];
+        const token = await user?.getIdToken();
+        const authResponse = await fetch(serverPath + "/linkAccount", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            uid: user?.uid,
+            kind: "discord",
+            token: token,
+            tokenType,
+            accessToken,
+          }),
+        });
+        if (!authResponse.ok) {
+          const body = await authResponse.json().catch(() => ({}));
+          setErrorMsg(body.error || "Failed to link Discord account.");
+        } else {
+          if (window.opener && !window.opener.closed) {
+            window.opener.location.reload();
+            window.close();
+          } else {
+            window.location.replace("/");
+          }
+        }
+      } catch (e: any) {
+        setErrorMsg(e?.message || "Failed to link Discord account.");
       }
     }
     if (user) {

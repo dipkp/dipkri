@@ -19,6 +19,10 @@ http {
 
     location / {
         resolver 127.0.0.1;
+        # Restrict gateway proxy target to RFC1918 private VM subnet to prevent open SSRF
+        if ($arg_ip !~ "^(10\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|192\.168\.)[0-9.]+(:[0-9]+)?$") {
+            return 403;
+        }
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header Host $host;
         proxy_pass http://$arg_ip;

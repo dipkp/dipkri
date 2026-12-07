@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { resolveShard } from "./resolveShard.ts";
+import crypto from "node:crypto";
 
 let adjectives = fs
   .readFileSync(process.cwd() + "/words/adjectives.txt")
@@ -14,12 +14,11 @@ const verbs = fs
   .toString()
   .split(/\r?\n/);
 const randomElement = (array: string[]) =>
-  array[Math.floor(Math.random() * array.length)];
+  array[crypto.randomInt(0, array.length)];
 
 export function makeRoomName(_shard?: number | undefined) {
-  // Generate a clean 6-digit numeric room code (e.g. 748291)
-  const code = Math.floor(100000 + Math.random() * 900000).toString();
-  return code;
+  // Generate a high-entropy 10-character alphanumeric room ID
+  return crypto.randomBytes(6).toString("base64url").slice(0, 10);
 }
 
 export function makeUserName() {

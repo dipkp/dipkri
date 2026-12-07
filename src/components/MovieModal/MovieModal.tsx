@@ -10,9 +10,9 @@ import {
   buildMovieEmbedUrl,
   serverPath,
 } from "../../utils/utils";
+import { withStreamKey } from "../../utils/streamAuth";
 import { Loader } from "@mantine/core";
 import firebase from "firebase/compat/app";
-import { canStreamTorrents } from "../../utils/streamAuth";
 import {
   tmdbDetails,
   tmdbSearch,
@@ -176,20 +176,24 @@ export const MovieModal: React.FC<MovieModalProps> = ({
   // player does not spend its first minute waiting for peers.
   const prewarmStream = (magnet: string) => {
     if (!magnet || prewarmedRef.current.has(magnet)) return;
-    if (!canStreamTorrents(firebase.auth().currentUser?.email)) return;
     prewarmedRef.current.add(magnet);
-    const url = `${serverPath}/stream?torrent=${encodeURIComponent(magnet)}&raw=1`;
-    // Metadata
-    fetch(`${serverPath}/data?torrent=${encodeURIComponent(magnet)}`).catch(() => {});
-    // Head: first megabyte for the container + first frames.
-    fetch(url, { headers: { Range: "bytes=0-1048575" } })
-      .then((r) => r.arrayBuffer())
-      .catch(() => {});
-    // Tail: MP4 keeps its moov atom at the end, so the browser asks for it
-    // before it can even know the duration. Warm it too.
-    fetch(url, { headers: { Range: "bytes=-1048576" } })
-      .then((r) => r.arrayBuffer())
-      .catch(() => {});
+    const baseStreamUrl = `${serverPath}/stream?torrent=${encodeURIComponent(magnet)}&raw=1`;
+    const baseDataUrl = `${serverPath}/data?torrent=${encodeURIComponent(magnet)}`;
+    void withStreamKey(baseDataUrl)
+      .then((signedDataUrl) => fetch(signedDataUrl))
+      .catch(() => { });
+    void withStreamKey(baseStreamUrl)
+      .then((signedUrl) => {
+        // Head: first megabyte for the container + first frames.
+        fetch(signedUrl, { headers: { Range: "bytes=0-1048575" } })
+          .then((r) => r.arrayBuffer())
+          .catch(() => { });
+        // Tail: MP4 keeps its moov atom at the end.
+        fetch(signedUrl, { headers: { Range: "bytes=-1048576" } })
+          .then((r) => r.arrayBuffer())
+          .catch(() => { });
+      })
+      .catch(() => { });
   };
 
   // 2160p / 4K / 1080p / 720p / 480p all collapse into one comparable label.
@@ -380,7 +384,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
         variants.map(async (variant) => {
           try {
             const res = await fetch(
-              `/api/movies/search?q=${encodeURIComponent(variant)}&type=${type}`,
+              `${serverPath}/api/movies/search?q=${encodeURIComponent(variant)}&type=${type}`,
             );
             if (!res.ok) return [] as MovieSearchResult[];
             anyRequestSucceeded = true;
@@ -644,7 +648,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
         // costs nothing next to showing an empty screen.
         for (let attempt = 1; attempt <= 2; attempt += 1) {
           const res = await fetch(
-            `/api/movies/details?id=${item.id}&type=${item.type}`,
+            `${serverPath}/api/movies/details?id=${item.id}&type=${item.type}`,
           );
           if (res.ok) {
             details = await res.json();
@@ -802,7 +806,6 @@ export const MovieModal: React.FC<MovieModalProps> = ({
     setSelectedEpisode(episodeNum);
     setStreamNotice("");
 
-    // If directStreams are already loaded for this episode:
     if (seasonNum === selectedSeason && episodeNum === selectedEpisode && directStreams.length > 0) {
       const stream = directStreams[selectedStreamIndex] || directStreams[0];
       if (stream && stream.magnet) {
@@ -812,40 +815,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
       }
     }
 
-    setLoadingStreams(true);
-    try {
-      const params = new URLSearchParams({
-        tmdbId: String(selectedMedia.id),
-        type: "tv",
-        season: String(seasonNum),
-        episode: String(episodeNum),
-        title: selectedMedia.title,
-      });
-      if (selectedMedia.imdbId) {
-        params.set("imdbId", selectedMedia.imdbId);
-      }
-
-      const res = await fetch(`${serverPath}/api/movies/streams?${params.toString()}`);
-      if (res.ok) {
-        const data = await res.json();
-        const streams: MovieDirectStream[] = data.streams || [];
-        setDirectStreams(streams);
-        if (streams.length > 0) {
-          setSelectedStreamIndex(0);
-          onPlay(streams[0].magnet);
-          onClose();
-          return;
-        }
-        setStreamNotice(`No direct streams found for Season ${seasonNum} Episode ${episodeNum}.`);
-        return;
-      }
-      setStreamNotice("Failed to load direct stream. Please try again.");
-    } catch (e) {
-      console.warn("Direct episode stream error:", e);
-      setStreamNotice("Failed to load direct stream. Please try again.");
-    } finally {
-      setLoadingStreams(false);
-    }
+    await fetchDirectStreams(selectedMedia, seasonNum, episodeNum);
   };
 
   if (!isOpen) return null;
@@ -1192,7 +1162,18 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                         <button
                           key={mode}
                           type="button"
-                          onClick={() => setAudioFilter(mode)}
+                          onClick={() => {
+                            setAudioFilter(mode);
+                            const firstIdx = directStreams.findIndex((s) => {
+                              const t = `${s.cleanTitle || ""} ${s.label || ""}`.toLowerCase();
+                              if (mode === "sub") return true;
+                              if (mode === "hindi") return /\bhindi\b|\bhin\b|hindi[\s._-]*dubbed/.test(t);
+                              const dual = /dual[\s._-]*audio|multi[\s._-]*audio/.test(t);
+                              const dub = /\bdub(bed)?\b|english[\s._-]*audio/.test(t);
+                              return mode === "dual" ? dual : dub || dual;
+                            });
+                            if (firstIdx !== -1) setSelectedStreamIndex(firstIdx);
+                          }}
                           className={`${styles.compactChip} ${audioFilter === mode ? styles.compactChipIndigo : ""}`}
                         >
                           {mode === "sub"
@@ -1230,73 +1211,73 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                           // the default choice.
                           .sort((a, b) => (b.s.seeders || 0) - (a.s.seeders || 0))
                           .map(({ s, idx }) => {
-                          const isSelected = selectedStreamIndex === idx;
-                          const maybeSilent = /\b(ddp|dd\+|ac3|eac3|dts)\b/i.test(s.cleanTitle || "");
-                          return (
-                            <div
-                              key={s.id}
-                              className={`${styles.streamCard} ${isSelected ? styles.streamCardActive : ""}`}
-                              role="button"
-                              tabIndex={0}
-                              aria-label={`${s.quality} stream, ${s.seeders} seeders`}
-                              onClick={() => { setSelectedStreamIndex(idx); prewarmStream(s.magnet); }}
-                              onDoubleClick={() => handlePlaySelectedStream(idx)}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter" || e.key === " ") {
-                                  e.preventDefault();
-                                  setSelectedStreamIndex(idx);
-                                }
-                              }}
-                            >
-                              <div className={styles.streamQualityRow}>
-                                <div className={styles.streamBadgesLeft}>
-                                  <span className={styles.streamQualityBadge}>
-                                    {isSelected ? "✓ " : ""}
-                                    {s.quality}
-                                  </span>
-                                  {s.codec && (
-                                    <span
-                                      className={styles.streamCodecBadge}
-                                      style={{
-                                        background: s.codec === "x264" ? "rgba(16, 185, 129, 0.16)" : undefined,
-                                        borderColor: s.codec === "x264" ? "rgba(16, 185, 129, 0.5)" : undefined,
-                                        color: s.codec === "x264" ? "#6ee7b7" : undefined,
-                                      }}
-                                    >
-                                      {s.codec === "x264" ? "x264" : s.codec}
+                            const isSelected = selectedStreamIndex === idx;
+                            const maybeSilent = /\b(ddp|dd\+|ac3|eac3|dts)\b/i.test(s.cleanTitle || "");
+                            return (
+                              <div
+                                key={s.id}
+                                className={`${styles.streamCard} ${isSelected ? styles.streamCardActive : ""}`}
+                                role="button"
+                                tabIndex={0}
+                                aria-label={`${s.quality} stream, ${s.seeders} seeders`}
+                                onClick={() => { setSelectedStreamIndex(idx); prewarmStream(s.magnet); }}
+                                onDoubleClick={() => handlePlaySelectedStream(idx)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" || e.key === " ") {
+                                    e.preventDefault();
+                                    setSelectedStreamIndex(idx);
+                                  }
+                                }}
+                              >
+                                <div className={styles.streamQualityRow}>
+                                  <div className={styles.streamBadgesLeft}>
+                                    <span className={styles.streamQualityBadge}>
+                                      {isSelected ? "✓ " : ""}
+                                      {s.quality}
                                     </span>
-                                  )}
-                                  <span className={styles.streamInlineStat}>{s.size || "Stream"}</span>
-                                  <span className={s.seeders > 50 ? styles.streamSeedersGood : styles.streamSeedersOk}>
-                                    ● {s.seeders}
-                                  </span>
-                                  {maybeSilent && (
-                                    <span
-                                      className={styles.streamWarnBadge}
-                                      title="DTS/AC3 audio cannot be decoded by browsers — video may play silent"
-                                    >
-                                      ⚠ No Audio
+                                    {s.codec && (
+                                      <span
+                                        className={styles.streamCodecBadge}
+                                        style={{
+                                          background: s.codec === "x264" ? "rgba(16, 185, 129, 0.16)" : undefined,
+                                          borderColor: s.codec === "x264" ? "rgba(16, 185, 129, 0.5)" : undefined,
+                                          color: s.codec === "x264" ? "#6ee7b7" : undefined,
+                                        }}
+                                      >
+                                        {s.codec === "x264" ? "x264" : s.codec}
+                                      </span>
+                                    )}
+                                    <span className={styles.streamInlineStat}>{s.size || "Stream"}</span>
+                                    <span className={s.seeders > 50 ? styles.streamSeedersGood : styles.streamSeedersOk}>
+                                      ● {s.seeders}
                                     </span>
-                                  )}
+                                    {maybeSilent && (
+                                      <span
+                                        className={styles.streamWarnBadge}
+                                        title="DTS/AC3 audio cannot be decoded by browsers — video may play silent"
+                                      >
+                                        ⚠ No Audio
+                                      </span>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className={styles.cardPlayBtn}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handlePlaySelectedStream(idx);
+                                    }}
+                                    title="Play this stream immediately in room"
+                                  >
+                                    ▶
+                                  </button>
                                 </div>
-                                <button
-                                  type="button"
-                                  className={styles.cardPlayBtn}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handlePlaySelectedStream(idx);
-                                  }}
-                                  title="Play this stream immediately in room"
-                                >
-                                  ▶
-                                </button>
+                                <span className={styles.streamReleaseTitle} title={s.cleanTitle}>
+                                  {s.cleanTitle}
+                                </span>
                               </div>
-                              <span className={styles.streamReleaseTitle} title={s.cleanTitle}>
-                                {s.cleanTitle}
-                              </span>
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
                       </div>
 
                       {visibleStreamCount === 0 && (

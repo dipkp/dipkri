@@ -6,6 +6,7 @@ export const DEFAULT_STATE = {
   isSubscriber: undefined as boolean | undefined,
   streamPath: undefined as string | undefined,
   beta: false,
+  authResolved: false,
 };
 
 export const MetadataContext = React.createContext(DEFAULT_STATE);

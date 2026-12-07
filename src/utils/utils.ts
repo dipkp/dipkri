@@ -4,6 +4,7 @@ import { MD5 } from "./md5";
 import firebase from "firebase/compat/app";
 import config from "../config";
 import { cyrb53 } from "./hash";
+import { stripWebsiteWatermarks } from "./regex";
 import React from "react";
 
 export function formatTimestamp(input: any, zeroTime?: number): string {
@@ -59,7 +60,7 @@ export function formatSize(input: number) {
   return input + " B";
 }
 
-export const colorMappings: StringDict = {
+const colorMappings: StringDict = {
   red: "B03060",
   orange: "FE9A76",
   yellow: "FFD700",
@@ -77,7 +78,7 @@ export const colorMappings: StringDict = {
 export const softWhite = "whitesmoke";
 
 let colorCache: NumberDict = {};
-export function getColorForString(id: string) {
+function getColorForString(id: string) {
   let colors = Object.keys(colorMappings);
   if (colorCache[id]) {
     return colors[colorCache[id]];
@@ -89,9 +90,6 @@ export function getColorForString(id: string) {
 export function getColorForStringHex(id: string) {
   return colorMappings[getColorForString(id)];
 }
-
-export const getFbPhoto = (fbId: string) =>
-  `https://graph.facebook.com/${fbId}/picture?type=normal`;
 
 export const isYouTube = (input: string) => {
   return (
@@ -143,7 +141,7 @@ export const isDash = (input: string) => {
   return input.includes(".mpd");
 };
 
-export const isMpegTs = (input: string) => {
+const isMpegTs = (input: string) => {
   return input.includes(".mpegts");
 };
 
@@ -428,7 +426,7 @@ export const debounce = (callback: Function, wait = 500) => {
 };
 
 export const getDefaultPicture = (name: string, background = "a0a0a0") => {
-  return `https://ui-avatars.com/api/?name=${name}&background=${background}&size=256&color=ffffff`;
+  return `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=${encodeURIComponent(background)}&size=256&color=ffffff`;
 };
 
 export const isMobile = () => {
@@ -446,15 +444,6 @@ export const isMobile = () => {
     window.matchMedia("(max-width: 950px) and (max-height: 520px)").matches;
   return isSmallScreen || isLandscapePhone || Boolean(isMobileUA);
 };
-
-export function shuffle(array: any[]) {
-  for (let i = array.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * i);
-    const temp = array[i];
-    array[i] = array[j];
-    array[j] = temp;
-  }
-}
 
 export const iceServers = (): RTCIceServer[] => {
   if (typeof window !== "undefined" && (window as any).dipkri_iceServers) {
@@ -483,8 +472,11 @@ export async function fetchIceServers(): Promise<void> {
     const response = await fetch(serverPath + "/api/ice-servers");
     if (!response.ok) throw new Error("HTTP " + response.status);
     const data = await response.json();
-    if (data && Array.isArray(data.iceServers) && data.iceServers.length > 0) {
-      (window as any).dipkri_iceServers = data.iceServers;
+    // Defensive unwrap: accept both a raw array and a { iceServers: [...] } wrapper
+    // so window.dipkri_iceServers is ALWAYS an RTCIceServer[] array.
+    const servers = Array.isArray(data) ? data : data?.iceServers;
+    if (Array.isArray(servers) && servers.length > 0) {
+      (window as any).dipkri_iceServers = servers;
     }
   } catch (e) {
     // Silent fallback: iceServers() returns the built-in STUN list
@@ -494,7 +486,7 @@ export async function fetchIceServers(): Promise<void> {
 
 
 /** Production backend used by the Android APK shell. */
-export const NATIVE_SERVER_HOST = "https://dipkri.duckdns.org";
+const NATIVE_SERVER_HOST = "https://dipkri.duckdns.org";
 
 /**
  * True inside the Android APK shell. The shell adds its own user-agent token and
@@ -502,8 +494,41 @@ export const NATIVE_SERVER_HOST = "https://dipkri.duckdns.org";
  */
 export const isNativeAndroidShell: boolean =
   typeof window !== "undefined" &&
-  (Boolean((window as any).dipkriAndroid) ||
+  (Boolean((window as any).dipkriAndroidChannel) ||
+    Boolean((window as any).dipkriAndroid) ||
     /dipkriNative/i.test(navigator.userAgent || ""));
+
+/**
+ * Posts an action payload to the Android WebView bridge (`dipkriAndroidChannel`
+ * via WebViewCompat.addWebMessageListener), falling back to legacy `dipkriAndroid`
+ * if present. Returns true if a native bridge handled the call.
+ */
+export function postAndroidBridgeMessage(
+  action: string,
+  params: Record<string, unknown> = {},
+): boolean {
+  if (typeof window === "undefined") return false;
+  const win = window as any;
+  if (typeof win.dipkriAndroidChannel?.postMessage === "function") {
+    try {
+      win.dipkriAndroidChannel.postMessage(JSON.stringify({ action, ...params }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const legacy = win.dipkriAndroid;
+  if (legacy && typeof legacy[action] === "function") {
+    try {
+      const argValues = Object.values(params);
+      legacy[action](...argValues);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 export const serverPath =
   (isNativeAndroidShell ? NATIVE_SERVER_HOST : config.VITE_SERVER_HOST) ||
@@ -678,7 +703,7 @@ export function getSavedPasswords(): Record<string, string> {
   return {};
 }
 
-export function createUuid() {
+function createUuid() {
   return crypto.randomUUID ? crypto.randomUUID() : uuidv4();
 }
 
@@ -707,24 +732,94 @@ export function calculateMedian(array: number[]): number {
 export async function getUserImage(
   user: firebase.User,
 ): Promise<string | null> {
-  // Check if user has a Gravatar
   const hash = user.email ? MD5.hash(user.email) : "";
   if (user.email) {
-    const gravatar = `https://www.gravatar.com/avatar/${hash}?d=404&s=256`;
-    const response = await fetch(gravatar);
-    if (response.ok) {
-      return gravatar;
+    try {
+      const gravatar = `https://www.gravatar.com/avatar/${hash}?d=404&s=256`;
+      const response = await fetch(gravatar);
+      if (response.ok) {
+        return gravatar;
+      }
+    } catch {
+      // Offline / Gravatar blocked — fall back to photoURL or identicon
     }
   }
   if (user.photoURL) {
-    return user.photoURL + "?height=256&width=256";
+    const sep = user.photoURL.includes("?") ? "&" : "?";
+    return `${user.photoURL}${sep}height=256&width=256`;
   }
   return `https://www.gravatar.com/avatar/${hash}?d=identicon`;
 }
 
-export const getFileName = (input: string) => {
-  return input.split("/").slice(-1)[0];
-};
+/**
+ * Parses a raw media URL, magnet link, or filename into a clean `{ title, meta }` pair.
+ */
+export function cleanMovieTitle(raw: string): { title: string; meta: string } {
+  if (!raw) return { title: "", meta: "" };
+  let name = raw;
+  const dnMatch = name.match(/[?&]dn=([^&]+)/i);
+  if (dnMatch) {
+    try {
+      name = decodeURIComponent(dnMatch[1].replace(/\+/g, " "));
+      if (name.includes("%")) {
+        try {
+          name = decodeURIComponent(name);
+        } catch {}
+      }
+    } catch {}
+  } else if (name.startsWith("magnet:")) {
+    const match = name.match(/dn=([^&]+)/i);
+    if (match) {
+      try {
+        name = decodeURIComponent(match[1].replace(/\+/g, " "));
+      } catch {}
+    }
+  } else if (
+    name.startsWith("http://") ||
+    name.startsWith("https://") ||
+    name.startsWith("/")
+  ) {
+    try {
+      const u = new URL(
+        name,
+        typeof window !== "undefined" ? window.location.origin : "http://localhost",
+      );
+      const torrentParam = u.searchParams.get("torrent");
+      if (torrentParam) {
+        const tDn = torrentParam.match(/[?&]dn=([^&]+)/i);
+        if (tDn) {
+          name = decodeURIComponent(tDn[1].replace(/\+/g, " "));
+        }
+      } else {
+        const last = u.pathname.split("/").filter(Boolean).pop();
+        if (last && last !== "stream") {
+          name = decodeURIComponent(last);
+        }
+      }
+    } catch {}
+  }
+  name = name.replace(/\.(mkv|mp4|webm|avi|mov|flv|m4v|ts|srt|vtt|ass)$/i, "");
+  name = stripWebsiteWatermarks(name);
+  name = name.replace(/[._-]/g, " ").replace(/\s+/g, " ").trim();
+
+  const yearMatch = name.match(/[([\s]?\b(19\d\d|20\d\d)\b[)\]\s]?/);
+  if (yearMatch && typeof yearMatch.index === "number") {
+    const endIdx = yearMatch.index + yearMatch[0].length;
+    const titlePart = name.slice(0, endIdx).trim();
+    const metaPart = name.slice(endIdx).replace(/^[)\]\s\-_.]+/, "").trim();
+    return { title: titlePart, meta: metaPart };
+  }
+  return { title: name.trim(), meta: "" };
+}
+
+/**
+ * Returns a concise human-readable title string from a raw media/subtitle name.
+ */
+export function cleanMediaTitle(raw?: string): string {
+  if (!raw) return "";
+  const { title, meta } = cleanMovieTitle(raw);
+  return (title || meta || raw).trim();
+}
 
 export const isEmojiString = (input?: string): boolean => {
   if (!input || !input.trim()) return false;

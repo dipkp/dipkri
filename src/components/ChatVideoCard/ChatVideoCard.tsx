@@ -38,6 +38,7 @@ const ChatVideoCard: React.FC<{
 
   const handlePlayClick = React.useCallback(
     (e: any) => {
+      e.stopPropagation();
       if (onPlay) {
         onPlay(index);
       }
@@ -91,6 +92,9 @@ const ChatVideoCard: React.FC<{
               className={classes.Thumbnail}
               src={video.img}
               alt={video.name}
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).style.display = "none";
+              }}
             />
           )}
         </div>

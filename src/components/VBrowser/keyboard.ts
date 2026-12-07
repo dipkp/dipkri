@@ -1,6 +1,6 @@
 import GuacamoleKeyboard from "./guacamole-keyboard";
 
-export interface GuacamoleKeyboardInterface {
+interface GuacamoleKeyboardInterface {
   /**
    * Fired whenever the user presses a key with the element associated
    * with this Guacamole.Keyboard in focus.

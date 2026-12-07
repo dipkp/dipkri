@@ -65,7 +65,7 @@ const LANG_MAP: Record<string, string> = {
   arabic: "Arabic",
 };
 
-export const formatAudioLanguageLabel = (
+const formatAudioLanguageLabel = (
   rawLabel?: string,
   rawLang?: string,
   index: number = 0,
@@ -100,7 +100,7 @@ export const formatAudioLanguageLabel = (
   return `Track ${index + 1}`;
 };
 
-export interface AudioTrackInfo {
+interface AudioTrackInfo {
   id: string | number;
   label: string;
   language?: string;
@@ -110,7 +110,7 @@ export interface AudioTrackInfo {
   streamIndex?: number;
 }
 
-export interface AudioDecodingStatus {
+interface AudioDecodingStatus {
   hasAudio: boolean;
   codec?: string;
   label?: string;
@@ -130,6 +130,8 @@ class AudioEnhancerManager {
   private mergerNode: ChannelMergerNode | null = null;
   private splitterNode: ChannelSplitterNode | null = null;
   private currentVideoEl: HTMLMediaElement | null = null;
+  private elementSources = new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode>();
+  private auxCleanup: (() => void) | null = null;
   private isMonoMode: boolean = false;
   private currentBoost: number = 100;
   private currentDualAudioMode: DualAudioMode = "stereo";
@@ -182,30 +184,39 @@ class AudioEnhancerManager {
         window.addEventListener("keydown", resumeCtx, { once: true });
       }
 
-      // In browser, createMediaElementSource can only be called ONCE per element
-      if (!this.sourceNode) {
-        this.sourceNode = this.ctx.createMediaElementSource(element);
+      // Reuse or create MediaElementAudioSourceNode per element (createMediaElementSource can only be called ONCE per element)
+      let nextSource = this.elementSources.get(element);
+      if (!nextSource) {
+        nextSource = this.ctx.createMediaElementSource(element);
+        this.elementSources.set(element, nextSource);
+      }
+
+      if (this.sourceNode && this.sourceNode !== nextSource) {
+        try {
+          this.sourceNode.disconnect();
+        } catch {}
+      }
+
+      if (!this.splitterNode || !this.mergerNode || !this.gainNode || !this.analyserNode) {
         this.splitterNode = this.ctx.createChannelSplitter(2);
         this.mergerNode = this.ctx.createChannelMerger(2);
         this.gainNode = this.ctx.createGain();
         this.gainNode.gain.value = this.currentBoost / 100;
 
-        // Create high-precision real-time audio analyser on source stream
         this.analyserNode = this.ctx.createAnalyser();
         this.analyserNode.fftSize = 512;
         this.analyserNode.smoothingTimeConstant = 0.2;
-        this.sourceNode.connect(this.analyserNode);
 
-        // Connect source -> splitter
-        this.sourceNode.connect(this.splitterNode);
-
-        // Apply saved or default dual audio routing
-        this.currentDualAudioMode = s.dualAudioMode || "stereo";
-        this.applyRouting(this.currentDualAudioMode);
-
-        // Connect merger -> gain -> destination
         this.mergerNode.connect(this.gainNode);
         this.gainNode.connect(this.ctx.destination);
+      }
+
+      if (this.sourceNode !== nextSource) {
+        this.sourceNode = nextSource;
+        this.sourceNode.connect(this.analyserNode);
+        this.sourceNode.connect(this.splitterNode);
+        this.currentDualAudioMode = s.dualAudioMode || "stereo";
+        this.applyRouting(this.currentDualAudioMode);
       }
 
       this.currentVideoEl = element;
@@ -290,8 +301,15 @@ class AudioEnhancerManager {
         ? (document.getElementById("leftVideo") as HTMLMediaElement)
         : null);
 
-    if (percentage > 100 && targetEl && !this.sourceNode) {
+    if (percentage > 100 && targetEl) {
       this.attachToElement(targetEl, true);
+    }
+    if (percentage > 100 && this.auxAudio && this.ctx && this.gainNode && !this.elementSources.has(this.auxAudio)) {
+      try {
+        const auxSrc = this.ctx.createMediaElementSource(this.auxAudio);
+        this.elementSources.set(this.auxAudio, auxSrc);
+        auxSrc.connect(this.gainNode);
+      } catch {}
     }
 
     const gainValue = Math.max(0.1, (percentage / 100) * this.duckFactor);
@@ -429,6 +447,12 @@ class AudioEnhancerManager {
         // Dual Audio: Language 2 (Right channel routed to both L and R outputs)
         this.splitterNode.connect(this.mergerNode, 1, 0);
         this.splitterNode.connect(this.mergerNode, 1, 1);
+      } else if (this.isMonoMode) {
+        // Mono downmix: mix L+R equally to both L and R outputs
+        this.splitterNode.connect(this.mergerNode, 0, 0);
+        this.splitterNode.connect(this.mergerNode, 1, 0);
+        this.splitterNode.connect(this.mergerNode, 0, 1);
+        this.splitterNode.connect(this.mergerNode, 1, 1);
       } else {
         // Normal Stereo: L->L, R->R
         this.splitterNode.connect(this.mergerNode, 0, 0);
@@ -444,6 +468,10 @@ class AudioEnhancerManager {
    */
   public setAudioMode(mode: "stereo" | "mono") {
     this.isMonoMode = mode === "mono";
+    if (this.isMonoMode && this.currentVideoEl && !this.sourceNode) {
+      this.attachToElement(this.currentVideoEl, true);
+    }
+    this.applyRouting(this.currentDualAudioMode);
   }
 
   private mediaName: string = "";
@@ -1123,6 +1151,11 @@ class AudioEnhancerManager {
   }
 
   private stopAuxAudio(videoEl?: HTMLMediaElement | null) {
+    if (this.auxCleanup) {
+      this.auxCleanup();
+      this.auxCleanup = null;
+    }
+    this.auxAttachedVideo = null;
     if (this.auxAudio) {
       try {
         this.auxAudio.pause();
@@ -1156,6 +1189,7 @@ class AudioEnhancerManager {
     if (!this.auxAudio) {
       this.auxAudio = document.createElement("audio");
       this.auxAudio.id = "dipkriAuxAudio";
+      this.auxAudio.crossOrigin = "anonymous";
       this.auxAudio.style.display = "none";
       this.auxAudio.preload = "auto";
 
@@ -1183,7 +1217,22 @@ class AudioEnhancerManager {
 
       document.body.appendChild(this.auxAudio);
 
-      // Auto-unlock audio playback on user gesture if browser blocks unmuted autoplay
+      if (this.currentBoost > 100 && this.ctx && this.gainNode && !this.elementSources.has(this.auxAudio)) {
+        try {
+          const auxSrc = this.ctx.createMediaElementSource(this.auxAudio);
+          this.elementSources.set(this.auxAudio, auxSrc);
+          auxSrc.connect(this.gainNode);
+        } catch {}
+      }
+    }
+
+    if (this.auxAttachedVideo !== el) {
+      if (this.auxCleanup) {
+        this.auxCleanup();
+        this.auxCleanup = null;
+      }
+      this.auxAttachedVideo = el;
+
       const unlockAudio = () => {
         const v = this.currentVideoEl || (document.getElementById("leftVideo") as HTMLMediaElement);
         if (this.auxAudio && v && !v.paused && this.auxAudio.paused) {
@@ -1194,61 +1243,48 @@ class AudioEnhancerManager {
       window.addEventListener("click", unlockAudio, { passive: true });
       window.addEventListener("touchstart", unlockAudio, { passive: true });
       window.addEventListener("keydown", unlockAudio, { passive: true });
-    }
 
-    if (this.auxAttachedVideo !== el) {
-      this.auxAttachedVideo = el;
-
-      el.addEventListener("play", () => {
+      const onPlay = () => {
         if ((this.selectedTrackIndex > 0 || this.requiresTranscoding) && this.auxAudio) {
           this.auxAudio.play().catch(() => {});
         }
-      });
-
-      el.addEventListener("pause", () => {
+      };
+      const onPause = () => {
         if (this.auxAudio && !this.auxAudio.paused) {
           this.auxAudio.pause();
         }
-      });
-
-      el.addEventListener("waiting", () => {
-        // When video freezes or buffers from torrent, pause audio so it doesn't run ahead
+      };
+      const onWaiting = () => {
         if (this.auxAudio && !this.auxAudio.paused) {
           this.auxAudio.pause();
         }
-      });
-
-      el.addEventListener("playing", () => {
-        // When video unfreezes and resumes, resume audio
+      };
+      const onPlaying = () => {
         if ((this.selectedTrackIndex > 0 || this.requiresTranscoding) && this.auxAudio) {
           if (this.auxAudio.paused && !el.paused) {
             this.auxAudio.play().catch(() => {});
           }
         }
-      });
-
-      el.addEventListener("ratechange", () => {
+      };
+      const onRateChange = () => {
         if (this.auxAudio && el) {
           this.auxAudio.playbackRate = el.playbackRate;
         }
-      });
-
-      el.addEventListener("volumechange", () => {
+      };
+      const onVolumeChange = () => {
         if (this.auxAudio && el) {
           this.auxAudio.volume = el.volume;
         }
-      });
-
-      el.addEventListener("seeking", () => {
+      };
+      const onSeeking = () => {
         if ((this.selectedTrackIndex > 0 || this.requiresTranscoding) && el) {
           this.isSeeking = true;
           if (this.auxAudio && !this.auxAudio.paused) {
             this.auxAudio.pause();
           }
         }
-      });
-
-      el.addEventListener("seeked", () => {
+      };
+      const onSeeked = () => {
         if ((this.selectedTrackIndex > 0 || this.requiresTranscoding) && el) {
           if (this.seekDebounceTimer) {
             clearTimeout(this.seekDebounceTimer);
@@ -1258,9 +1294,8 @@ class AudioEnhancerManager {
             this.resyncAuxAudio(this.selectedTrackIndex, el);
           }, 350);
         }
-      });
-
-      el.addEventListener("timeupdate", () => {
+      };
+      const onTimeUpdate = () => {
         if (
           (this.selectedTrackIndex > 0 || this.requiresTranscoding) &&
           this.auxAudio &&
@@ -1269,17 +1304,15 @@ class AudioEnhancerManager {
           this.auxAudio.readyState >= 2 &&
           !this.isSeeking &&
           !this.isAuxLoading &&
-          Date.now() - this.auxLoadStartedAt > 12000
+          Date.now() - this.auxLoadStartedAt > 2500
         ) {
           const currentAudioPos = this.auxAudio.currentTime + this.auxAudioStartOffset;
-          const diff = el.currentTime - currentAudioPos; // >0 if video is ahead, <0 if audio is ahead
+          const diff = el.currentTime - currentAudioPos;
           const absDiff = Math.abs(diff);
 
           if (absDiff > 3.0) {
-            // Significant desync: schedule a debounced resync
             this.debouncedResync(this.selectedTrackIndex, el);
           } else if (absDiff > 0.08) {
-            // Smoothly nudge auxAudio playbackRate by ±5% to lock lip-sync seamlessly without audio reloading
             const baseRate = el.playbackRate || 1;
             if (diff > 0) {
               this.auxAudio.playbackRate = Math.min(2.0, baseRate * 1.05);
@@ -1287,13 +1320,38 @@ class AudioEnhancerManager {
               this.auxAudio.playbackRate = Math.max(0.5, baseRate * 0.95);
             }
           } else {
-            // Well synced within 80ms
             if (this.auxAudio.playbackRate !== (el.playbackRate || 1)) {
               this.auxAudio.playbackRate = el.playbackRate || 1;
             }
           }
         }
-      });
+      };
+
+      el.addEventListener("play", onPlay);
+      el.addEventListener("pause", onPause);
+      el.addEventListener("waiting", onWaiting);
+      el.addEventListener("playing", onPlaying);
+      el.addEventListener("ratechange", onRateChange);
+      el.addEventListener("volumechange", onVolumeChange);
+      el.addEventListener("seeking", onSeeking);
+      el.addEventListener("seeked", onSeeked);
+      el.addEventListener("timeupdate", onTimeUpdate);
+
+      this.auxCleanup = () => {
+        window.removeEventListener("pointerdown", unlockAudio);
+        window.removeEventListener("click", unlockAudio);
+        window.removeEventListener("touchstart", unlockAudio);
+        window.removeEventListener("keydown", unlockAudio);
+        el.removeEventListener("play", onPlay);
+        el.removeEventListener("pause", onPause);
+        el.removeEventListener("waiting", onWaiting);
+        el.removeEventListener("playing", onPlaying);
+        el.removeEventListener("ratechange", onRateChange);
+        el.removeEventListener("volumechange", onVolumeChange);
+        el.removeEventListener("seeking", onSeeking);
+        el.removeEventListener("seeked", onSeeked);
+        el.removeEventListener("timeupdate", onTimeUpdate);
+      };
     }
 
     this.resyncAuxAudio(trackIndex, el);

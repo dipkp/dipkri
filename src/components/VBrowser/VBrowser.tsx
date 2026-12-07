@@ -33,6 +33,9 @@ export class VBrowser extends React.Component<{
   private height = 720;
   private rate = 30;
   private keepAliveInterval = 0;
+  private reconnectTimer: number | undefined = undefined;
+  private reconnectAttempts = 0;
+  private isUnmounted = false;
   // private _component = React.createRef<HTMLDivElement>();
   private _container = React.createRef<HTMLDivElement>();
   private _overlay = React.createRef<HTMLDivElement>();
@@ -50,12 +53,21 @@ export class VBrowser extends React.Component<{
     );
 
     this.$client.on(EVENT.CONNECTED, () => {
+      this.reconnectAttempts = 0;
       if (this.props.controlling) {
         this.takeControl();
       }
     });
     this.$client.on(EVENT.DISCONNECTED, () => {
-      this.$client.login(url, this.props.password, this.props.username);
+      if (this.isUnmounted) return;
+      if (this.reconnectTimer) window.clearTimeout(this.reconnectTimer);
+      const delay = Math.min(15000, 1000 * Math.pow(2, this.reconnectAttempts));
+      this.reconnectAttempts = Math.min(this.reconnectAttempts + 1, 5);
+      this.reconnectTimer = window.setTimeout(() => {
+        if (!this.isUnmounted) {
+          this.$client.login(url, this.props.password, this.props.username);
+        }
+      }, delay);
     });
     this.$client.on(EVENT.SCREEN.RESOLUTION, (data) => {
       this.width = data.width;
@@ -66,17 +78,20 @@ export class VBrowser extends React.Component<{
       this.props.setQuality(String(data.quality));
     });
     this.$client.on(EVENT.TRACK, async (track: MediaStreamTrack, stream) => {
-      // console.log(track, streams);
-      const video = document.getElementById("leftVideo") as HTMLVideoElement;
-      video.src = "";
-      video.srcObject = stream;
+      const video = this._video.current;
+      if (video) {
+        video.src = "";
+        video.srcObject = stream;
+      }
       // Manually play audio for iPhone Safari since this seems to create two separate streams
       if (stream.getTracks().length === 1 && track.kind === "audio") {
         const audio = document.getElementById(
           "iPhoneAudio",
-        ) as HTMLAudioElement;
-        audio.srcObject = new MediaStream([track]);
-        audio.play();
+        ) as HTMLAudioElement | null;
+        if (audio) {
+          audio.srcObject = new MediaStream([track]);
+          audio.play().catch(() => {});
+        }
       }
       await this.props.doPlay();
     });
@@ -103,9 +118,9 @@ export class VBrowser extends React.Component<{
     // document.addEventListener('focusin', this.onFocus.bind(this));
     // document.addEventListener('focusout', this.onBlur.bind(this));
 
-    document
-      .getElementById("leftOverlay")
-      ?.addEventListener("wheel", this.onWheel, { passive: false });
+    this._overlay.current?.addEventListener("wheel", this.onWheel, {
+      passive: false,
+    });
 
     /* Initialize Guacamole Keyboard */
     this.keyboard.onkeydown = (key: number) => {
@@ -122,7 +137,9 @@ export class VBrowser extends React.Component<{
       }
       this.$client.sendData("keyup", { key: this.keyMap(key) });
     };
-    this.keyboard.listenTo(document.getElementById("leftOverlay")!);
+    if (this._overlay.current) {
+      this.keyboard.listenTo(this._overlay.current);
+    }
   }
 
   componentDidUpdate(prevProps: any) {
@@ -140,7 +157,15 @@ export class VBrowser extends React.Component<{
   }
 
   componentWillUnmount() {
+    this.isUnmounted = true;
     window.clearInterval(this.keepAliveInterval);
+    if (this.reconnectTimer) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
+    this._overlay.current?.removeEventListener("wheel", this.onWheel);
+    this.keyboard.onkeydown = null as any;
+    this.keyboard.onkeyup = null as any;
     this.$client.removeAllListeners();
     this.$client.logout();
   }
@@ -419,19 +444,18 @@ export class VBrowser extends React.Component<{
             style={{
               position: "relative",
               width: "100%",
-              height: document.getElementById("leftVideo")?.clientHeight,
+              height: "100%",
             }}
           >
             <video
               playsInline
               ref={this._video}
-              id="leftVideo"
+              id="vbrowserVideo"
               style={{
                 position: "absolute",
-                top: 0,
-                left: 0,
+                inset: 0,
                 width: "100%",
-                // maxHeight: document.fullscreenElement ? undefined : VIDEO_MAX_HEIGHT_CSS,
+                height: "100%",
               }}
             />
             <div
@@ -440,11 +464,7 @@ export class VBrowser extends React.Component<{
               tabIndex={0}
               style={{
                 position: "absolute",
-                top: 0,
-                left: 0,
-                width: document.getElementById("leftVideo")?.clientWidth,
-                height: document.getElementById("leftVideo")?.clientHeight,
-                // disable firefox scrollbars?
+                inset: 0,
                 scrollbarWidth: "none",
               }}
               onClick={this.onClick}

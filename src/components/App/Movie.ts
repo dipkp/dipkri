@@ -22,8 +22,9 @@ export class Movie implements Player {
   postToEmbed = (data: any) => {
     try {
       const iframe = this.getIframe();
-      if (iframe && iframe.contentWindow) {
-        iframe.contentWindow.postMessage(data, "*");
+      if (iframe && iframe.contentWindow && iframe.src && iframe.src.startsWith("http")) {
+        const targetOrigin = new URL(iframe.src).origin;
+        iframe.contentWindow.postMessage(data, targetOrigin);
       }
     } catch {}
   };

@@ -41,6 +41,9 @@ const BubbleVideoElement = ({
 
   useEffect(() => {
     if (!videoRef.current || !stream) {
+      if (videoRef.current) {
+        videoRef.current.srcObject = null;
+      }
       setHasLiveVideo(false);
       setIsAudioOnly(false);
       return;
@@ -71,7 +74,6 @@ const BubbleVideoElement = ({
     };
 
     checkTrack();
-    const interval = setInterval(checkTrack, 500);
 
     const bindVideoTrack = (vt?: MediaStreamTrack) => {
       if (!vt) return;
@@ -101,10 +103,9 @@ const BubbleVideoElement = ({
     stream.addEventListener("addtrack", onAddOrRemoveTrack);
     stream.addEventListener("removetrack", onAddOrRemoveTrack);
 
-    video.play().catch(() => {});
+    video.play().catch(() => { });
 
     return () => {
-      clearInterval(interval);
       unbindVideoTrack(boundTrack);
       stream.removeEventListener("addtrack", onAddOrRemoveTrack);
       stream.removeEventListener("removetrack", onAddOrRemoveTrack);
@@ -186,9 +187,9 @@ export const FloatingWebcamBubbles: React.FC<FloatingWebcamBubblesProps> = ({
   const [fullscreenEl, setFullscreenEl] = useState<Element | null>(() =>
     typeof document !== "undefined"
       ? document.fullscreenElement ||
-        (document as any).webkitFullscreenElement ||
-        (document as any).mozFullScreenElement ||
-        null
+      (document as any).webkitFullscreenElement ||
+      (document as any).mozFullScreenElement ||
+      null
       : null,
   );
 
@@ -196,9 +197,9 @@ export const FloatingWebcamBubbles: React.FC<FloatingWebcamBubblesProps> = ({
     const handleFullscreenChange = () => {
       setFullscreenEl(
         document.fullscreenElement ||
-          (document as any).webkitFullscreenElement ||
-          (document as any).mozFullScreenElement ||
-          null,
+        (document as any).webkitFullscreenElement ||
+        (document as any).mozFullScreenElement ||
+        null,
       );
     };
 
@@ -243,7 +244,7 @@ export const FloatingWebcamBubbles: React.FC<FloatingWebcamBubblesProps> = ({
       if (saved) {
         return JSON.parse(saved);
       }
-    } catch {}
+    } catch { }
     return { x: 16, y: 70 };
   });
 
@@ -266,7 +267,7 @@ export const FloatingWebcamBubbles: React.FC<FloatingWebcamBubblesProps> = ({
               "dipkri-webcam-pos",
               JSON.stringify({ x: nextX, y: nextY }),
             );
-          } catch {}
+          } catch { }
           return { x: nextX, y: nextY };
         }
         return prev;
@@ -381,8 +382,9 @@ export const FloatingWebcamBubbles: React.FC<FloatingWebcamBubblesProps> = ({
     }
 
     // Constrain within screen bounds so bubbles float anywhere
-    const maxRight = typeof window !== "undefined" ? window.innerWidth - 65 : 400;
-    const maxTop = typeof window !== "undefined" ? window.innerHeight - 85 : 800;
+    const diameter = SIZE_PRESETS[sizePreset] || SIZE_PRESETS.medium;
+    const maxRight = typeof window !== "undefined" ? Math.max(8, window.innerWidth - (diameter + 16)) : 400;
+    const maxTop = typeof window !== "undefined" ? Math.max(8, window.innerHeight - (diameter + 16)) : 800;
 
     // Use absolute position from drag start to prevent runaway acceleration
     const newX = Math.max(8, Math.min(maxRight, dragStartRef.current.startX - deltaX));
@@ -398,7 +400,7 @@ export const FloatingWebcamBubbles: React.FC<FloatingWebcamBubblesProps> = ({
     if (isDraggingRef.current) {
       try {
         localStorage.setItem("dipkri-webcam-pos", JSON.stringify(posRef.current));
-      } catch {}
+      } catch { }
       // Keep isDraggingRef.current true briefly so trailing click doesn't trigger
       setTimeout(() => {
         isDraggingRef.current = false;
@@ -424,12 +426,14 @@ export const FloatingWebcamBubbles: React.FC<FloatingWebcamBubblesProps> = ({
     window.addEventListener("mouseup", onMouseUp);
     window.addEventListener("touchmove", onTouchMove, { passive: true });
     window.addEventListener("touchend", onTouchEnd);
+    window.addEventListener("touchcancel", onTouchEnd);
 
     return () => {
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("mouseup", onMouseUp);
       window.removeEventListener("touchmove", onTouchMove);
       window.removeEventListener("touchend", onTouchEnd);
+      window.removeEventListener("touchcancel", onTouchEnd);
     };
   }, [handleDragMove, handleDragEnd]);
 
@@ -458,7 +462,9 @@ export const FloatingWebcamBubbles: React.FC<FloatingWebcamBubblesProps> = ({
       const track = window.dipkri?.ourStream?.getAudioTracks()[0];
       const actualMuted = track ? !track.enabled : newMuted;
       setSelfAudioMuted(actualMuted);
-      socket?.emit("CMD:userMute", { isMuted: actualMuted });
+      if (!onToggleAudio) {
+        socket?.emit("CMD:userMute", { isMuted: actualMuted });
+      }
     }, 40);
   };
 
@@ -610,9 +616,9 @@ export const FloatingWebcamBubbles: React.FC<FloatingWebcamBubblesProps> = ({
       : null) ||
     (typeof document !== "undefined"
       ? document.fullscreenElement ||
-        (document as any).webkitFullscreenElement ||
-        (document as any).mozFullScreenElement ||
-        document.body
+      (document as any).webkitFullscreenElement ||
+      (document as any).mozFullScreenElement ||
+      document.body
       : null);
 
   if (!targetContainer) {
@@ -676,13 +682,12 @@ export const FloatingWebcamBubbles: React.FC<FloatingWebcamBubblesProps> = ({
               }
             >
               <div
-                className={`${styles.videoCircle} ${
-                  isPinned
+                className={`${styles.videoCircle} ${isPinned
                     ? styles.pinnedRing
                     : !isMuted
                       ? styles.speakingRing
                       : styles.mutedRing
-                }`}
+                  }`}
               >
                 <BubbleVideoElement
                   stream={stream}
@@ -692,15 +697,15 @@ export const FloatingWebcamBubbles: React.FC<FloatingWebcamBubblesProps> = ({
                   isVideoOff={
                     isSelf
                       ? selfVideoMuted ||
-                        !Boolean(
-                          window.dipkri?.ourStream?.getVideoTracks()[0]?.enabled,
-                        )
+                      !Boolean(
+                        window.dipkri?.ourStream?.getVideoTracks()[0]?.enabled,
+                      )
                       : !user.isVideoChat ||
-                        !Boolean(
-                          stream?.getVideoTracks()?.length &&
-                          stream?.getVideoTracks()[0]?.enabled &&
-                          stream?.getVideoTracks()[0]?.readyState === "live",
-                        )
+                      !Boolean(
+                        stream?.getVideoTracks()?.length &&
+                        stream?.getVideoTracks()[0]?.enabled &&
+                        stream?.getVideoTracks()[0]?.readyState === "live",
+                      )
                   }
                 />
               </div>
@@ -763,17 +768,15 @@ export const FloatingWebcamBubbles: React.FC<FloatingWebcamBubblesProps> = ({
               {/* In-Bubble Quick Controls for Self (Working on Click, Tap, & Long-Press) */}
               {isSelf && (
                 <div
-                  className={`${styles.selfOverlay} ${
-                    showSelfControls ? styles.selfOverlayActive : ""
-                  }`}
+                  className={`${styles.selfOverlay} ${showSelfControls ? styles.selfOverlayActive : ""
+                    }`}
                   onClick={(e) => e.stopPropagation()}
                 >
                   {/* 1. Mute / Unmute Mic Button */}
                   <button
                     type="button"
-                    className={`${styles.quickActionBtn} ${
-                      selfAudioMuted ? styles.actionMuted : styles.actionActive
-                    }`}
+                    className={`${styles.quickActionBtn} ${selfAudioMuted ? styles.actionMuted : styles.actionActive
+                      }`}
                     onClick={(e) => {
                       e.stopPropagation();
                       resetSelfControlsTimer();
@@ -797,9 +800,8 @@ export const FloatingWebcamBubbles: React.FC<FloatingWebcamBubblesProps> = ({
                   {/* 2. Video Camera On / Off Button */}
                   <button
                     type="button"
-                    className={`${styles.quickActionBtn} ${
-                      selfVideoMuted ? styles.actionMuted : styles.actionActive
-                    }`}
+                    className={`${styles.quickActionBtn} ${selfVideoMuted ? styles.actionMuted : styles.actionActive
+                      }`}
                     onClick={(e) => {
                       e.stopPropagation();
                       resetSelfControlsTimer();

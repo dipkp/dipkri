@@ -1,5 +1,8 @@
 import type MediasoupClient from "mediasoup-client";
 import React from "react";
+const VBrowser = React.lazy(() =>
+  import("../VBrowser/VBrowser").then((m) => ({ default: m.VBrowser })),
+);
 import { Alert, Loader, Menu, Overlay, Select, Title, Modal } from "@mantine/core";
 import io, { Socket } from "socket.io-client";
 import {
@@ -35,6 +38,8 @@ import {
   getSavedPasswords,
   fetchIceServers,
   isNativeAndroidShell,
+  postAndroidBridgeMessage,
+  cleanMediaTitle,
 } from "../../utils/utils";
 import { generateName } from "../../utils/generateName";
 import { Chat } from "../Chat/Chat";
@@ -59,10 +64,10 @@ import {
   isClientTranscodeSupported,
 } from "../../utils/clientTranscode";
 import firebase from "firebase/compat/app";
-import { withStreamKey, canStreamTorrents } from "../../utils/streamAuth";
+import { withStreamKey, refreshStreamKey } from "../../utils/streamAuth";
 import { desktopRoomEnd } from "../../utils/desktopStream";
-import { buildLocalStreamUrl, getDesktopBridge } from "../../utils/desktopStream";
-import { SubtitleModal, cleanMovieTitle, parseMediaQuery } from "../Modal/SubtitleModal";
+import { buildLocalStreamUrl, getDesktopBridge, waitForDesktopSidecar } from "../../utils/desktopStream";
+import { SubtitleModal, parseMediaQuery } from "../Modal/SubtitleModal";
 import { HTML } from "./HTML";
 import { YouTube } from "./YouTube";
 import { Movie } from "./Movie";
@@ -108,6 +113,7 @@ import { LiveCaptions } from "../LiveCaptions/LiveCaptions";
 import { audioEnhancer } from "../PlayerSettings/audioEnhancer";
 import { getPlayerSettings, setPlayerSettings } from "../PlayerSettings/playerSettings";
 import { InviteButton } from "../InviteButton/InviteButton";
+import { ensureLoudspeaker } from "../VideoChat/SpeakerHelper";
 import type WebTorrent from "webtorrent";
 import type Hls from "hls.js";
 import { type MediaPlayerClass } from "dashjs";
@@ -444,6 +450,8 @@ export class App extends React.Component<AppProps, AppState> {
   };
   mediasoupPubSocket: Socket | null = null;
   mediasoupSubSocket: Socket | null = null;
+  private mediasoupProducerTransport?: MediasoupClient.types.Transport;
+  private mediasoupConsumerTransport?: MediasoupClient.types.Transport;
   ytDebounce = true;
   localStreamToPublish?: MediaStream;
   isLocalStreamAFile = false;
@@ -465,6 +473,19 @@ export class App extends React.Component<AppProps, AppState> {
   // True while a remote seek is being applied; the iframe's echo must not be
   // sent back as CMD:seek or the room ping-pongs forever.
   isRemoteSyncing = false;
+  private remoteSyncTimer?: ReturnType<typeof setTimeout>;
+  private userMuted = false;
+  private isUnmounted = false;
+  private setRemoteSyncing = (ms: number) => {
+    if (this.remoteSyncTimer) {
+      clearTimeout(this.remoteSyncTimer);
+    }
+    this.isRemoteSyncing = true;
+    this.remoteSyncTimer = setTimeout(() => {
+      this.isRemoteSyncing = false;
+      this.remoteSyncTimer = undefined;
+    }, ms);
+  };
   lastAutoSeekAt = 0;
   lastLocalRemuxReloadAt = 0;
   // Track the last seekId we sent to the server to ignore the echo
@@ -832,7 +853,7 @@ export class App extends React.Component<AppProps, AppState> {
 
   syncNativePipAllowed = (hasMedia: boolean, paused: boolean) => {
     try {
-      (window as any).dipkriAndroid?.setPipAllowed?.(Boolean(hasMedia && !paused));
+      postAndroidBridgeMessage("setPipAllowed", { allowed: Boolean(hasMedia && !paused) });
     } catch { }
   };
 
@@ -866,6 +887,14 @@ export class App extends React.Component<AppProps, AppState> {
 
   clearReconnectOverlay = () => {
     this.pendingReconnectReason = undefined;
+    this.isUnmounted = true;
+    if (this.remoteSyncTimer) {
+      clearTimeout(this.remoteSyncTimer);
+      this.remoteSyncTimer = undefined;
+    }
+    if (typeof window !== "undefined") {
+      window.onYouTubeIframeAPIReady = undefined;
+    }
     if (this.reconnectOverlayTimer) {
       clearTimeout(this.reconnectOverlayTimer);
       this.reconnectOverlayTimer = undefined;
@@ -1100,7 +1129,7 @@ export class App extends React.Component<AppProps, AppState> {
     this.nativeFullscreenOrientation(false);
     // Never leave the Android wake lock held after the room screen is gone.
     try {
-      (window as any).dipkriAndroid?.setVideoPlaying?.(false);
+      postAndroidBridgeMessage("setVideoPlaying", { playing: false });
     } catch { }
     try {
       this.authUnsubscribe?.();
@@ -1138,6 +1167,14 @@ export class App extends React.Component<AppProps, AppState> {
     window.clearInterval(this.heartbeat);
     window.clearInterval(this.tsInterval);
     window.clearInterval(this.progressUpdater);
+    this.isUnmounted = true;
+    if (this.remoteSyncTimer) {
+      clearTimeout(this.remoteSyncTimer);
+      this.remoteSyncTimer = undefined;
+    }
+    if (typeof window !== "undefined") {
+      window.onYouTubeIframeAPIReady = undefined;
+    }
     if (this.reconnectOverlayTimer) {
       clearTimeout(this.reconnectOverlayTimer);
       this.reconnectOverlayTimer = undefined;
@@ -1161,6 +1198,7 @@ export class App extends React.Component<AppProps, AppState> {
     // Clean up screen/file share WebRTC connections
     this.stopPublishingLocalStream();
     try {
+      (this.socket?.io as any)?.removeAllListeners?.();
       this.socket?.removeAllListeners();
       this.socket?.disconnect();
     } catch { }
@@ -1240,6 +1278,13 @@ export class App extends React.Component<AppProps, AppState> {
       },
       auth: {
         sessionId: getOrCreateSessionId(),
+        hostToken: (() => {
+          try {
+            return localStorage.getItem(`wp_host_${roomId.slice(1)}`) || "";
+          } catch {
+            return "";
+          }
+        })(),
       },
     });
     this.socket = socket;
@@ -1329,9 +1374,8 @@ export class App extends React.Component<AppProps, AppState> {
         this.scheduleReconnectOverlay("Connecting to server...", false);
       }
     });
-    socket.on("REC:roomTerminated", () => {
-      // Host pressed "End party": the server is about to drop every socket.
-      // Host keeps the recap card (it navigates home on close); viewers go home.
+    socket.on("REC:roomTerminated", (payload?: { reason?: string }) => {
+      // Host pressed "End party" or server closed inactive room: drop sockets & return home.
       const hostInitiated = Boolean((window as any).__dipkriLeavingRoom);
       this.clearReconnectOverlay();
       this.setState({ overlayMsg: "", isReconnecting: false, reconnectReason: undefined });
@@ -1339,9 +1383,16 @@ export class App extends React.Component<AppProps, AppState> {
         localStorage.removeItem("wp_last_room");
         localStorage.removeItem("wp_active_party");
       } catch { }
+      try {
+        this.getActiveVideoChat()?.stopWebRTC();
+      } catch { }
       if (hostInitiated) return;
       (window as any).__dipkriLeavingRoom = true;
-      this.setState({ warningMessage: "The host ended this party." });
+      const reasonMsg =
+        typeof payload?.reason === "string" && payload.reason.trim()
+          ? payload.reason.trim()
+          : "The host ended this party.";
+      this.setState({ warningMessage: reasonMsg });
       window.setTimeout(() => {
         try {
           this.socket?.disconnect();
@@ -1410,11 +1461,8 @@ export class App extends React.Component<AppProps, AppState> {
           ? data.time
           : undefined;
       if (time !== undefined && Math.abs(this.Player().getCurrentTime() - time) > 0.15) {
-        this.isRemoteSyncing = true;
+        this.setRemoteSyncing(500);
         this.localSeek(time);
-        window.setTimeout(() => {
-          this.isRemoteSyncing = false;
-        }, 500);
       }
       this.localPlay();
     });
@@ -1425,11 +1473,8 @@ export class App extends React.Component<AppProps, AppState> {
           ? data.time
           : undefined;
       if (time !== undefined && Math.abs(this.Player().getCurrentTime() - time) > 0.15) {
-        this.isRemoteSyncing = true;
+        this.setRemoteSyncing(500);
         this.localSeek(time);
-        window.setTimeout(() => {
-          this.isRemoteSyncing = false;
-        }, 500);
       }
     });
     socket.on("REC:seek", (data: { time: number; seekId?: string } | number) => {
@@ -1440,11 +1485,8 @@ export class App extends React.Component<AppProps, AppState> {
         this.lastSentSeekId = null;
         return;
       }
-      this.isRemoteSyncing = true;
+      this.setRemoteSyncing(600);
       this.localSeek(time);
-      window.setTimeout(() => {
-        this.isRemoteSyncing = false;
-      }, 600);
     });
     socket.on("REC:playbackRate", (data: number) => {
       this.setState({ roomPlaybackRate: data, basePlaybackRate: data });
@@ -1499,6 +1541,8 @@ export class App extends React.Component<AppProps, AppState> {
       const mediaChanged = this.state.roomMedia !== currentMedia || mediaVersionChanged;
       const mediaGen = ++this.mediaLoadGen;
       if (mediaChanged) {
+        this.movieStartAt = 0;
+        this.movieCurrentTime = 0;
         const stripSs = (u: string) =>
           u
             .replace(/([?&])ss=[\d.]+&?/g, "$1")
@@ -1609,7 +1653,7 @@ export class App extends React.Component<AppProps, AppState> {
           if (!currentMedia) {
             // Room media cleared: drop the wake lock, there is nothing playing.
             try {
-              (window as any).dipkriAndroid?.setVideoPlaying?.(false);
+              postAndroidBridgeMessage("setVideoPlaying", { playing: false });
             } catch { }
             this.setLoadingFalse();
             this.setState({ startupStage: null });
@@ -1699,7 +1743,7 @@ export class App extends React.Component<AppProps, AppState> {
                 try {
                   const rawTitle = metaName || this.getMediaDisplayName(currentMedia);
                   const parsed = parseMediaQuery(rawTitle);
-                  const searchQuery = (parsed.title || cleanMovieTitle(rawTitle) || "").trim();
+                  const searchQuery = (parsed.title || cleanMediaTitle(rawTitle) || "").trim();
                   // eslint-disable-next-line security/detect-unsafe-regex -- safe: anchored, no nested quantifiers
                   if (!searchQuery || /^torrent(\s+stream)?$/i.test(searchQuery)) return false;
 
@@ -1797,8 +1841,10 @@ export class App extends React.Component<AppProps, AppState> {
           }
 
           if (this.usingMovie()) {
+            window.clearInterval(this.progressUpdater);
+            this.MovieInterface.isPaused = Boolean(data.paused);
             this.setLoadingFalse();
-            this.setState({ nonPlayableMedia: false });
+            this.setState({ nonPlayableMedia: false, startupStage: null });
             return;
           }
 
@@ -1807,9 +1853,6 @@ export class App extends React.Component<AppProps, AppState> {
             this.playingFileShare() ||
             this.playingVBrowser()
           ) {
-            console.log(
-              "exiting REC:host since we are using webRTC (fileshare, screenshare, or vbrowser). Check setupRTCConnections()",
-            );
             if (!(this.playingVBrowser() && !this.getVBrowserHost())) {
               // Remove the loader unless we're waiting for a vbrowser
               this.setLoadingFalse();
@@ -1834,14 +1877,11 @@ export class App extends React.Component<AppProps, AppState> {
             }
           }
           if (this.usingYoutube() && !this.YouTubeInterface.isReady()) {
-            console.log(
-              "YT player not ready, onReady callback will retry when it is",
-            );
             return;
           }
           const src = resolveMediaUrl(data.video);
           let time = data.videoTS ?? 0;
-          if (time <= 0 && src) {
+          if (time <= 0 && src && this.amIHost() && this.state.participants.length <= 1) {
             const savedTime = this.getSavedPlaybackTime(this.state.roomId, src);
             if (savedTime > 0) {
               time = savedTime;
@@ -1894,13 +1934,17 @@ export class App extends React.Component<AppProps, AppState> {
               streamUrl = `${serverPath}${streamUrl}`;
             }
             this.setState({ startupStage: "Starting stream..." });
-            streamUrl = await withStreamKey(streamUrl);
+            try {
+              streamUrl = await withStreamKey(streamUrl);
+            } catch { }
+            if (mediaGen !== this.mediaLoadGen) return;
 
             // Desktop app: the torrent runs on this machine, so the bytes come
             // from 127.0.0.1 and the server only keeps the room in sync.
             if (bridge?.getSidecar) {
               try {
-                const sidecar = await bridge.getSidecar();
+                const sidecar = await waitForDesktopSidecar(bridge);
+                if (mediaGen !== this.mediaLoadGen) return;
                 if (sidecar?.ready) {
                   const local = buildLocalStreamUrl(src, sidecar);
                   if (local) streamUrl = local;
@@ -1937,7 +1981,10 @@ export class App extends React.Component<AppProps, AppState> {
                     .replace(/[&?](?:fileIndex=\d+|ss=[\d.]+|format=[a-z0-9]+|audioTrack=\d+|raw=1)/gi, "")
                     .replace(/%26(?:fileIndex%3D\d+|ss%3D[\d.]+|format%3D[a-z0-9]+|audioTrack%3D\d+|raw%3D1)/gi, "");
                   try { cleanTorrent = decodeURIComponent(cleanTorrent); } catch { }
-                  const infoRes = await fetch(`${serverPath}/streamInfo?torrent=${encodeURIComponent(cleanTorrent)}${fileIndexParam}`);
+                  const infoUrl = await withStreamKey(
+                    `${serverPath}/streamInfo?torrent=${encodeURIComponent(cleanTorrent)}${fileIndexParam}`,
+                  );
+                  const infoRes = await fetch(infoUrl);
                   if (!infoRes.ok || this.state.roomMedia !== currentMedia) return;
                   const infoData = await infoRes.json();
                   if (this.state.roomMedia !== currentMedia) return;
@@ -1979,6 +2026,7 @@ export class App extends React.Component<AppProps, AppState> {
                 leftVideo.addEventListener("error", onStreamError, { once: true });
               }
               await this.Player().setSrcAndTime(streamUrl, time, mediaChanged);
+              if (mediaGen !== this.mediaLoadGen) return;
               this.setState({ startupStage: "Buffering..." });
               if (leftVideo && leftVideo.error && this.state.convertEnabled && isClientTranscodeSupported()) {
                 const rawFallbackUrl = !isLocalSidecar
@@ -1989,10 +2037,10 @@ export class App extends React.Component<AppProps, AppState> {
             }
           } else if (isDash(src)) {
             const Dash = await import("dashjs");
+            if (mediaGen !== this.mediaLoadGen) return;
             window.dipkri.dash = Dash.MediaPlayer().create();
             window.dipkri.dash.on("streamInitialized", (_e: any) => {
               const isLiveStream = this.Player().getDuration() >= Infinity;
-              console.log("DASH stream initialized: isLive %s", isLiveStream);
               this.setState({
                 isLiveStream,
               });
@@ -2001,6 +2049,7 @@ export class App extends React.Component<AppProps, AppState> {
           } else if (isHls(src) && window.MediaSource) {
             // Prefer using hls.js if MediaSource Extensions are supported
             const Hls = (await import("hls.js")).default;
+            if (mediaGen !== this.mediaLoadGen) return;
             if (Hls.isSupported()) {
               if (leftVideo) {
                 leftVideo.removeAttribute("src");
@@ -2142,8 +2191,9 @@ export class App extends React.Component<AppProps, AppState> {
 
           // Safety timeout: ensure loading overlay never gets permanently stuck
           window.setTimeout(() => {
-            if (this.state.loading && this.state.roomMedia === currentMedia) {
+            if (this.state.roomMedia === currentMedia && (this.state.loading || this.state.startupStage)) {
               this.setLoadingFalse();
+              this.setState({ startupStage: null });
             }
           }, 3500);
 
@@ -2151,12 +2201,19 @@ export class App extends React.Component<AppProps, AppState> {
           window.clearInterval(this.progressUpdater);
           this.setState({ downloaded: 0, total: 0, speed: 0, connections: 0, fileProgress: 0 });
           if (currentMedia.includes("/stream?torrent=") || isMagnet(currentMedia)) {
-            const progressUrl = currentMedia.includes("/stream")
+            const baseProgressUrl = currentMedia.includes("/stream")
               ? (currentMedia.startsWith("http") ? currentMedia.replace("/stream", "/progress") : `${serverPath}${currentMedia.replace("/stream", "/progress")}`)
               : `${serverPath}/progress?torrent=${encodeURIComponent(currentMedia)}`;
+            let progressUrl = await withStreamKey(baseProgressUrl);
             this.progressUpdater = window.setInterval(async () => {
               try {
-                const response = await fetch(progressUrl);
+                let response = await fetch(progressUrl);
+                if (response.status === 401 || response.status === 403) {
+                  await refreshStreamKey();
+                  progressUrl = await withStreamKey(baseProgressUrl);
+                  response = await fetch(progressUrl);
+                }
+                if (!response.ok) return;
                 const data = await response.json();
                 this.setState({
                   downloaded: data.downloaded,
@@ -2221,10 +2278,7 @@ export class App extends React.Component<AppProps, AppState> {
       ) {
         new Audio("/clearly.mp3").play().catch(() => { });
       }
-      this.state.chat.push(data);
-      if (this.state.chat.length > 100) {
-        this.state.chat.shift();
-      }
+      const nextChat = [...this.state.chat, data].slice(-100);
 
       const isChatVisible = this.isChatActuallyVisible();
       const selfId = getOrCreateClientId();
@@ -2235,7 +2289,7 @@ export class App extends React.Component<AppProps, AppState> {
       }
 
       this.setState({
-        chat: [...this.state.chat],
+        chat: nextChat,
         scrollTimestamp: Date.now(),
         unreadCount: isChatVisible
           ? 0
@@ -2299,15 +2353,20 @@ export class App extends React.Component<AppProps, AppState> {
       if (msgIndex === -1) {
         return;
       }
-      const msg = chat[msgIndex];
-      msg.reactions = msg.reactions || {};
-      msg.reactions[data.value] = msg.reactions[data.value] || [];
-      if (!msg.reactions[data.value].includes(data.user)) {
-        msg.reactions[data.value].push(data.user);
-      }
-      this.setState({ chat: [...chat] }, () => {
-        // if we add a reaction to the last message we need to scroll down
-        // or else the reaction icon might be hidden
+      const nextChat = chat.map((m, idx) => {
+        if (idx !== msgIndex) return m;
+        const prevReactions = m.reactions || {};
+        const prevUsers = prevReactions[data.value] || [];
+        if (prevUsers.includes(data.user)) return m;
+        return {
+          ...m,
+          reactions: {
+            ...prevReactions,
+            [data.value]: [...prevUsers, data.user],
+          },
+        };
+      });
+      this.setState({ chat: nextChat }, () => {
         if (
           msgIndex === chat.length - 1 &&
           this.chatRef.current?.state.isNearBottom
@@ -2318,16 +2377,26 @@ export class App extends React.Component<AppProps, AppState> {
     });
     socket.on("REC:removeReaction", (data: Reaction) => {
       const { chat } = this.state;
-      const msg = chat.find(
+      const msgIndex = chat.findIndex(
         (m) => m.id === data.msgId && m.timestamp === data.msgTimestamp,
       );
-      if (!msg || !msg.reactions?.[data.value]) {
+      if (msgIndex === -1 || !chat[msgIndex].reactions?.[data.value]) {
         return;
       }
-      msg.reactions[data.value] = msg.reactions[data.value].filter(
-        (id) => id !== data.user,
-      );
-      this.setState({ chat: [...chat] });
+      const nextChat = chat.map((m, idx) => {
+        if (idx !== msgIndex) return m;
+        const prevReactions = m.reactions || {};
+        return {
+          ...m,
+          reactions: {
+            ...prevReactions,
+            [data.value]: (prevReactions[data.value] || []).filter(
+              (id) => id !== data.user,
+            ),
+          },
+        };
+      });
+      this.setState({ chat: nextChat });
     });
     socket.on("REC:buffering", (data: { users?: string[] }) => {
       this.setState({ bufferingUsers: Array.isArray(data?.users) ? data.users : [] });
@@ -2437,7 +2506,8 @@ export class App extends React.Component<AppProps, AppState> {
           !this.state.isLiveStream &&
           this.hasDuration() &&
           !this.state.loading &&
-          !this.isRemoteSyncing
+          !this.isRemoteSyncing &&
+          (!this.usingMovie() || this.movieCurrentTime > 0)
         ) {
           const baseRate =
             this.state.basePlaybackRate > 0 ? this.state.basePlaybackRate : 1;
@@ -2501,28 +2571,30 @@ export class App extends React.Component<AppProps, AppState> {
                         forceMp4: activeTrack > 0,
                       });
                       const baseUrl = rawBuilt.startsWith("/") ? `${serverPath}${rawBuilt}` : rawBuilt;
-                      this.isRemoteSyncing = true;
-                      void withStreamKey(baseUrl).then((localUrl) =>
-                        this.HTMLInterface.setSrcAndTime(localUrl, leadTarget).then(() => {
+                      const reloadGen = this.mediaLoadGen;
+                      const reloadMedia = this.state.roomMedia;
+                      this.setRemoteSyncing(1500);
+                      void withStreamKey(baseUrl).then((localUrl) => {
+                        if (reloadGen !== this.mediaLoadGen || this.state.roomMedia !== reloadMedia) {
+                          return;
+                        }
+                        return this.HTMLInterface.setSrcAndTime(localUrl, leadTarget).then(() => {
+                          if (reloadGen !== this.mediaLoadGen || this.state.roomMedia !== reloadMedia) {
+                            return;
+                          }
                           this.Player().setPlaybackRate(baseRate);
                           if (!this.state.roomPaused) {
                             void this.localPlay();
                           }
-                          window.setTimeout(() => {
-                            this.isRemoteSyncing = false;
-                          }, 1500);
-                        }),
-                      );
+                        });
+                      }).catch(() => {});
                     }
                   } else {
                     // Direct seek within buffered/range-supported stream
                     this.lastAutoSeekAt = Date.now();
                     this.Player().setPlaybackRate(baseRate);
-                    this.isRemoteSyncing = true;
+                    this.setRemoteSyncing(800);
                     this.localSeek(leader);
-                    window.setTimeout(() => {
-                      this.isRemoteSyncing = false;
-                    }, 800);
                   }
                 } else {
                   const absDrift = Math.abs(delta);
@@ -2818,13 +2890,14 @@ export class App extends React.Component<AppProps, AppState> {
     tag.src = "https://www.youtube.com/iframe_api";
     document.body.append(tag);
     window.onYouTubeIframeAPIReady = () => {
+      if (this.isUnmounted || !document.getElementById("leftYt")) return;
       // Note: this fails silently if the element is not available
       const ytPlayer = new window.YT.Player("leftYt", {
         events: {
           onReady: () => {
-            console.log("yt onReady");
+            if (this.isUnmounted) return;
             this.YouTubeInterface = new YouTube(ytPlayer);
-            this.setState({ loading: false });
+            this.setState({ loading: false, startupStage: null });
             // Flush any pending seek time that was set before player was ready
             const pending = (this.YouTubeInterface as any).pendingTime;
             if (typeof pending === "number" && pending > 0) {
@@ -2833,7 +2906,6 @@ export class App extends React.Component<AppProps, AppState> {
             }
             // We might have failed to play YT originally, ask for the current video again
             if (this.usingYoutube()) {
-              console.log("requesting host data again after ytReady");
               this.socket.emit("CMD:askHost");
             }
           },
@@ -2851,6 +2923,8 @@ export class App extends React.Component<AppProps, AppState> {
             };
             const message = errorMessages[code] || `YouTube error (${code}). Please try a different video.`;
             this.setState({
+              loading: false,
+              startupStage: null,
               streamError: { message, isYouTube: true, originalUrl: this.state.roomMedia },
             });
           },
@@ -2859,7 +2933,7 @@ export class App extends React.Component<AppProps, AppState> {
               this.usingYoutube() &&
               e.data === window.YT?.PlayerState?.CUED
             ) {
-              this.setState({ loading: false });
+              this.setState({ loading: false, startupStage: null });
               const pending = (this.YouTubeInterface as any).pendingTime;
               const leader = this.getLeaderTime();
               const target =
@@ -2879,6 +2953,9 @@ export class App extends React.Component<AppProps, AppState> {
               this.usingYoutube() &&
               e.data === window.YT?.PlayerState?.PLAYING
             ) {
+              if (this.state.loading || this.state.startupStage) {
+                this.setState({ loading: false, startupStage: null });
+              }
               const pending = (this.YouTubeInterface as any).pendingTime;
               if (typeof pending === "number" && pending > 0) {
                 const cur = this.YouTubeInterface.getCurrentTime();
@@ -2892,11 +2969,12 @@ export class App extends React.Component<AppProps, AppState> {
               this.usingYoutube() &&
               e.data === window.YT?.PlayerState?.ENDED
             ) {
-              console.log(e.data, e.target.getVideoUrl());
               this.onVideoEnded(e.target.getVideoUrl());
             }
             if (
               this.ytDebounce &&
+              this.haveLock() &&
+              !this.isRemoteSyncing &&
               ((e.data === window.YT?.PlayerState?.PLAYING &&
                 this.state.roomPaused) ||
                 (e.data === window.YT?.PlayerState?.PAUSED &&
@@ -2929,7 +3007,9 @@ export class App extends React.Component<AppProps, AppState> {
   handleRoomState = (data: any) => {
     this.setOwner(data.owner);
     this.setVanity(data.vanity);
-    this.setPassword(data.password);
+    if (data.password !== undefined) {
+      this.setPassword(data.password);
+    }
     this.setInviteLink(this.getInviteLink(data.vanity));
     this.setIsChatDisabled(data.isChatDisabled);
     this.setRoomTitle(data.roomTitle);
@@ -2937,6 +3017,18 @@ export class App extends React.Component<AppProps, AppState> {
     this.setRoomTitleColor(data.roomTitleColor);
     this.setMediaPath(data.mediaPath);
     window.history.replaceState("", "", this.getInviteLink(data.vanity));
+  };
+
+  saveRoomSettings = () => {
+    this.socket?.emit("CMD:setRoomState", {
+      password: this.state.password,
+      vanity: this.state.vanity,
+      isChatDisabled: Boolean(this.state.isChatDisabled),
+      roomTitle: this.state.roomTitle,
+      roomDescription: this.state.roomDescription,
+      roomTitleColor: this.state.roomTitleColor,
+      mediaPath: this.state.mediaPath,
+    });
   };
 
   setOwner = (owner: string) => {
@@ -3008,13 +3100,13 @@ export class App extends React.Component<AppProps, AppState> {
     if (this.state.roomLock) {
       return this.context.user?.uid === this.state.roomLock;
     }
-    // If no room lock, fall back to owner check
-    return this.state.owner
-      ? this.context.user?.uid === this.state.owner || clientId === this.state.owner
-      : false;
+    return this.amIHost();
   };
 
-  setIsChatDisabled = (val: boolean) => this.setState({ isChatDisabled: val });
+  setIsChatDisabled = (val: boolean) => {
+    this.setState({ isChatDisabled: val });
+    this.socket?.emit("CMD:setRoomState", { isChatDisabled: Boolean(val) });
+  };
 
   clearChat = async () => {
     this.socket.emit("CMD:deleteChatMessages", {});
@@ -3047,17 +3139,23 @@ export class App extends React.Component<AppProps, AppState> {
           ? "Please sign in with Google to watch this party."
           : res.status === 429
             ? "The server is busy right now — please try again in a minute."
-            : res.status === 507
-              ? "The server's storage is full, so this stream cannot start. Try another title or come back later."
-              : res.status === 404
-                ? "No playable video file was found in this torrent."
-                : res.status === 400
-                  ? "This stream link is not valid."
-                  : res.status >= 500
-                    ? "This torrent couldn't start (no active seeders responded). Please try another stream."
-                    : "";
+            : res.status === 503
+              ? "Server is busy transcoding other streams. Please retry in a moment."
+              : res.status === 507
+                ? "The server's storage is full, so this stream cannot start. Try another title or come back later."
+                : res.status === 404
+                  ? "No playable video file was found in this torrent."
+                  : res.status === 400
+                    ? "This stream link is not valid."
+                    : res.status >= 500
+                      ? "This torrent couldn't start (no active seeders responded). Please try another stream."
+                      : "";
       if (message) {
-        this.setState({ streamError: { message, isYouTube: false, originalUrl: streamUrl } });
+        this.setState({
+          loading: false,
+          startupStage: null,
+          streamError: { message, isYouTube: false, originalUrl: streamUrl },
+        });
       }
     } catch {
       // offline / aborted: the player already shows its own error state
@@ -3352,11 +3450,20 @@ export class App extends React.Component<AppProps, AppState> {
         });
 
         const socket = this.mediasoupPubSocket;
+        const timeoutId = window.setTimeout(() => {
+          reject(new Error("MediaSoup publish socket connection timeout"));
+        }, 10000);
         socket?.on("connect", function () {
-          console.log("PUBLISH: connected to socket.io");
+          window.clearTimeout(timeoutId);
           resolve();
         });
+        socket?.on("connect_error", function (err) {
+          window.clearTimeout(timeoutId);
+          console.error("PUBLISH: socket.io connect_error:", err);
+          reject(err);
+        });
         socket?.on("error", function (err) {
+          window.clearTimeout(timeoutId);
           console.error("PUBLISH: socket.io ERROR:", err);
           reject(err);
         });
@@ -3377,13 +3484,11 @@ export class App extends React.Component<AppProps, AppState> {
       });
     };
 
-    async function publish() {
+    const publish = async () => {
       // --- get transport info ---
-      console.log("PUBLISH: --- createProducerTransport --");
       const params = await sendRequest("createProducerTransport", {});
-      console.log("PUBLISH: transport params:", params);
       producerTransport = device.createSendTransport(params);
-      console.log("PUBLISH: createSendTransport:", producerTransport);
+      this.mediasoupProducerTransport = producerTransport;
 
       // --- join & start publish --
       producerTransport.on(
@@ -3395,7 +3500,6 @@ export class App extends React.Component<AppProps, AppState> {
           callback: () => void,
           errback: (error: Error) => void,
         ) => {
-          console.log("PUBLISH: --transport connect");
           sendRequest("connectProducerTransport", {
             dtlsParameters: dtlsParameters,
           })
@@ -3417,7 +3521,6 @@ export class App extends React.Component<AppProps, AppState> {
           callback: ({ id }: { id: string }) => void,
           errback: (error: Error) => void,
         ) => {
-          console.log("PUBLISH: --transport produce");
           try {
             const { id } = await sendRequest("produce", {
               transportId: producerTransport.id,
@@ -3474,7 +3577,6 @@ export class App extends React.Component<AppProps, AppState> {
     await connectSocket(mediasoupURL);
     // --- get capabilities --
     const data = await sendRequest("getRouterRtpCapabilities", {});
-    console.log("PUBLISH: getRouterRtpCapabilities:", data);
     await loadDevice(data);
     await publish();
   };
@@ -3491,16 +3593,24 @@ export class App extends React.Component<AppProps, AppState> {
           transports: ["websocket"],
         });
         const socket = this.mediasoupSubSocket;
+        const timeoutId = window.setTimeout(() => {
+          reject(new Error("MediaSoup subscribe socket connection timeout"));
+        }, 10000);
         socket?.on("connect", function () {
-          console.log("SUBSCRIBE: connected to socket.io");
+          window.clearTimeout(timeoutId);
           resolve();
         });
+        socket?.on("connect_error", function (err) {
+          window.clearTimeout(timeoutId);
+          console.error("SUBSCRIBE: socket.io connect_error:", err);
+          reject(err);
+        });
         socket?.on("error", function (err) {
+          window.clearTimeout(timeoutId);
           console.error("SUBSCRIBE: socket.io ERROR:", err);
           reject(err);
         });
         socket?.on("newProducer", async function (message) {
-          console.log("SUBSCRIBE: socket.io newProducer:", message);
           if (consumerTransport) {
             // start consume
             if (message.kind === "video") {
@@ -3562,23 +3672,15 @@ export class App extends React.Component<AppProps, AppState> {
     async function consumeAndResume(kind: string) {
       const consumer = await consume(consumerTransport, kind);
       if (consumer) {
-        console.log("SUBSCRIBE: -- track exist, consumer ready. kind=" + kind);
         if (kind === "video") {
-          console.log("SUBSCRIBE: -- resume kind=" + kind);
           sendRequest("resume", { kind: kind })
-            .then(() => {
-              console.log("SUBSCRIBE: resume OK");
-              return consumer;
-            })
+            .then(() => consumer)
             .catch((err) => {
               console.error("SUBSCRIBE: resume ERROR:", err);
               return consumer;
             });
-        } else {
-          console.log("SUBSCRIBE: -- do not resume kind=" + kind);
         }
       } else {
-        console.log("SUBSCRIBE: -- no consumer yet. kind=" + kind);
         return null;
       }
     }
@@ -3601,7 +3703,6 @@ export class App extends React.Component<AppProps, AppState> {
       transport: MediasoupClient.types.Transport,
       trackKind: string,
     ) {
-      console.log("SUBSCRIBE: --start of consume --kind=" + trackKind);
       const { rtpCapabilities } = device;
       const data = await sendRequest("consume", {
         rtpCapabilities: rtpCapabilities,
@@ -3623,7 +3724,6 @@ export class App extends React.Component<AppProps, AppState> {
         });
 
         addRemoteTrack(consumer.track);
-        console.log("SUBSCRIBE: --end of consume");
         return consumer;
       } else {
         console.warn("SUBSCRIBE: ---remote producer NOT READY");
@@ -3632,11 +3732,8 @@ export class App extends React.Component<AppProps, AppState> {
     }
 
     async function subscribe() {
-      console.log("SUBSCRIBE: ---createConsumerTransport --");
       const params = await sendRequest("createConsumerTransport", {});
-      console.log("SUBSCRIBE: transport params:", params);
       consumerTransport = device.createRecvTransport(params);
-      console.log("SUBSCRIBE: createConsumerTransport:", consumerTransport);
 
       // --- join & start watching
       consumerTransport.on(
@@ -3648,7 +3745,6 @@ export class App extends React.Component<AppProps, AppState> {
           callback: () => void,
           errback: (err: Error) => void,
         ) => {
-          console.log("SUBSCRIBE: ---consumer transport connect");
           sendRequest("connectConsumerTransport", {
             dtlsParameters: dtlsParameters,
           })
@@ -3687,7 +3783,6 @@ export class App extends React.Component<AppProps, AppState> {
     await connectSocket();
     // --- get capabilities --
     const data = await sendRequest("getRouterRtpCapabilities", {});
-    console.log("getRouterRtpCapabilities:", data);
     await loadDevice(data);
     await subscribe();
   };
@@ -3719,11 +3814,25 @@ export class App extends React.Component<AppProps, AppState> {
     });
     this.publisherConns = {};
     this.isLocalStreamAFile = false;
+    if (this.mediasoupProducerTransport) {
+      try {
+        this.mediasoupProducerTransport.close();
+      } catch {}
+      this.mediasoupProducerTransport = undefined;
+    }
+    if (this.mediasoupConsumerTransport) {
+      try {
+        this.mediasoupConsumerTransport.close();
+      } catch {}
+      this.mediasoupConsumerTransport = undefined;
+    }
     if (this.mediasoupPubSocket) {
+      this.mediasoupPubSocket.removeAllListeners();
       this.mediasoupPubSocket.close();
       this.mediasoupPubSocket = null;
     }
     if (this.mediasoupSubSocket) {
+      this.mediasoupSubSocket.removeAllListeners();
       this.mediasoupSubSocket.close();
       this.mediasoupSubSocket = null;
     }
@@ -3982,6 +4091,14 @@ export class App extends React.Component<AppProps, AppState> {
 
   handleMovieMessage = (event: MessageEvent) => {
     if (!this.usingMovie()) return;
+    const iframe = this.MovieInterface.getIframe();
+    if (!iframe || event.source !== iframe.contentWindow) return;
+    try {
+      const expectedOrigin = new URL(iframe.src).origin;
+      if (event.origin !== expectedOrigin) return;
+    } catch {
+      return;
+    }
     try {
       let data = event.data;
       if (typeof data === "string") {
@@ -4141,7 +4258,6 @@ export class App extends React.Component<AppProps, AppState> {
       return;
     }
     if (target >= 0 && target < Infinity) {
-      console.log("syncing self to leader or custom:", target);
       this.Player().seekVideo(target);
     }
   };
@@ -4158,10 +4274,9 @@ export class App extends React.Component<AppProps, AppState> {
           !this.state.isAutoPlayable ||
           (this.localStreamToPublish && !this.isLocalStreamAFile)
         ) {
-          console.log("auto-muting to allow autoplay or screenshare host");
-          this.localSetMute(true);
-        } else {
-          this.localSetMute(false);
+          this.localSetMute(true, true);
+        } else if (!this.userMuted) {
+          this.localSetMute(false, true);
         }
         try {
           await this.Player().playVideo();
@@ -4172,7 +4287,7 @@ export class App extends React.Component<AppProps, AppState> {
           console.warn("playVideo notice:", e?.name, e?.message);
           if (e?.name === "NotAllowedError") {
             // Autoplay with sound was blocked by browser policy; mute and retry, and offer 1-tap unmute/sync
-            this.localSetMute(true);
+            this.localSetMute(true, true);
             this.setState({ autoplayBlocked: true });
             try {
               await this.Player().playVideo();
@@ -4186,14 +4301,12 @@ export class App extends React.Component<AppProps, AppState> {
         // page (required for setSinkId to succeed).
         const video = this.HTMLInterface.getVideoEl();
         if (video) {
-          import("../VideoChat/SpeakerHelper").then(({ ensureLoudspeaker }) =>
-            ensureLoudspeaker(video).catch(() => { }),
-          );
+          ensureLoudspeaker(video).catch(() => { });
         }
       },
     );
     try {
-      (window as any).dipkriAndroid?.setVideoPlaying?.(true);
+      postAndroidBridgeMessage("setVideoPlaying", { playing: true });
     } catch { }
   };
 
@@ -4202,11 +4315,14 @@ export class App extends React.Component<AppProps, AppState> {
       this.Player().pauseVideo();
     });
     try {
-      (window as any).dipkriAndroid?.setVideoPlaying?.(false);
+      postAndroidBridgeMessage("setVideoPlaying", { playing: false });
     } catch { }
   };
 
-  localSetMute = (muted: boolean) => {
+  localSetMute = (muted: boolean, isAuto = false) => {
+    if (!isAuto) {
+      this.userMuted = muted;
+    }
     this.Player().setMute(muted);
     this.refreshControls();
   };
@@ -4337,7 +4453,8 @@ export class App extends React.Component<AppProps, AppState> {
       try {
         (window.screen.orientation as any)?.unlock?.();
       } catch (_) { }
-      if (window.history.state?.wp_fullscreen) {
+      if (window.history.state?.wp_fullscreen && !this.ignoreNextPopState) {
+        this.ignoreNextPopState = true;
         window.history.back();
       }
     }
@@ -4383,6 +4500,7 @@ export class App extends React.Component<AppProps, AppState> {
   };
 
   ignoreNextPopState = false;
+  private lastBackPressAt = 0;
 
   ensureRoomHistoryGuard = () => {
     if (
@@ -4476,18 +4594,37 @@ export class App extends React.Component<AppProps, AppState> {
       this.exitFullScreen(false);
       return;
     }
-    if (!e?.state?.wp_room_guard) {
-      try {
-        window.history.pushState({ wp_room_guard: true }, "");
-      } catch (_) { }
+    const res = this.handleRoomBackPress();
+    if (res === "handled") {
+      if (!e?.state?.wp_room_guard) {
+        try {
+          window.history.pushState({ wp_room_guard: true }, "");
+        } catch (_) { }
+      }
+      return;
     }
-    this.handleRoomBackPress();
+    const now = Date.now();
+    if (now - this.lastBackPressAt > 2500) {
+      this.lastBackPressAt = now;
+      this.setState({ warningMessage: "Press Back again to leave the room." });
+      if (!e?.state?.wp_room_guard) {
+        try {
+          window.history.pushState({ wp_room_guard: true }, "");
+        } catch (_) { }
+      }
+      return;
+    }
+    (window as any).__dipkriLeavingRoom = true;
+    window.location.assign("/?home=1");
   };
 
   exitFullScreen = (handleHistory: boolean = true) => {
     this.nativeFullscreenOrientation(false);
+    const hadNativeFs = Boolean(
+      document.fullscreenElement || (document as any).webkitFullscreenElement,
+    );
     try {
-      if (document.fullscreenElement || (document as any).webkitFullscreenElement) {
+      if (hadNativeFs) {
         const exit =
           document.exitFullscreen?.bind(document) ||
           (document as any).webkitExitFullscreen?.bind(document);
@@ -4497,7 +4634,7 @@ export class App extends React.Component<AppProps, AppState> {
     try {
       (window.screen.orientation as any)?.unlock?.();
     } catch (_) { }
-    if (handleHistory && window.history.state?.wp_fullscreen) {
+    if (handleHistory && !hadNativeFs && window.history.state?.wp_fullscreen) {
       this.ignoreNextPopState = true;
       window.history.back();
     }
@@ -4619,7 +4756,7 @@ export class App extends React.Component<AppProps, AppState> {
   };
 
   canStreamTorrent = (): boolean => {
-    return canStreamTorrents(this.context?.user?.email);
+    return true;
   };
 
   roomSetMedia = (value: string) => {
@@ -4639,7 +4776,7 @@ export class App extends React.Component<AppProps, AppState> {
   /** APK shell only: drop downloaded torrent chunks so the cache stays small. */
   nativeResetCache = () => {
     try {
-      (window as any).dipkriAndroid?.clearCache?.();
+      postAndroidBridgeMessage("clearCache");
     } catch (e) {
       // web build: nothing to clean
     }
@@ -4648,7 +4785,7 @@ export class App extends React.Component<AppProps, AppState> {
   /** APK shell only: fullscreen really rotates the phone, like a video app. */
   nativeFullscreenOrientation = (fullscreen: boolean) => {
     try {
-      (window as any).dipkriAndroid?.setFullscreenOrientation?.(fullscreen);
+      postAndroidBridgeMessage("setFullscreenOrientation", { fullscreen });
     } catch (e) {
       // web build: orientation is the browser's business
     }
@@ -4679,10 +4816,16 @@ export class App extends React.Component<AppProps, AppState> {
     this.socket.emit("CMD:playlistDelete", index);
   };
 
+  private nameEmitTimer?: ReturnType<typeof setTimeout>;
+
   updateName = (name: string) => {
     this.setState({ myName: name });
-    this.socket.emit("CMD:name", name);
     window.localStorage.setItem("dipkri-username", name);
+    if (this.nameEmitTimer) clearTimeout(this.nameEmitTimer);
+    this.nameEmitTimer = setTimeout(() => {
+      this.socket?.emit("CMD:name", name);
+      this.nameEmitTimer = undefined;
+    }, 250);
   };
 
   updatePicture = (url: string) => {
@@ -4712,7 +4855,7 @@ export class App extends React.Component<AppProps, AppState> {
     }
     // If input is YouTube, return YouTube video title if detected or input
     if (this.usingYoutube() || input.includes("youtube.com") || input.includes("youtu.be")) {
-      const ytData = ((this.YouTubeInterface as any).player || (this.YouTubeInterface as any))?.getVideoData?.();
+      const ytData = this.YouTubeInterface.getVideoData?.();
       if (ytData?.title) {
         return ytData.title;
       }
@@ -4779,18 +4922,20 @@ export class App extends React.Component<AppProps, AppState> {
         }
       } catch { }
     }
-    if (input.includes("/proxy")) {
-      const urlParsed = new URLSearchParams(input);
-      const displayName = urlParsed.get("displayName");
-      if (displayName) {
-        return displayName;
-      }
+    if (input.includes("/proxy") || input.includes("displayName=")) {
+      try {
+        const urlParsed = new URL(input, window.location.origin);
+        const displayName = urlParsed.searchParams.get("displayName");
+        if (displayName) {
+          return displayName;
+        }
+      } catch {}
     }
     return input;
   };
 
   setLoadingFalse = () => {
-    this.setState({ loading: false });
+    this.setState({ loading: false, startupStage: null });
   };
 
   getLeaderId = (): string | undefined => {
@@ -4853,7 +4998,7 @@ export class App extends React.Component<AppProps, AppState> {
 
   onVideoEnded = (url: string) => {
     try {
-      (window as any).dipkriAndroid?.setVideoPlaying?.(false);
+      postAndroidBridgeMessage("setVideoPlaying", { playing: false });
     } catch { }
     this.localPause();
     // check if looping is on, if so set time back to 0 and restart
@@ -4899,9 +5044,13 @@ export class App extends React.Component<AppProps, AppState> {
 
   copyRoomLink = () => {
     if (typeof window !== "undefined") {
-      navigator.clipboard.writeText(window.location.href);
-      this.setState({ copiedLink: true });
-      setTimeout(() => this.setState({ copiedLink: false }), 2000);
+      navigator.clipboard
+        ?.writeText(window.location.href)
+        .then(() => {
+          this.setState({ copiedLink: true });
+          setTimeout(() => this.setState({ copiedLink: false }), 2000);
+        })
+        .catch(() => {});
     }
   };
 
@@ -4926,9 +5075,72 @@ export class App extends React.Component<AppProps, AppState> {
         this.localSeek();
       }
     };
+    const isReloadedLocalFileShare =
+      this.playingFileShare() &&
+      !this.localStreamToPublish &&
+      Boolean(this.state.roomMedia?.includes(clientId));
+    const hasFatalError = Boolean(
+      this.state.streamError ||
+        this.state.nonPlayableMedia ||
+        this.state.nonPlayableTorrentWeb ||
+        isReloadedLocalFileShare,
+    );
+    const isAutoplayBlocked = Boolean(
+      this.state.roomMedia && this.state.autoplayBlocked && !hasFatalError,
+    );
+    const isTorrentWaiting = Boolean(
+      this.state.roomMedia &&
+        !this.state.nonPlayableMedia &&
+        (isMagnet(this.state.roomMedia) ||
+          this.state.roomMedia.includes("torrent=")) &&
+        !this.state.isLiveStream &&
+        !this.state.roomPaused &&
+        this.Player().getDuration() === 0,
+    );
+    const isUnifiedBuffering = Boolean(
+      !hasFatalError &&
+        !isAutoplayBlocked &&
+        !this.state.isLiveStream &&
+        !this.usingMovie() &&
+        (this.state.loading ||
+          Boolean(this.state.startupStage) ||
+          isTorrentWaiting),
+    );
+    const isIntermissionActive = Boolean(
+      this.state.roomMedia &&
+        this.state.intermission?.active &&
+        !hasFatalError &&
+        !isAutoplayBlocked &&
+        !isUnifiedBuffering,
+    );
+    const isEmptyMedia = Boolean(
+      !this.state.roomMedia && !hasFatalError && !isUnifiedBuffering,
+    );
+    const hideCenterControls = Boolean(
+      hasFatalError ||
+        isAutoplayBlocked ||
+        isUnifiedBuffering ||
+        isIntermissionActive ||
+        !this.state.roomMedia,
+    );
+    const unifiedBufferingText = !this.state.roomMedia
+      ? "Loading..."
+      : this.state.total > 0
+        ? `Buffering ${this.formatDownloadPercent()}%`
+        : this.state.startupStage
+          ? this.state.startupStage
+          : isMovieStream(this.state.roomMedia)
+            ? "Connecting to stream..."
+            : this.playingVBrowser()
+              ? "Launching virtual browser..."
+              : isTorrentWaiting
+                ? "Loading stream…"
+                : "Loading stream...";
+
     const controls = this.state.isNativePip ? null : (
       <Controls
         key={this.state.roomMedia || "controls"}
+        hideCenterControls={hideCenterControls}
         video={this.state.roomMedia}
         paused={this.state.roomPaused}
         roomPlaybackRate={this.state.roomPlaybackRate}
@@ -5040,45 +5252,31 @@ export class App extends React.Component<AppProps, AppState> {
                 : undefined
         }
       >
-        {(this.state.loading ||
-          !this.state.roomMedia ||
-          this.state.nonPlayableMedia) &&
+        {(isUnifiedBuffering ||
+          (this.state.nonPlayableMedia && !this.state.streamError) ||
+          isEmptyMedia) &&
           !this.state.isLiveStream &&
           !this.usingMovie() && (
             <div
               id="loader"
               className={`${styles.videoContent} ${styles.flexCenter}`}
             >
-              {this.state.loading && (
+              {this.state.nonPlayableMedia && !this.state.streamError ? (
+                <Alert
+                  color="red"
+                  title="It doesn't look like this is a media file!"
+                >
+                  Maybe you meant to launch a VBrowser if you're
+                  trying to visit a web page?
+                </Alert>
+              ) : isUnifiedBuffering ? (
                 <div className={styles.bufferingOverlay}>
-                  <Loader size={14} color="gray" />
+                  <Loader size={14} color="indigo" />
                   <span className={styles.bufferingTitle}>
-                    {isMovieStream(this.state.roomMedia)
-                      ? "Connecting to stream..."
-                      : this.playingVBrowser()
-                        ? "Launching virtual browser..."
-                        : "Loading stream..."}
+                    {unifiedBufferingText}
                   </span>
                 </div>
-              )}
-              {!this.state.loading &&
-                !this.state.nonPlayableMedia &&
-                this.state.roomMedia &&
-                (isMagnet(this.state.roomMedia) ||
-                  this.state.roomMedia.includes("torrent=")) &&
-                !this.state.isLiveStream &&
-                !this.state.roomPaused &&
-                this.Player().getDuration() === 0 && (
-                  <div className={styles.bufferingOverlay}>
-                    <Loader size="xs" color="indigo" />
-                    <span className={styles.bufferingTitle}>
-                      {this.state.total
-                        ? `Loading stream ${this.formatDownloadPercent()}%`
-                        : "Loading stream…"}
-                    </span>
-                  </div>
-                )}
-              {!this.state.loading && !this.state.roomMedia && (
+              ) : isEmptyMedia ? (
                 <Alert
                   color="indigo"
                   variant="light"
@@ -5116,17 +5314,7 @@ export class App extends React.Component<AppProps, AppState> {
                     </div>
                   </div>
                 </Alert>
-              )}
-              {!this.state.loading &&
-                this.state.nonPlayableMedia && (
-                  <Alert
-                    color="red"
-                    title="It doesn't look like this is a media file!"
-                  >
-                    Maybe you meant to launch a VBrowser if you're
-                    trying to visit a web page?
-                  </Alert>
-                )}
+              ) : null}
             </div>
           )}
         <iframe
@@ -5144,6 +5332,22 @@ export class App extends React.Component<AppProps, AppState> {
           allow="autoplay; encrypted-media"
           src="https://www.youtube.com/embed/?enablejsapi=1&controls=0&rel=0"
         />
+        {this.playingVBrowser() && this.getVBrowserHost() && (
+          <React.Suspense fallback={null}>
+            <VBrowser
+              username={this.state.nameMap[getOrCreateClientId()] || getOrCreateClientId()}
+              password={this.getVBrowserPass()}
+              hostname={this.getVBrowserHost()}
+              controlling={this.haveLock()}
+              resolution={this.state.vBrowserResolution}
+              setResolution={(res) => this.setState({ vBrowserResolution: res })}
+              quality={this.state.vBrowserQuality}
+              setQuality={(q) => this.setState({ vBrowserQuality: q })}
+              doPlay={this.localPlay}
+              isMobile={isMobileLayout}
+            />
+          </React.Suspense>
+        )}
         {this.usingMovie() && (
           <div
             style={{
@@ -5453,7 +5657,7 @@ export class App extends React.Component<AppProps, AppState> {
               {this.state.detectedMediaName && (
                 <div className={styles.videoTitleOverlay}>
                   <div className={styles.videoTitleMain}>
-                    {cleanMovieTitle(this.state.detectedMediaName) || this.state.detectedMediaName}
+                    {cleanMediaTitle(this.state.detectedMediaName) || this.state.detectedMediaName}
                   </div>
                 </div>
               )}
@@ -5491,17 +5695,11 @@ export class App extends React.Component<AppProps, AppState> {
             </div>
           )}
         {this.state.roomMedia &&
-          (this.state.loading || Boolean(this.state.startupStage)) && (
-            <div className={styles.streamStartingChip}>
-              <span className={styles.streamStartingDot} />
-              <span>
-                {this.state.total > 0
-                  ? `Buffering ${this.formatDownloadPercent()}%`
-                  : this.state.startupStage || "Connecting to peers…"}
-              </span>
-            </div>
-          )}
-        {this.state.roomMedia && this.state.videoDecodeIssue && !this.state.roomPaused && (
+          this.state.videoDecodeIssue &&
+          !this.state.roomPaused &&
+          !hasFatalError &&
+          !isUnifiedBuffering &&
+          !isIntermissionActive && (
           <div
             style={{
               position: "absolute",
@@ -5573,7 +5771,7 @@ export class App extends React.Component<AppProps, AppState> {
           </div>
         )}
         {/* U2: Snack / Intermission Break Overlay */}
-        {this.state.roomMedia && this.state.intermission?.active && (
+        {isIntermissionActive && (
           <div
             style={{
               position: "absolute",
@@ -5637,7 +5835,7 @@ export class App extends React.Component<AppProps, AppState> {
                 })}
               </div>
               <div style={{ display: "flex", gap: 8 }}>
-                {!this.state.intermission.readyIds.includes(getOrCreateClientId()) && (
+                {!this.state.intermission?.readyIds.includes(getOrCreateClientId()) && (
                   <button
                     type="button"
                     onClick={() => this.socket?.emit("CMD:intermissionReady")}
@@ -5681,7 +5879,12 @@ export class App extends React.Component<AppProps, AppState> {
             </div>
           </div>
         )}
-        {this.state.roomMedia && this.state.resumePrompt && (
+        {this.state.roomMedia &&
+          this.state.resumePrompt &&
+          !hasFatalError &&
+          !isAutoplayBlocked &&
+          !isUnifiedBuffering &&
+          !isIntermissionActive && (
           <div
             style={{
               position: "absolute",
@@ -5714,7 +5917,10 @@ export class App extends React.Component<AppProps, AppState> {
             </button>
           </div>
         )}
-        {this.state.roomMedia && this.state.codecIssueBanner && (
+        {this.state.roomMedia &&
+          this.state.codecIssueBanner &&
+          !hasFatalError &&
+          !isIntermissionActive && (
           <div
             style={{
               position: "absolute",
@@ -5759,7 +5965,7 @@ export class App extends React.Component<AppProps, AppState> {
             </button>
           </div>
         )}
-        {this.state.roomMedia && this.state.autoplayBlocked && (
+        {isAutoplayBlocked && (
           <div
             style={{
               position: "absolute",
@@ -6193,6 +6399,7 @@ export class App extends React.Component<AppProps, AppState> {
           myName={this.state.myName}
           updateName={this.updateName}
           onTerminate={this.terminateRoom}
+          onSaveRoomSettings={this.saveRoomSettings}
           controlMode={this.state.controlMode}
           cohosts={this.state.cohosts}
           participants={this.state.participants}
@@ -6530,7 +6737,7 @@ export class App extends React.Component<AppProps, AppState> {
                       <span>{this.state.copiedLink ? "✓" : "Share"}</span>
                     </button>
                   )}
-                  {this.state.roomId && (
+                  {this.state.roomId && this.amIHost() && (
                     <button
                       type="button"
                       className={styles.mobileTerminateBtn}
@@ -6547,7 +6754,7 @@ export class App extends React.Component<AppProps, AppState> {
             {/* Smart Portrait Video Player (auto-fits video aspect ratio so zero letterbox black bars) */}
             <div
               className={`${styles.mobileVideoWrapper} ${this.state.fullScreen ? styles.mobileVideoWrapperFullscreen : ""
-                }`}
+                } ${this.state.isKeyboardOpen ? styles.mobileVideoWrapperKeyboardOpen : ""}`}
               style={
                 !this.state.fullScreen &&
                 !this.state.isLandscape &&
@@ -6562,8 +6769,10 @@ export class App extends React.Component<AppProps, AppState> {
             </div>
 
             {/* Content Area for Active Tab */}
-            {!this.state.fullScreen && (
-              <div className={styles.mobileContentArea}>
+            <div
+              className={styles.mobileContentArea}
+              style={this.state.fullScreen ? { display: "none" } : undefined}
+            >
                 {/* TAB 1: CHAT */}
                 <div
                   style={{
@@ -6731,13 +6940,13 @@ export class App extends React.Component<AppProps, AppState> {
                       ) : (
                         <div className={styles.queueList}>
                           {playlist.map((item: PlaylistVideo, index: number) => {
-                            if (Boolean(item.img)) {
-                              item.type = "youtube";
-                            }
+                            const cardVideo = item.img && item.type !== "youtube"
+                              ? { ...item, type: "youtube" as const }
+                              : item;
                             return (
                               <ChatVideoCard
-                                key={index}
-                                video={item}
+                                key={`${item.url}-${index}`}
+                                video={cardVideo}
                                 index={index}
                                 controls
                                 onPlay={this.roomPlaylistPlay}
@@ -6766,7 +6975,7 @@ export class App extends React.Component<AppProps, AppState> {
                   }}
                 >
                   {/* Voice & Video Chat */}
-                  {this.state.state === "connected" && (
+                  {Boolean(this.socket) && (
                     <div className={styles.mobileCard}>
                       <div className={styles.panelSectionTitle}>
                         <span>
@@ -6820,6 +7029,7 @@ export class App extends React.Component<AppProps, AppState> {
                       myName={this.state.myName}
                       updateName={this.updateName}
                       onTerminate={this.terminateRoom}
+          onSaveRoomSettings={this.saveRoomSettings}
                       controlMode={this.state.controlMode}
                       cohosts={this.state.cohosts}
                       participants={this.state.participants}
@@ -6830,7 +7040,6 @@ export class App extends React.Component<AppProps, AppState> {
                   </div>
                 )}
               </div>
-            )}
 
             {/* Smartphone Native Bottom Navigation Bar - hidden while typing/keyboard open, restores cleanly when closed */}
             {!this.state.fullScreen && !this.state.isKeyboardOpen && !this.state.isTyping && (
@@ -7282,7 +7491,7 @@ export class App extends React.Component<AppProps, AppState> {
                       gap: "10px",
                     }}
                   >
-                    {this.state.state === "connected" && (
+                    {Boolean(this.socket) && (
                       <VideoChat
                         ref={this.videoChatRef}
                         socket={this.socket}
@@ -7446,6 +7655,7 @@ export class App extends React.Component<AppProps, AppState> {
                       participants={this.state.participants}
                       nameMap={this.state.nameMap}
                       onTerminate={this.terminateRoom}
+          onSaveRoomSettings={this.saveRoomSettings}
                       isHost={this.amIHost()}
                       isCohost={Boolean(this.state.roleIsCohost)}
                     />

@@ -47,11 +47,11 @@
   display: flex !important;
   top: max(12px, env(safe-area-inset-top, 0px));
   right: max(14px, env(safe-area-inset-right, 0px));
-  z-index: 1001 !important;
+  z-index: 42 !important;
 }
 
 /* Fullscreen chat / video drawer owns top-right corner when open */
-:global([data-dipkri-fs-drawer="open"]) ~ .topRightControlsContainer {
+:global([data-dipkri-fs-drawer="open"])~.topRightControlsContainer {
   display: none !important;
 }
 
@@ -88,6 +88,7 @@
     padding: 3px 6px;
     gap: 2px;
   }
+
   .reactionBtn {
     width: 30px !important;
     height: 30px !important;
@@ -128,6 +129,7 @@
   .reactionBtn:hover {
     background: rgba(255, 255, 255, 0.14);
   }
+
   .reactionBtn:hover .reactionEmojiGlyph {
     transform: scale(1.16);
     transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
@@ -158,9 +160,17 @@
 }
 
 @keyframes reactionGlyphGlide {
-  0% { transform: scale(0.86); }
-  45% { transform: scale(1.18); }
-  100% { transform: scale(1); }
+  0% {
+    transform: scale(0.86);
+  }
+
+  45% {
+    transform: scale(1.18);
+  }
+
+  100% {
+    transform: scale(1);
+  }
 }
 
 @keyframes reactionHaloWave {
@@ -168,6 +178,7 @@
     opacity: 0.8;
     transform: scale(0.85);
   }
+
   100% {
     opacity: 0;
     transform: scale(1.75);
@@ -214,14 +225,17 @@
     opacity: 0;
     transform: translate3d(0, 14px, 0) scale(0.5);
   }
+
   14% {
     opacity: 0.96;
     transform: translate3d(0, -10vh, 0) scale(1.06);
   }
+
   78% {
     opacity: 0.86;
     transform: translate3d(0, calc(-0.78 * var(--rise, 78vh)), 0) scale(0.95);
   }
+
   100% {
     opacity: 0;
     transform: translate3d(0, calc(-1 * var(--rise, 78vh)), 0) scale(0.76);
@@ -232,6 +246,7 @@
   0% {
     transform: translate3d(calc(var(--sway, 14px) * -1), 0, 0) rotate(calc(var(--rot, 8deg) * -1));
   }
+
   100% {
     transform: translate3d(var(--sway, 14px), 0, 0) rotate(var(--rot, 8deg));
   }
@@ -260,77 +275,4 @@
 
 .mobileSyncPill:active {
   transform: scale(0.95);
-}
-
-/* Mobile Segmented Tab Navigation */
-.mobileTabBar {
-  display: none;
-}
-
-@media (max-width: 600px) {
-  .mobileTabBar {
-    display: flex;
-    background: #09090B;
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    border-radius: var(--radius-lg, 12px);
-    padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px)) 4px;
-    margin: 8px 0;
-    border: 1px solid var(--border-subtle, #202026);
-    gap: 4px;
-  }
-}
-
-.mobileTab {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 8px 12px;
-  border-radius: var(--radius-md, 8px);
-  background: transparent;
-  color: var(--text-secondary, #a1a1aa);
-  border: none;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  min-height: 38px;
-}
-
-.mobileTab.active {
-  background: var(--bg-surface, #121217);
-  border: 1px solid var(--border-subtle, #202026);
-  color: #f4f4f5;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-}
-
-.mobileTab:active {
-  transform: scale(0.97);
-}
-
-.notificationBadge {
-  position: absolute;
-  top: -6px;
-  right: -8px;
-  background: #ef4444;
-  color: #ffffff;
-  font-size: 10px;
-  font-weight: 700;
-  border-radius: 9999px;
-  padding: 1px 5px;
-  min-width: 15px;
-  height: 15px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: none;
-  animation: badgePop 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
-  line-height: 1;
-}
-
-@keyframes badgePop {
-  0% { transform: scale(0); }
-  100% { transform: scale(1); }
 }

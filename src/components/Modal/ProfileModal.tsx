@@ -29,23 +29,30 @@ export class ProfileModal extends React.Component<{
   };
 
   async componentDidMount() {
-    const token = (await this.context.user?.getIdToken()) ?? "";
-    const response = await fetch(
-      serverPath +
+    try {
+      const token = (await this.context.user?.getIdToken()) ?? "";
+      const response = await fetch(
+        serverPath +
         "/linkAccount?" +
         new URLSearchParams({
           uid: this.context.user?.uid ?? "",
           token,
         }),
-    );
-    const data: LinkAccount[] = await response.json();
-    const linkedDiscord = data.find((d) => d.kind === "discord");
-    this.setState({ linkedDiscord });
+      );
+      if (!response.ok) return;
+      const data: LinkAccount[] = await response.json();
+      const linkedDiscord = Array.isArray(data)
+        ? data.find((d) => d.kind === "discord")
+        : undefined;
+      this.setState({ linkedDiscord });
+    } catch (e) {
+      console.warn("ProfileModal linkAccount fetch failed:", e);
+    }
   }
 
   onSignOut = () => {
     firebase.auth().signOut();
-    window.localStorage.removeItem("dipkri-loginname");
+    window.localStorage.removeItem("dipkri-custom-name");
     window.location.reload();
   };
 
@@ -76,15 +83,24 @@ export class ProfileModal extends React.Component<{
   };
 
   deleteAccount = async () => {
-    const token = await this.context.user?.getIdToken();
-    await fetch(serverPath + "/deleteAccount", {
-      method: "DELETE",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ uid: this.context.user?.uid, token }),
-    });
-    window.location.reload();
+    try {
+      const token = await this.context.user?.getIdToken();
+      const resp = await fetch(serverPath + "/deleteAccount", {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ uid: this.context.user?.uid, token }),
+      });
+      if (!resp.ok) {
+        console.warn("Failed to delete account:", resp.status);
+        return;
+      }
+      window.location.reload();
+    } catch (e) {
+      console.warn("Failed to delete account:", e);
+    }
   };
 
   authDiscord = () => {
@@ -103,19 +119,28 @@ export class ProfileModal extends React.Component<{
   };
 
   deleteDiscord = async () => {
-    const token = await this.context.user?.getIdToken();
-    await fetch(serverPath + "/linkAccount", {
-      method: "DELETE",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        uid: this.context.user?.uid,
-        token,
-        kind: "discord",
-      }),
-    });
-    window.location.reload();
+    try {
+      const token = await this.context.user?.getIdToken();
+      const resp = await fetch(serverPath + "/linkAccount", {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          uid: this.context.user?.uid,
+          token,
+          kind: "discord",
+        }),
+      });
+      if (!resp.ok) {
+        console.warn("Failed to unlink Discord:", resp.status);
+        return;
+      }
+      window.location.reload();
+    } catch (e) {
+      console.warn("Failed to unlink Discord:", e);
+    }
   };
 
   render() {

@@ -7,6 +7,9 @@ import fs from "node:fs";
 import { homedir } from "node:os";
 import { NodeSSH } from "node-ssh";
 
+const SAFE_DOCKER_ID = /^[a-zA-Z0-9_.:-]+$/;
+const shellQuote = (val: string) => `'${String(val).replace(/'/g, `'\\''`)}'`;
+
 export class Docker extends VMManager {
   // TODO support multiple Docker providers in the pool config with same region
   size = "";
@@ -35,15 +38,20 @@ export class Docker extends VMManager {
   };
 
   startVM = async (name: string) => {
+    if (!SAFE_DOCKER_ID.test(name)) {
+      throw new Error("Invalid container name");
+    }
     const tag = this.getTag();
+    const safeTag = shellQuote(tag);
+    const safeName = shellQuote(name);
+    const safeAdminKey = shellQuote(config.VBROWSER_ADMIN_KEY || "");
+    const safeImage = shellQuote(imageName);
     const conn = await this.getSSH();
-    // If in development, have neko share the same SSL cert as the other services
-    // If in production, they are probably on different hosts and neko is behind a reverse proxy for SSL termination
     const sslEnv =
       config.NODE_ENV === "development" &&
       config.SSL_KEY_FILE &&
       config.SSL_CRT_FILE
-        ? `-e NEKO_KEY="${config.SSL_KEY_FILE}" -e NEKO_CERT="${config.SSL_CRT_FILE}"`
+        ? `-e NEKO_KEY=${shellQuote(config.SSL_KEY_FILE)} -e NEKO_CERT=${shellQuote(config.SSL_CRT_FILE)}`
         : "";
     const { stdout, stderr } = await conn.execCommand(
       `
@@ -53,7 +61,7 @@ export class Docker extends VMManager {
       INDEX=$(($PORT - 5000))
       UDP_START=$((59000+$INDEX*100))
       UDP_END=$((59099+$INDEX*100))
-      docker run -d --rm --name=${name} --memory="2g" --cpus="2" -p $PORT:$PORT -p $UDP_START-$UDP_END:$UDP_START-$UDP_END/udp -v /etc/letsencrypt:/etc/letsencrypt -l ${tag} -l index=$INDEX --log-opt max-size=1g --shm-size=1g --cap-add="SYS_ADMIN" ${sslEnv} -e DISPLAY=":99.0" -e NEKO_PASSWORD=${name} -e NEKO_PASSWORD_ADMIN=${name} -e NEKO_ADMIN_KEY=${config.VBROWSER_ADMIN_KEY} -e NEKO_BIND=":$PORT" -e NEKO_EPR=":$UDP_START-$UDP_END" -e NEKO_H264="1" ${imageName}
+      docker run -d --rm --name=${safeName} --memory="2g" --cpus="2" -p $PORT:$PORT -p $UDP_START-$UDP_END:$UDP_START-$UDP_END/udp -v /etc/letsencrypt:/etc/letsencrypt -l ${safeTag} -l index=$INDEX --log-opt max-size=1g --shm-size=1g --cap-add="SYS_ADMIN" ${sslEnv} -e DISPLAY=":99.0" -e NEKO_PASSWORD=${safeName} -e NEKO_PASSWORD_ADMIN=${safeName} -e NEKO_ADMIN_KEY=${safeAdminKey} -e NEKO_BIND=":$PORT" -e NEKO_EPR=":$UDP_START-$UDP_END" -e NEKO_H264="1" ${safeImage}
       `,
     );
     console.log(stdout, stderr);
@@ -61,8 +69,11 @@ export class Docker extends VMManager {
   };
 
   terminateVM = async (id: string) => {
+    if (!SAFE_DOCKER_ID.test(id)) {
+      throw new Error("Invalid container id");
+    }
     const conn = await this.getSSH();
-    const { stdout, stderr } = await conn.execCommand(`docker rm -fv ${id}`);
+    const { stdout, stderr } = await conn.execCommand(`docker rm -fv ${shellQuote(id)}`);
     console.log(stdout, stderr);
     return;
   };
@@ -74,7 +85,7 @@ export class Docker extends VMManager {
   reimageVM = async (id: string) => {
     const conn = await this.getSSH();
     const { stdout, stderr } = await conn.execCommand(
-      `docker pull ${this.imageId}`,
+      `docker pull ${shellQuote(this.imageId)}`,
     );
     console.log(stdout, stderr);
     // The container is out of date. Delete it
@@ -83,8 +94,11 @@ export class Docker extends VMManager {
   };
 
   getVM = async (id: string) => {
+    if (!SAFE_DOCKER_ID.test(id)) {
+      throw new Error("Invalid container id");
+    }
     const conn = await this.getSSH();
-    const { stdout } = await conn.execCommand(`docker inspect ${id}`);
+    const { stdout } = await conn.execCommand(`docker inspect ${shellQuote(id)}`);
     let data = null;
     try {
       data = JSON.parse(stdout)[0];
@@ -101,7 +115,7 @@ export class Docker extends VMManager {
 
   listVMs = async (filter: string) => {
     const conn = await this.getSSH();
-    const listCmd = `docker inspect $(docker ps --filter label=${filter} --quiet --no-trunc)`;
+    const listCmd = `docker inspect $(docker ps --filter label=${shellQuote(filter)} --quiet --no-trunc)`;
     const { stdout } = await conn.execCommand(listCmd);
     if (!stdout) {
       return [];

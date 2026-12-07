@@ -15,15 +15,23 @@ export const InviteModal = ({
   const roomCode = pathParts[pathParts.length - 1] || "";
 
   const handleCopyCode = () => {
-    navigator.clipboard.writeText(roomCode);
-    setCodeCopied(true);
-    setTimeout(() => setCodeCopied(false), 3000);
+    navigator.clipboard
+      ?.writeText(roomCode)
+      .then(() => {
+        setCodeCopied(true);
+        setTimeout(() => setCodeCopied(false), 3000);
+      })
+      .catch(() => {});
   };
 
   const handleCopyInviteLink = () => {
-    navigator.clipboard.writeText(window.location.href);
-    setLinkCopied(true);
-    setTimeout(() => setLinkCopied(false), 3000);
+    navigator.clipboard
+      ?.writeText(window.location.href)
+      .then(() => {
+        setLinkCopied(true);
+        setTimeout(() => setLinkCopied(false), 3000);
+      })
+      .catch(() => {});
   };
 
   return (

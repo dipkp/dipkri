@@ -7,6 +7,21 @@ const app = express();
 const vmManagers = getBgVMManagers();
 
 app.use(bodyParser.json());
+app.use((req, res, next) => {
+  const secret = process.env.VMWORKER_SECRET || config.VMWORKER_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === "production") {
+      res.status(503).json({ error: "vmWorker secret not configured" });
+      return;
+    }
+    return next();
+  }
+  if (req.headers["x-vmworker-secret"] !== secret) {
+    res.status(403).json({ error: "Forbidden" });
+    return;
+  }
+  next();
+});
 
 Object.values(vmManagers).forEach((manager) => {
   manager?.runBackgroundJobs();
@@ -106,9 +121,10 @@ app.get("/isFreePoolFull", async (req, res) => {
 app.post("/updateSnapshot", async (req, res) => {
   const pool = vmManagers[req.body.provider + req.body.region];
   const result = await pool?.updateSnapshot();
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.send(result?.toString() + "\n");
 });
 
-app.listen(config.VMWORKER_PORT, () => {
-  console.log("vmWorker listening on %s", config.VMWORKER_PORT);
+app.listen(Number(config.VMWORKER_PORT), "127.0.0.1", () => {
+  console.log("vmWorker listening on 127.0.0.1:%s", config.VMWORKER_PORT);
 });

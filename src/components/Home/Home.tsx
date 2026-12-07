@@ -4,7 +4,7 @@ import firebase from "firebase/compat/app";
 import "firebase/compat/auth";
 import { MetadataContext } from "../../MetadataContext";
 import { createRoom } from "../TopBar/TopBar";
-import { getUserImage, isNativeAndroidShell, serverPath } from "../../utils/utils";
+import { getUserImage, isNativeAndroidShell, serverPath, formatTimestamp } from "../../utils/utils";
 import { performGoogleSignIn } from "../../utils/googleAuth";
 import {
   WPIconPlus,
@@ -34,8 +34,8 @@ export const Home = () => {
   });
   const shouldAutoResume = Boolean(
     lastRoom &&
-      typeof window !== "undefined" &&
-      !new URLSearchParams(window.location.search).has("home")
+    typeof window !== "undefined" &&
+    !new URLSearchParams(window.location.search).has("home")
   );
 
   useEffect(() => {
@@ -157,13 +157,7 @@ export const Home = () => {
 
   const formatPlaybackTime = (sec?: number) => {
     if (!sec || sec <= 0) return "";
-    const h = Math.floor(sec / 3600);
-    const m = Math.floor((sec % 3600) / 60);
-    const s = Math.floor(sec % 60);
-    if (h > 0) {
-      return `${h}:${m < 10 ? "0" : ""}${m}:${s < 10 ? "0" : ""}${s}`;
-    }
-    return `${m}:${s < 10 ? "0" : ""}${s}`;
+    return formatTimestamp(sec);
   };
 
   const handleTerminateParty = async (e?: React.MouseEvent) => {
@@ -179,14 +173,14 @@ export const Home = () => {
           roomId: targetRoom,
           hostToken: localStorage.getItem(`wp_host_${targetRoom}`) || "",
         }),
-      }).catch(() => {});
-    } catch {}
+      }).catch(() => { });
+    } catch { }
 
     try {
       localStorage.removeItem("wp_last_room");
       localStorage.removeItem("wp_active_party");
       localStorage.removeItem(`wp_playback_${targetRoom}`);
-    } catch {}
+    } catch { }
     setLastRoom(null);
     setActiveParty(null);
     setConfirmEnd(false);
@@ -201,7 +195,7 @@ export const Home = () => {
       setLastRoom(lr);
       const raw = localStorage.getItem("wp_active_party");
       if (raw) setActiveParty(JSON.parse(raw));
-    } catch {}
+    } catch { }
     const unsubscribe = firebase.auth().onAuthStateChanged((user) => {
       if (!isMounted) return;
       setAuthResolved(true);
@@ -295,20 +289,22 @@ export const Home = () => {
     if (code.includes("/watch/")) {
       code = code.split("/watch/")[1];
     } else if (code.includes("/r/")) {
-      const vanity = code.split("/r/")[1];
-      window.location.assign(`/r/${vanity}`);
+      const vanity = code.split("/r/")[1].split(/[?#]/)[0].replace(/\/+$/, "");
+      if (vanity) {
+        window.location.assign(`/r/${encodeURIComponent(vanity)}`);
+      }
       return;
     } else if (code.startsWith("/")) {
       code = code.replace(/^\//, "");
     }
-    code = code.split("?")[0].replace(/\/+$/, "");
+    code = code.split(/[?#]/)[0].replace(/\/+$/, "");
     if (/^\d[\d\s-]+\d$/.test(code)) {
       code = code.replace(/[\s-]+/g, "");
     }
     if (code) {
       try {
         localStorage.setItem("wp_last_room", code);
-      } catch {}
+      } catch { }
       window.location.assign(`/watch/${code}`);
     }
   };
@@ -318,7 +314,7 @@ export const Home = () => {
     const codeText = `#${activeRoomId}`;
     try {
       await navigator.clipboard.writeText(activeRoomId);
-    } catch {}
+    } catch { }
     setCopiedCode(true);
     showToast(`Copied room code ${codeText}`, "success");
     if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
@@ -360,8 +356,8 @@ export const Home = () => {
   const userStatus: "online" | "watching" | "dnd" = !isNetworkOnline
     ? "dnd"
     : activeRoomId
-    ? "watching"
-    : "online";
+      ? "watching"
+      : "online";
 
   const statusMeta = {
     online: { label: "Online", dotClass: styles.dotEmerald, textClass: styles.textEmerald },
@@ -382,13 +378,12 @@ export const Home = () => {
         {toast && (
           <div className={styles.obsidianToast} role="status" aria-live="polite">
             <span
-              className={`${styles.toastDot} ${
-                toast.variant === "success"
+              className={`${styles.toastDot} ${toast.variant === "success"
                   ? styles.dotEmerald
                   : toast.variant === "danger"
-                  ? styles.dotRose
-                  : styles.dotIndigo
-              }`}
+                    ? styles.dotRose
+                    : styles.dotIndigo
+                }`}
             />
             <span>{toast.message}</span>
           </div>
@@ -434,9 +429,8 @@ export const Home = () => {
                   </span>
                 </div>
                 <svg
-                  className={`${styles.profileChevron} ${
-                    profileOpen ? styles.profileChevronOpen : ""
-                  }`}
+                  className={`${styles.profileChevron} ${profileOpen ? styles.profileChevronOpen : ""
+                    }`}
                   width="14"
                   height="14"
                   fill="none"
@@ -479,8 +473,8 @@ export const Home = () => {
                         {userStatus === "dnd"
                           ? "DND (Offline)"
                           : userStatus === "watching"
-                          ? `Watching #${activeRoomId}`
-                          : "Online"}
+                            ? `Watching #${activeRoomId}`
+                            : "Online"}
                       </span>
                     </div>
                   </div>
@@ -731,9 +725,8 @@ export const Home = () => {
                     }
                   >
                     <span
-                      className={`${styles.visibilityDot} ${
-                        isPrivateRoom ? styles.dotRose : styles.dotEmerald
-                      }`}
+                      className={`${styles.visibilityDot} ${isPrivateRoom ? styles.dotRose : styles.dotEmerald
+                        }`}
                     />
                     <span>{isPrivateRoom ? "Private" : "Public"}</span>
                   </button>
@@ -938,7 +931,11 @@ export const Home = () => {
                 size="xs"
                 variant="subtle"
                 color="red"
-                onClick={handleTerminateParty}
+                onClick={() => {
+                  if (window.confirm("End this watch party for everyone?")) {
+                    handleTerminateParty();
+                  }
+                }}
                 className={styles.activePartyTerminateBtn}
                 title="End this watch party"
               >
@@ -1078,6 +1075,3 @@ export const Home = () => {
     </div>
   );
 };
-
-// Compatible export in case external references exist
-export const Hero = (props: any) => null;

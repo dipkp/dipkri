@@ -4,6 +4,7 @@
     "desktop/main.js",
     "desktop/sidecar.mjs",
     "server/cleanup.ts",
+    "server/discordBot.ts",
     "server/syncSubs.ts",
     "server/timeSeries.ts"
   ],
@@ -13,12 +14,13 @@
     "desktop/**/*.{js,mjs}"
   ],
   "ignore": [
-    "**/*.d.ts",
     "desktop/preload.js",
     "desktop/popup-preload.js"
   ],
+  "ignoreBinaries": [
+    "ncu"
+  ],
   "ignoreDependencies": [
-    "discord.js",
     "electron",
     "parse-torrent",
     "@secretlint/secretlint-rule-preset-recommend"

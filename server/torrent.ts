@@ -45,14 +45,58 @@ let torrentClient: WebTorrent.Instance | null = null;
 function getClient(): WebTorrent.Instance {
   if (!torrentClient) {
     torrentClient = new WebTorrent({
-      maxConns: 80,
+      maxConns: config.TORRENT_MAX_CONNS,
     });
+    try {
+      (torrentClient as any).throttleUpload?.(config.TORRENT_UPLOAD_KBPS * 1024);
+    } catch { }
     torrentClient.on("error", (err: any) => {
       console.warn("[WebTorrent Server Error]:", err?.message || err);
     });
   }
   return torrentClient;
 }
+
+function canSpawnFfmpeg(): boolean {
+  return activeStreamProcs.size < config.MAX_CONCURRENT_FFMPEG;
+}
+
+function killFfmpegGracefully(proc: any): void {
+  if (!proc) return;
+  try {
+    if (proc.exitCode === null && !proc.killed) {
+      proc.kill("SIGTERM");
+    }
+  } catch { }
+  const timer = setTimeout(() => {
+    try {
+      if (proc.exitCode === null && !proc.killed) {
+        proc.kill("SIGKILL");
+      }
+    } catch { }
+  }, 2000);
+  timer.unref?.();
+}
+
+// Startup stale-temp sweep for AUDIO_CACHE_DIR and /tmp/webtorrent (non-blocking)
+void (async () => {
+  const maxAgeMs = config.TORRENT_IDLE_MINUTES * 60_000;
+  const now = Date.now();
+  for (const dir of [AUDIO_CACHE_DIR, path.join(os.tmpdir(), "webtorrent")]) {
+    try {
+      const entries = await fs.promises.readdir(dir);
+      for (const entry of entries) {
+        const full = path.join(dir, entry);
+        try {
+          const st = await fs.promises.stat(full);
+          if (now - st.mtimeMs > maxAgeMs) {
+            await fs.promises.rm(full, { recursive: true, force: true });
+          }
+        } catch { }
+      }
+    } catch { }
+  }
+})();
 
 // High-availability BitTorrent and WebTorrent trackers for accelerated peer discovery
 const DEFAULT_TRACKERS = [
@@ -75,10 +119,10 @@ const pendingTorrents = new Map<string, Promise<WebTorrent.Torrent>>();
 // WebTorrent writes every streamed piece into os.tmpdir(). On a small Oracle
 // disk that adds up fast, so idle torrents are evicted and new streams are
 // refused when free space gets critical. Knobs:
-//   TORRENT_IDLE_MINUTES  (default 45)  destroy a torrent after N idle minutes
+//   TORRENT_IDLE_MINUTES  (default 15)  destroy a torrent after N idle minutes
 //   TORRENT_MIN_FREE_GB   (default 3)   refuse/evict below this free space
 const CACHE_MIN_FREE_GB = Number(process.env.TORRENT_MIN_FREE_GB || 3);
-const CACHE_IDLE_MINUTES = Number(process.env.TORRENT_IDLE_MINUTES || 15);
+const CACHE_IDLE_MINUTES = config.TORRENT_IDLE_MINUTES;
 
 function freeDiskGB(): number {
   try {
@@ -99,6 +143,26 @@ function destroyCachedTorrent(t: any, reason: string) {
   try {
     console.warn(`[Cache] evict ${t?.infoHash || t?.magnetURI || "torrent"} (${reason})`);
     const hash = t?.infoHash ? String(t.infoHash).toLowerCase() : "";
+    if (hash) {
+      for (const proc of [...activeStreamProcs]) {
+        if ((proc as any).__infoHash === hash) {
+          try { proc.kill("SIGKILL"); } catch { }
+          activeStreamProcs.delete(proc);
+        }
+      }
+      for (const [key, state] of [...audioTranscodeMap.entries()]) {
+        if (key.startsWith(`${hash}:`)) {
+          try { state.process?.kill("SIGKILL"); } catch { }
+          try { if (fs.existsSync(state.filePath)) fs.unlinkSync(state.filePath); } catch { }
+          audioTranscodeMap.delete(key);
+        }
+      }
+      for (const key of [...streamInfoCache.keys()]) {
+        if (key.startsWith(`${hash}:`)) {
+          streamInfoCache.delete(key);
+        }
+      }
+    }
     t.destroy({ destroyStore: true });
     if (hash) {
       const metaFile = path.join(TORRENT_META_DIR, `${hash}.torrent`);
@@ -280,7 +344,7 @@ export function destroyTorrentClient() {
 /**
  * Extracts 40-char hex or 32-char base32 infoHash from a magnet link or raw hash.
  */
-export function extractInfoHash(magnetUri: string): string | null {
+function extractInfoHash(magnetUri: string): string | null {
   if (!magnetUri) return null;
   let decoded = magnetUri;
   for (let i = 0; i < 3; i++) {
@@ -311,7 +375,7 @@ export function extractInfoHash(magnetUri: string): string | null {
 /**
  * Extracts fileIndex parameter safely from query, raw URL, or encoded params.
  */
-export function extractFileIndexFromRequest(req: any): number | undefined {
+function extractFileIndexFromRequest(req: any): number | undefined {
   if (req.query?.fileIndex != null && req.query.fileIndex !== "") {
     const parsed = parseInt(String(req.query.fileIndex), 10);
     if (!isNaN(parsed)) return parsed;
@@ -328,7 +392,7 @@ export function extractFileIndexFromRequest(req: any): number | undefined {
 /**
  * Extracts season number safely from query, URL, or dn parameter (e.g. S01E03, season=1).
  */
-export function extractSeasonFromRequest(req: any): number | undefined {
+function extractSeasonFromRequest(req: any): number | undefined {
   if (req.query?.season != null && req.query.season !== "") {
     const parsed = parseInt(String(req.query.season), 10);
     if (!isNaN(parsed)) return parsed;
@@ -350,7 +414,7 @@ export function extractSeasonFromRequest(req: any): number | undefined {
 /**
  * Extracts episode number safely from query, URL, or dn parameter (e.g. S01E03, episode=3).
  */
-export function extractEpisodeFromRequest(req: any): number | undefined {
+function extractEpisodeFromRequest(req: any): number | undefined {
   if (req.query?.episode != null && req.query.episode !== "") {
     const parsed = parseInt(String(req.query.episode), 10);
     if (!isNaN(parsed)) return parsed;
@@ -373,7 +437,7 @@ export function extractEpisodeFromRequest(req: any): number | undefined {
  * Extracts the full magnet link from the request query or raw URL,
  * safely preserving all tracker parameters even if unencoded.
  */
-export function extractMagnetFromRequest(req: any): string {
+function extractMagnetFromRequest(req: any): string {
   const value = extractRawTorrentParam(req);
   // WebTorrent treats a bare string as magnet, http(s) URL or file path.
   // Only magnets are legitimate here, and only magnets may be fetched.
@@ -514,9 +578,23 @@ export async function getOrAddTorrent(magnetUri: string): Promise<WebTorrent.Tor
     return pendingTorrents.get(cacheKey)!.then((t) => { touchTorrent(t); return t; });
   }
 
-  // 3. Storage guard: never start a stream that could fill the disk
-  if (freeDiskGB() < CACHE_MIN_FREE_GB) {
+  // 3. Storage & concurrency guard: never start a stream that could fill disk or exceed MAX_ACTIVE_TORRENTS
+  if (freeDiskGB() < CACHE_MIN_FREE_GB || client.torrents.length >= config.MAX_ACTIVE_TORRENTS) {
     await sweepTorrentCache();
+    if (client.torrents.length >= config.MAX_ACTIVE_TORRENTS) {
+      const idleTorrents = [...client.torrents]
+        .filter((t: any) => ((t as any).__activeStreams || 0) <= 0)
+        .sort((a: any, b: any) => ((a as any).__lastAccess || 0) - ((b as any).__lastAccess || 0));
+      while (client.torrents.length >= config.MAX_ACTIVE_TORRENTS && idleTorrents.length > 0) {
+        const victim = idleTorrents.shift();
+        if (victim) destroyCachedTorrent(victim, "max_active_torrents");
+      }
+    }
+    if (client.torrents.length >= config.MAX_ACTIVE_TORRENTS) {
+      throw new Error(
+        "Server stream capacity reached right now. Please try again in a moment."
+      );
+    }
     if (freeDiskGB() < CACHE_MIN_FREE_GB) {
       throw new Error(
         "Server storage is nearly full right now. Try another stream, or retry in a couple of minutes."
@@ -620,7 +698,7 @@ export async function getOrAddTorrent(magnetUri: string): Promise<WebTorrent.Tor
 /**
  * Automatically chooses the primary video file in a multi-file torrent.
  */
-export function pickBestVideoFile(
+function pickBestVideoFile(
   files: WebTorrent.TorrentFile[]
 ): WebTorrent.TorrentFile | undefined {
   if (!files || files.length === 0) return undefined;
@@ -659,7 +737,7 @@ export function pickBestVideoFile(
  * Deselects all other files in the torrent so WebTorrent ONLY downloads chunks for the active target file,
  * and prioritizes the first ~5% (header) + last ~2% (MP4 moov atom) pieces for fast startup.
  */
-export function selectOnlyTargetFile(
+function selectOnlyTargetFile(
   torrent: WebTorrent.Torrent,
   target: WebTorrent.TorrentFile
 ): WebTorrent.TorrentFile {
@@ -700,7 +778,7 @@ export function selectOnlyTargetFile(
  * it matches the specific Season & Episode requested via regex patterns,
  * natural index sorting, or fileIndex, and deselects all other episodes!
  */
-export function resolveTargetVideoFile(
+function resolveTargetVideoFile(
   torrent: WebTorrent.Torrent,
   req: any
 ): WebTorrent.TorrentFile | undefined {
@@ -726,42 +804,34 @@ export function resolveTargetVideoFile(
 
   // 1. If an individual episode is requested (Web Series mode):
   if (episode != null && !isNaN(episode)) {
-    const sStr = season != null ? String(season) : undefined;
-    const epStr = String(episode);
-
-    // Regex Pattern A: S01E03, S1E3, s01e03
-    const sEpRegex = sStr
-      ? new RegExp(`[sS]0?${sStr}[eE]0?${epStr}\\b`, "i")
-      : new RegExp(`[eE]0?${epStr}\\b`, "i");
-
-    // Regex Pattern B: 1x03, 1x3
-    const xRegex = sStr
-      ? new RegExp(`\\b0?${sStr}[xX]0?${epStr}\\b`, "i")
-      : undefined;
-
-    // Regex Pattern C: Episode 03, Ep 03, Part 03
-    const epWordRegex = new RegExp(`(?:episode|ep|part)[\\s._-]*0?${epStr}\\b`, "i");
-
-    // Regex Pattern D: standalone episode number at word boundary (e.g. "Series Name - 03 - ...")
-    const standAloneNumRegex = new RegExp(`(?:^|[\\W_])0?${epStr}(?:[\\W_]|$)`, "i");
+    const matchEpisodeInText = (text: string): boolean => {
+      if (!text) return false;
+      if (season != null) {
+        const sEp = text.match(/\bs0?(\d{1,3})e0?(\d{1,4})\b/i);
+        if (sEp && Number(sEp[1]) === season && Number(sEp[2]) === episode) return true;
+        const xPat = text.match(/\b0?(\d{1,3})x0?(\d{1,4})\b/i);
+        if (xPat && Number(xPat[1]) === season && Number(xPat[2]) === episode) return true;
+      } else {
+        const ePat = text.match(/\be0?(\d{1,4})\b/i);
+        if (ePat && Number(ePat[1]) === episode) return true;
+      }
+      const epWord = text.match(/(?:episode|ep|part)[\s._-]*0?(\d{1,4})\b/i);
+      if (epWord && Number(epWord[1]) === episode) return true;
+      return false;
+    };
 
     // Search candidate video files
     for (const f of candidates) {
-      const name = f.name;
-      const path = (f as any).path || "";
-      if (sEpRegex.test(name) || sEpRegex.test(path)) {
-        return selectOnlyTargetFile(torrent, f);
-      }
-      if (xRegex && (xRegex.test(name) || xRegex.test(path))) {
-        return selectOnlyTargetFile(torrent, f);
-      }
-      if (epWordRegex.test(name) || epWordRegex.test(path)) {
+      const name = f.name || "";
+      const filePath = (f as any).path || "";
+      if (matchEpisodeInText(name) || matchEpisodeInText(filePath)) {
         return selectOnlyTargetFile(torrent, f);
       }
     }
 
     for (const f of candidates) {
-      if (standAloneNumRegex.test(f.name)) {
+      const standalone = (f.name || "").match(/(?:^|[\W_])0*(\d{1,4})(?:[\W_]|$)/);
+      if (standalone && Number(standalone[1]) === episode) {
         return selectOnlyTargetFile(torrent, f);
       }
     }
@@ -838,7 +908,7 @@ export function getPlayableEpisodeFiles(
   return videoFiles;
 }
 
-export function getMimeType(fileName: string): string {
+function getMimeType(fileName: string): string {
   const lower = fileName.toLowerCase();
   if (lower.endsWith(".mp4") || lower.endsWith(".m4v")) return "video/mp4";
   if (lower.endsWith(".webm")) return "video/webm";
@@ -1041,12 +1111,20 @@ export async function handleTorrentStream(req: any, res: any) {
       // but we'll handle seeking via ss parameter since we set Accept-Ranges: none
 
       if (req.method === "HEAD") {
-        res.writeHead(200, {
+        if (!canSpawnFfmpeg()) {
+        return res.status(503).send("Server transcode capacity busy — retry in a moment.");
+      }
+
+      res.writeHead(200, {
           "Content-Type": "video/mp4",
           "Accept-Ranges": "none",
           "Access-Control-Allow-Origin": "*",
         });
         return res.end();
+      }
+
+      if (!canSpawnFfmpeg()) {
+        return res.status(503).send("Server transcode capacity busy — retry in a moment.");
       }
 
       res.writeHead(200, {
@@ -1070,7 +1148,8 @@ export async function handleTorrentStream(req: any, res: any) {
       const localPort = internalPort ? parseInt(internalPort, 10) : (req.socket as any)?.localPort || parseInt(process.env.PORT || "8080", 10);
       const fileIdxQ = req.query?.fileIndex !== undefined ? `&fileIndex=${encodeURIComponent(String(req.query.fileIndex))}` : "";
       const keyQ = req.query?.key ? `&key=${encodeURIComponent(String(req.query.key))}` : "";
-      const httpRawInput = `http://127.0.0.1:${localPort}/stream?torrent=${encodeURIComponent(magnetUri)}${fileIdxQ}${keyQ}&raw=1`;
+      const loopbackProto = config.SSL_KEY_FILE && config.SSL_CRT_FILE ? "https" : "http";
+      const httpRawInput = `${loopbackProto}://127.0.0.1:${localPort}/stream?torrent=${encodeURIComponent(magnetUri)}${fileIdxQ}${keyQ}&raw=1`;
       const inputSource = canReadDirect && diskPath ? diskPath : useHttpSeek ? httpRawInput : "pipe:0";
 
       const args = [
@@ -1089,7 +1168,7 @@ export async function handleTorrentStream(req: any, res: any) {
         "-map", `0:a:${audioTrackIdx}?`,
         "-sn",
         "-dn",
-        "-threads", "0",
+        "-threads", String(config.FFMPEG_THREADS),
         "-c:v", "copy",
         "-c:a", "aac",
         "-ac", "2",
@@ -1098,10 +1177,15 @@ export async function handleTorrentStream(req: any, res: any) {
         "-f", "mp4",
         "pipe:1"
       ];
-      const ff = spawn(getFfmpegPath(), args);
-      (ff as any).startTime = Date.now();
-      activeStreamProcs.add(ff);
+      if (!canSpawnFfmpeg()) {
+      return res.status(503).send("Server audio transcode capacity busy — retry in a moment.");
+    }
+
+    const ff = spawn(getFfmpegPath(), args);
       const torrentRef = (targetFile as any)._torrent;
+      (ff as any).startTime = Date.now();
+      (ff as any).__infoHash = torrentRef?.infoHash ? String(torrentRef.infoHash).toLowerCase() : "";
+      activeStreamProcs.add(ff);
       if (torrentRef) {
         (torrentRef as any).__activeStreams = ((torrentRef as any).__activeStreams || 0) + 1;
         touchTorrent(torrentRef);
@@ -1139,10 +1223,11 @@ export async function handleTorrentStream(req: any, res: any) {
           touchTorrent(torrentRef);
         }
         try { inStream?.destroy?.(); } catch { }
-        try { ff.kill("SIGKILL"); } catch { }
+        killFfmpegGracefully(ff);
       };
       req.on("close", cleanup);
       res.on("close", cleanup);
+      res.on("error", cleanup);
 
       if (inStream) {
         inStream.on("error", () => {
@@ -1263,7 +1348,11 @@ export async function handleTorrentStream(req: any, res: any) {
       stream.pipe(res);
     } else {
       if (req.method === "HEAD") {
-        res.writeHead(200, {
+        if (!canSpawnFfmpeg()) {
+        return res.status(503).send("Server transcode capacity busy — retry in a moment.");
+      }
+
+      res.writeHead(200, {
           "Content-Length": fileSize,
           "Content-Type": contentType,
           "Accept-Ranges": "bytes",
@@ -1271,6 +1360,10 @@ export async function handleTorrentStream(req: any, res: any) {
           "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
         });
         return res.end();
+      }
+
+      if (!canSpawnFfmpeg()) {
+        return res.status(503).send("Server transcode capacity busy — retry in a moment.");
       }
 
       res.writeHead(200, {
@@ -1331,7 +1424,16 @@ export async function handleTorrentStream(req: any, res: any) {
 }
 
 const activeStreamProcs = new Set<ReturnType<typeof spawn>>();
+const MAX_STREAM_INFO_CACHE = 200;
 const streamInfoCache = new Map<string, any>();
+function setStreamInfoCache(key: string, value: any) {
+  if (streamInfoCache.has(key)) streamInfoCache.delete(key);
+  streamInfoCache.set(key, value);
+  if (streamInfoCache.size > MAX_STREAM_INFO_CACHE) {
+    const oldest = streamInfoCache.keys().next().value;
+    if (oldest !== undefined) streamInfoCache.delete(oldest);
+  }
+}
 const pendingStreamInfo = new Map<string, Promise<any>>();
 
 /**
@@ -1384,10 +1486,12 @@ export async function handleTorrentInfo(req: any, res: any) {
     const canReadDirect = Boolean(diskPath && fs.existsSync(diskPath));
 
     const streamPort = config.PORT || process.env.PORT || 8080;
+    const loopbackProto = config.SSL_KEY_FILE && config.SSL_CRT_FILE ? "https" : "http";
+    const keyQ = req.query?.key ? `&key=${encodeURIComponent(String(req.query.key))}` : "";
     const seasonEpParam = season != null && episode != null ? `&season=${season}&episode=${episode}` : "";
     const rawUrl = magnetUri.startsWith("/")
-      ? `http://127.0.0.1:${streamPort}${magnetUri}${magnetUri.includes("?") ? "&" : "?"}raw=1`
-      : `http://127.0.0.1:${streamPort}/stream?torrent=${encodeURIComponent(magnetUri)}${fileIndex != null ? `&fileIndex=${fileIndex}` : ""}${seasonEpParam}&raw=1`;
+      ? `${loopbackProto}://127.0.0.1:${streamPort}${magnetUri}${magnetUri.includes("?") ? "&" : "?"}raw=1${keyQ}`
+      : `${loopbackProto}://127.0.0.1:${streamPort}/stream?torrent=${encodeURIComponent(magnetUri)}${fileIndex != null ? `&fileIndex=${fileIndex}` : ""}${seasonEpParam}${keyQ}&raw=1`;
 
     const probeTarget = canReadDirect ? diskPath! : rawUrl;
 
@@ -1457,7 +1561,7 @@ export async function handleTorrentInfo(req: any, res: any) {
 
             const result = { duration, isRemuxed, audioTracks, subtitleTracks, videoTracks };
             if (duration || audioTracks.length > 0 || subtitleTracks.length > 0) {
-              streamInfoCache.set(cacheKey, result);
+              setStreamInfoCache(cacheKey, result);
             }
             resolve(result);
           } catch {
@@ -1497,8 +1601,9 @@ async function resolveFfmpegMediaInput(
     if (key && !magnetUri.includes("key=")) {
       parts.push(`key=${encodeURIComponent(key)}`);
     }
+    const loopbackProto = config.SSL_KEY_FILE && config.SSL_CRT_FILE ? "https" : "http";
     const suffix = parts.length > 0 ? `${magnetUri.includes("?") ? "&" : "?"}${parts.join("&")}` : "";
-    return { inputTarget: `http://127.0.0.1:${streamPort}${magnetUri}${suffix}`, isDisk: false };
+    return { inputTarget: `${loopbackProto}://127.0.0.1:${streamPort}${magnetUri}${suffix}`, isDisk: false };
   }
 
   // Guard: if raw=1 already present, don't recurse
@@ -1522,8 +1627,9 @@ async function resolveFfmpegMediaInput(
 
   const seasonEpParam = season != null && episode != null ? `&season=${season}&episode=${episode}` : "";
   const keyParam = req.query?.key ? `&key=${encodeURIComponent(String(req.query.key))}` : "";
+  const loopbackProto = config.SSL_KEY_FILE && config.SSL_CRT_FILE ? "https" : "http";
   return {
-    inputTarget: `http://127.0.0.1:${streamPort}/stream?torrent=${encodeURIComponent(magnetUri)}${fileIndex != null ? `&fileIndex=${fileIndex}` : ""}${seasonEpParam}&raw=1${keyParam}`,
+    inputTarget: `${loopbackProto}://127.0.0.1:${streamPort}/stream?torrent=${encodeURIComponent(magnetUri)}${fileIndex != null ? `&fileIndex=${fileIndex}` : ""}${seasonEpParam}&raw=1${keyParam}`,
     isDisk: false,
   };
 }
@@ -1581,7 +1687,11 @@ export async function handleTorrentAudio(req: any, res: any) {
         const start = Math.min(fileSize - 1, ssByteOffset);
         const end = fileSize - 1;
         const chunkSize = Math.max(0, end - start + 1);
-        res.writeHead(200, {
+        if (!canSpawnFfmpeg()) {
+        return res.status(503).send("Server transcode capacity busy — retry in a moment.");
+      }
+
+      res.writeHead(200, {
           "Content-Length": chunkSize,
           "Content-Type": "audio/mpeg",
           "Accept-Ranges": "bytes",
@@ -1638,14 +1748,20 @@ export async function handleTorrentAudio(req: any, res: any) {
       "-b:a",
       "192k",
       "-threads",
-      "0",
+      String(config.FFMPEG_THREADS),
       "-f",
       "mp3",
       "pipe:1"
     );
 
+    if (!canSpawnFfmpeg()) {
+      return res.status(503).send("Server audio transcode capacity busy — retry in a moment.");
+    }
+
     const ff = spawn(getFfmpegPath(), args);
     (ff as any).startTime = Date.now();
+    (ff as any).__infoHash = String(infoHash || "").toLowerCase();
+    activeStreamProcs.add(ff);
 
     let ffStderr = "";
     ff.stderr?.on("data", (chunk: any) => {
@@ -1690,6 +1806,7 @@ export async function handleTorrentAudio(req: any, res: any) {
       });
     };
     ff.on("close", async (code) => {
+      activeStreamProcs.delete(ff);
       if (fileStream && cacheState) {
         await waitForFileStreamClose();
         if (code === 0 && fs.existsSync(cacheState.filePath)) {
@@ -1711,13 +1828,14 @@ export async function handleTorrentAudio(req: any, res: any) {
     });
 
     const cleanup = () => {
-      if (cleaned || res.writableEnded) return;
+      if (cleaned) return;
       cleaned = true;
+      activeStreamProcs.delete(ff);
       try { ff.stdout.unpipe(res); } catch { }
       if (fileStream) {
         try { ff.stdout.unpipe(fileStream); } catch { }
       }
-      try { ff.kill("SIGKILL"); } catch { }
+      killFfmpegGracefully(ff);
       if (fileStream) {
         try { fileStream.destroy(); } catch { }
         // Delete partial cache file on abort
@@ -1728,8 +1846,10 @@ export async function handleTorrentAudio(req: any, res: any) {
     };
     req.on("close", cleanup);
     res.on("close", cleanup);
+    res.on("error", cleanup);
 
     ff.on("error", (err) => {
+      activeStreamProcs.delete(ff);
       console.warn("[TorrentAudio ffmpeg error]:", err?.message);
       if (!res.headersSent) res.status(500).end();
     });
@@ -1801,7 +1921,7 @@ export async function handleTorrentSubtitle(req: any, res: any) {
               clearTimeout(timeoutTimer);
               timeoutTimer = null;
             }
-            try { ffProc?.kill("SIGKILL"); } catch { }
+            killFfmpegGracefully(ffProc);
           }
         },
         promise: Promise.resolve(null),
@@ -1835,14 +1955,23 @@ export async function handleTorrentSubtitle(req: any, res: any) {
               "-dn",
               "-map",
               `0:${streamIndex}`,
+              "-threads",
+              String(config.FFMPEG_THREADS),
               "-f",
               "webvtt",
               "pipe:1",
             ];
 
+            if (!canSpawnFfmpeg()) {
+              resolve(null);
+              return;
+            }
+
             const ff = spawn(getFfmpegPath(), args);
             ffProc = ff;
             (ff as any).startTime = Date.now();
+            (ff as any).__infoHash = String(infoHash || "").toLowerCase();
+            activeStreamProcs.add(ff);
 
             const chunks: Buffer[] = [];
             let totalBytes = 0;
@@ -1852,6 +1981,7 @@ export async function handleTorrentSubtitle(req: any, res: any) {
             const finish = (val: string | null) => {
               if (settled) return;
               settled = true;
+              activeStreamProcs.delete(ff);
               if (timeoutTimer) {
                 clearTimeout(timeoutTimer);
                 timeoutTimer = null;
@@ -1864,7 +1994,7 @@ export async function handleTorrentSubtitle(req: any, res: any) {
             timeoutTimer = setTimeout(() => {
               cancelled = true;
               console.warn(`[TorrentSubtitle] Extraction timeout (${subCacheKey}), killing ffmpeg`);
-              try { ff.kill("SIGKILL"); } catch { }
+              killFfmpegGracefully(ff);
               finish(null);
             }, isDisk ? ffprobeTimeoutMs : 90000);
 

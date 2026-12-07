@@ -1,39 +1,191 @@
 import crypto from "node:crypto";
+import http from "node:http";
+import https from "node:https";
+import net from "node:net";
 import { lookup } from "node:dns/promises";
 import type { NextFunction, Request, Response } from "express";
 
-const BLOCKED_IP_RANGES = [
-  /^0\./,                      // 0.0.0.0/8 ("this network")
-  /^127\./,                    // Loopback
-  /^10\./,                     // RFC1918 Class A
-  /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./, // CGNAT 100.64.0.0/10
-  /^172\.(1[6-9]|2[0-9]|3[0-1])\./,  // RFC1918 Class B
-  /^192\.168\./,               // RFC1918 Class C
-  /^169\.254\./,               // Link-local (metadata services)
-  /^::1$/,                     // IPv6 loopback
-  /^::$/,                      // IPv6 unspecified
-  /^::ffff:127\./i,            // IPv4-mapped IPv6 loopback
-  /^::ffff:10\./i,             // IPv4-mapped IPv6 RFC1918
-  /^::ffff:169\.254\./i,       // IPv4-mapped IPv6 link-local
-  /^::ffff:192\.168\./i,       // IPv4-mapped IPv6 RFC1918
-  /^fe[89ab][0-9a-f]:/i,       // IPv6 link-local fe80::/10
-  /^f[cd][0-9a-f]{2}:/i,       // IPv6 ULA fc00::/7
-];
+function parseIpv4(ip: string): number | null {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  let num = 0;
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const n = Number(part);
+    if (n < 0 || n > 255) return null;
+    num = ((num << 8) | n) >>> 0;
+  }
+  return num;
+}
+
+function isBlockedIpv4Num(num: number): boolean {
+  const a = (num >>> 24) & 0xff;
+  const b = (num >>> 16) & 0xff;
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 0 && ((num >>> 8) & 0xff) === 0) return true; // 192.0.0.0/24
+  if (a === 192 && b === 0 && ((num >>> 8) & 0xff) === 2) return true; // 192.0.2.0/24
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15
+  if (a === 198 && b === 51 && ((num >>> 8) & 0xff) === 100) return true; // 198.51.100.0/24
+  if (a === 203 && b === 0 && ((num >>> 8) & 0xff) === 113) return true; // 203.0.113.0/24
+  if (a >= 224) return true; // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved
+  return false;
+}
+
+function expandIpv6(ip: string): number[] | null {
+  const zoneIdx = ip.indexOf("%");
+  const clean = zoneIdx !== -1 ? ip.slice(0, zoneIdx) : ip;
+  const halves = clean.split("::");
+  if (halves.length > 2) return null;
+
+  const parseSide = (side: string): number[] | null => {
+    if (!side) return [];
+    const tokens = side.split(":");
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (tok.includes(".")) {
+        if (i !== tokens.length - 1) return null;
+        const v4 = parseIpv4(tok);
+        if (v4 === null) return null;
+        out.push((v4 >>> 16) & 0xffff, v4 & 0xffff);
+      } else {
+        if (!/^[0-9a-fA-F]{1,4}$/.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+
+  const left = parseSide(halves[0]);
+  const right = halves.length === 2 ? parseSide(halves[1]) : [];
+  if (!left || !right) return null;
+
+  if (halves.length === 1) {
+    return left.length === 8 ? left : null;
+  }
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+function isBlockedIp(ip: string): boolean {
+  const clean = ip.replace(/^\[|\]$/g, "");
+  const ipVer = net.isIP(clean);
+  if (ipVer === 4) {
+    const num = parseIpv4(clean);
+    return num === null || isBlockedIpv4Num(num);
+  }
+  if (ipVer === 6) {
+    const words = expandIpv6(clean);
+    if (!words) return true;
+    const isAllZero = words.every((w) => w === 0);
+    if (isAllZero) return true; // ::
+    const isLoopback = words.slice(0, 7).every((w) => w === 0) && words[7] === 1;
+    if (isLoopback) return true; // ::1
+    // IPv4-mapped ::ffff:0:0/96 or IPv4-compatible ::0:0/96
+    const isV4Mapped = words.slice(0, 5).every((w) => w === 0) && words[5] === 0xffff;
+    const isV4Compat = words.slice(0, 6).every((w) => w === 0);
+    if (isV4Mapped || isV4Compat) {
+      const v4 = ((words[6] << 16) | words[7]) >>> 0;
+      return isBlockedIpv4Num(v4);
+    }
+    // NAT64 64:ff9b::/96
+    if (words[0] === 0x0064 && words[1] === 0xff9b && words[2] === 0 && words[3] === 0 && words[4] === 0 && words[5] === 0) {
+      const v4 = ((words[6] << 16) | words[7]) >>> 0;
+      return isBlockedIpv4Num(v4);
+    }
+    if ((words[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if ((words[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+    if ((words[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+    if (words[0] === 0x2001 && words[1] === 0x0db8) return true; // 2001:db8::/32
+    return false;
+  }
+  return false;
+}
 
 export async function isBlockedHost(hostname: string): Promise<boolean> {
   try {
-    const cleanHost = hostname.replace(/^\[|\]$/g, "");
-    if (BLOCKED_IP_RANGES.some((re) => re.test(cleanHost))) {
+    const cleanHost = hostname.replace(/^\[|\]$/g, "").trim();
+    if (!cleanHost || cleanHost.toLowerCase() === "localhost" || cleanHost.toLowerCase().endsWith(".localhost")) {
       return true;
+    }
+    if (net.isIP(cleanHost)) {
+      return isBlockedIp(cleanHost);
     }
     const results = await lookup(cleanHost, { all: true });
     if (!results || results.length === 0) return true;
-    return results.some((r) =>
-      BLOCKED_IP_RANGES.some((re) => re.test(r.address)),
-    );
+    return results.some((r) => isBlockedIp(r.address));
   } catch {
     return true; // Fail closed on DNS error
   }
+}
+
+/**
+ * Validates that a URL uses http/https and resolves only to non-blocked public IPs.
+ * Returns the parsed URL and pinned HTTP/HTTPS agents to prevent DNS rebinding TOCTOU.
+ */
+export async function validateSafeExternalUrl(rawUrl: string): Promise<{
+  url: URL;
+  httpAgent: http.Agent;
+  httpsAgent: https.Agent;
+} | null> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return null;
+  }
+  const cleanHost = parsed.hostname.replace(/^\[|\]$/g, "");
+  let pinnedIp: string;
+  let pinnedFamily: 4 | 6;
+  if (net.isIP(cleanHost)) {
+    if (isBlockedIp(cleanHost)) return null;
+    pinnedIp = cleanHost;
+    pinnedFamily = net.isIPv6(cleanHost) ? 6 : 4;
+  } else {
+    if (cleanHost.toLowerCase() === "localhost" || cleanHost.toLowerCase().endsWith(".localhost")) {
+      return null;
+    }
+    let results: { address: string; family: number }[];
+    try {
+      results = await lookup(cleanHost, { all: true });
+    } catch {
+      return null;
+    }
+    if (!results || results.length === 0) return null;
+    if (results.some((r) => isBlockedIp(r.address))) return null;
+    pinnedIp = results[0].address;
+    pinnedFamily = results[0].family === 6 ? 6 : 4;
+  }
+
+  const pinnedLookup = (
+    _hostname: string,
+    opts: any,
+    cb?: (err: NodeJS.ErrnoException | null, address: any, family?: number) => void,
+  ) => {
+    const callback = typeof opts === "function" ? opts : cb;
+    if (!callback) return;
+    if (typeof opts === "object" && opts?.all) {
+      callback(null, [{ address: pinnedIp, family: pinnedFamily }]);
+    } else {
+      callback(null, pinnedIp, pinnedFamily);
+    }
+  };
+
+  return {
+    url: parsed,
+    httpAgent: new http.Agent({ lookup: pinnedLookup as any }),
+    httpsAgent: new https.Agent({ lookup: pinnedLookup as any }),
+  };
 }
 
 export function hasPathTraversal(pathname: string): boolean {
@@ -57,10 +209,16 @@ const DEFAULT_ORIGINS = [
   "https://dipkri.duckdns.org",
   "http://localhost:5173",
   "http://127.0.0.1:5173",
+  "http://localhost:8080",
+  "http://127.0.0.1:8080",
 ];
 
 function allowedOrigins(): Set<string> {
-  const extra = String(process.env.SEC_ALLOWED_ORIGINS || "")
+  const extra = [
+    process.env.SEC_ALLOWED_ORIGINS || "",
+    process.env.CLIENT_HOST || "",
+  ]
+    .join(",")
     .split(",")
     .map((s) => s.trim().replace(/\/$/, ""))
     .filter(Boolean);
@@ -75,7 +233,22 @@ export function corsOrigin(
   callback: (err: Error | null, allow?: boolean) => void,
 ): void {
   if (!origin) return callback(null, true); // curl, native clients, same-origin
-  callback(null, ORIGINS.has(origin.replace(/\/$/, "")));
+  const normalized = origin.replace(/\/$/, "");
+  if (ORIGINS.has(normalized)) {
+    return callback(null, true);
+  }
+  if (process.env.NODE_ENV !== "production") {
+    try {
+      const u = new URL(normalized);
+      if (
+        (u.protocol === "http:" || u.protocol === "https:") &&
+        (u.hostname === "localhost" || u.hostname === "127.0.0.1")
+      ) {
+        return callback(null, true);
+      }
+    } catch { }
+  }
+  callback(null, false);
 }
 
 /** CSP and security headers for Firebase, YouTube, WebRTC, HLS/DASH/WebTorrent streaming. */
@@ -93,7 +266,7 @@ export function securityHeaders(_req: Request, res: Response, next: NextFunction
   // CSP: allow Firebase/Google auth, YouTube, Stripe, WebRTC, HLS/DASH/WebTorrent streaming
   const csp = [
     "default-src 'self'",
-    // script-src: Firebase, Google, YouTube, Stripe, Mantine (unsafe-inline for dev/prod)
+    // script-src: Firebase, Google, YouTube, Stripe, Mantine
     `script-src 'self' 'unsafe-inline' ${isDev ? "'unsafe-eval'" : ""} https://apis.google.com https://accounts.google.com https://www.gstatic.com https://www.youtube.com https://s.ytimg.com https://js.stripe.com`,
     // style-src: Mantine needs unsafe-inline, Google Fonts
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
@@ -109,17 +282,24 @@ export function securityHeaders(_req: Request, res: Response, next: NextFunction
     "connect-src 'self' https: wss: ws: blob:",
     // frame-src: YouTube, Firebase auth, Stripe
     "frame-src 'self' https://accounts.google.com https://www.youtube.com https://www.youtube-nocookie.com https://*.firebaseapp.com https://js.stripe.com",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'self'",
     // manifest-src
     "manifest-src 'self'",
   ].join("; ");
 
   res.setHeader("Content-Security-Policy", csp);
+  if (!isDev) {
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
   res.removeHeader("X-Powered-By");
   next();
 }
 
 type Bucket = { count: number; resetAt: number };
 
+const MAX_BUCKETS = 10_000;
 const buckets = new Map<string, Bucket>();
 
 const sweeper = setInterval(() => {
@@ -224,6 +404,10 @@ export function rateLimit({ windowMs, limit, name }: RateLimitOptions) {
     const bucket = buckets.get(key);
 
     if (!bucket || bucket.resetAt <= Date.now()) {
+      if (buckets.size >= MAX_BUCKETS) {
+        const oldestKey = buckets.keys().next().value;
+        if (oldestKey !== undefined) buckets.delete(oldestKey);
+      }
       buckets.set(key, { count: 1, resetAt: Date.now() + windowMs });
       res.setHeader("X-RateLimit-Limit", String(limit));
       res.setHeader("X-RateLimit-Remaining", String(limit - 1));
@@ -279,7 +463,9 @@ export const RATE_LIMITS = {
 // Used by /terminateRoom to verify the caller is the room creator.
 // Payload is JSON-encoded to avoid issues with dots in room IDs.
 const HOST_TOKEN_SECRET =
-  process.env.SEC_HOST_TOKEN_SECRET || crypto.randomBytes(32).toString("hex");
+  process.env.SEC_HOST_TOKEN_SECRET ||
+  process.env.SEC_STREAM_SECRET ||
+  crypto.randomBytes(32).toString("hex");
 const HOST_TOKEN_TTL_MS = Number(process.env.SEC_HOST_TOKEN_TTL_MS || 30 * 24 * 3600_000); // 30 days
 
 export function mintHostToken(roomId: string, uid: string): string {
@@ -334,7 +520,7 @@ export function mintStreamKey(uid: string): string {
   return `${Buffer.from(payload).toString("base64url")}.${sig}`;
 }
 
-export function verifyStreamKey(value: unknown): string | null {
+function verifyStreamKey(value: unknown): string | null {
   const raw = String(value || "");
   const [body, sig] = raw.split(".");
   if (!body || !sig) return null;

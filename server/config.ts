@@ -64,11 +64,45 @@ const defaults = {
   VBROWSER_ADMIN_KEY: "", // Optional, the key to hit admin endpoints on the vbrowser
   OPENSUBTITLES_KEY: "", // Optional, key to OpenSubtitles API
   TMDB_API_KEY: "", // TMDB API key for Movie and TV series discovery (required, no default)
-  ADMIN_USER_EMAILS: "dipkp2909@gmail.com", // Comma-separated list of admin emails allowed for server-side web streaming
+  ADMIN_USER_EMAILS: "", // Comma-separated list of admin emails allowed for server-side web streaming
+  VMWORKER_SECRET: "", // Shared secret required by vmWorker control API
+  STRIPE_PRICE_ID_PROD: "",
+  STRIPE_PRICE_ID_DEV: "",
+  EMPTY_ROOM_IDLE_MINUTES: 30,
+  ZOMBIE_ROOM_IDLE_MINUTES: 240,
+  TORRENT_IDLE_MINUTES: 15,
+  TEMP_ROOM_EXPIRY_HOURS: 24,
+  OWNED_ROOM_EXPIRY_DAYS: 30,
+  ROOM_REDIS_TTL_SECONDS: 60 * 60 * 24 * 7,
+  MAX_CONCURRENT_FFMPEG: 3,
+  FFMPEG_THREADS: 2,
+  MAX_ACTIVE_TORRENTS: 4,
+  TORRENT_MAX_CONNS: 45,
+  TORRENT_UPLOAD_KBPS: 64,
+  SAVE_ROOMS_INTERVAL_MS: 5000,
 };
+
+function numConfig(key: keyof typeof defaults, fallback: number): number {
+  const raw = process.env[key];
+  if (raw === undefined || raw === "") return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
 
 export default {
   ...defaults,
   ...process.env,
-  TMDB_API_KEY: (process.env.TMDB_API_KEY && process.env.TMDB_API_KEY.trim()) || defaults.TMDB_API_KEY,
+  TMDB_API_KEY: (process.env.TMDB_API_KEY && process.env.TMDB_API_KEY.trim()) || "",
+  EMPTY_ROOM_IDLE_MINUTES: numConfig("EMPTY_ROOM_IDLE_MINUTES", defaults.EMPTY_ROOM_IDLE_MINUTES),
+  ZOMBIE_ROOM_IDLE_MINUTES: numConfig("ZOMBIE_ROOM_IDLE_MINUTES", defaults.ZOMBIE_ROOM_IDLE_MINUTES),
+  TORRENT_IDLE_MINUTES: numConfig("TORRENT_IDLE_MINUTES", defaults.TORRENT_IDLE_MINUTES),
+  TEMP_ROOM_EXPIRY_HOURS: numConfig("TEMP_ROOM_EXPIRY_HOURS", defaults.TEMP_ROOM_EXPIRY_HOURS),
+  OWNED_ROOM_EXPIRY_DAYS: numConfig("OWNED_ROOM_EXPIRY_DAYS", defaults.OWNED_ROOM_EXPIRY_DAYS),
+  ROOM_REDIS_TTL_SECONDS: numConfig("ROOM_REDIS_TTL_SECONDS", defaults.ROOM_REDIS_TTL_SECONDS),
+  MAX_CONCURRENT_FFMPEG: numConfig("MAX_CONCURRENT_FFMPEG", defaults.MAX_CONCURRENT_FFMPEG),
+  FFMPEG_THREADS: numConfig("FFMPEG_THREADS", defaults.FFMPEG_THREADS),
+  MAX_ACTIVE_TORRENTS: numConfig("MAX_ACTIVE_TORRENTS", defaults.MAX_ACTIVE_TORRENTS),
+  TORRENT_MAX_CONNS: numConfig("TORRENT_MAX_CONNS", defaults.TORRENT_MAX_CONNS),
+  TORRENT_UPLOAD_KBPS: numConfig("TORRENT_UPLOAD_KBPS", defaults.TORRENT_UPLOAD_KBPS),
+  SAVE_ROOMS_INTERVAL_MS: numConfig("SAVE_ROOMS_INTERVAL_MS", defaults.SAVE_ROOMS_INTERVAL_MS),
 };

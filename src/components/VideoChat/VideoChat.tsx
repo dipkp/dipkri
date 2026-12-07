@@ -150,6 +150,9 @@ export class VideoChat extends React.Component<VideoChatProps> {
   }
 
   retryAttempts = new Map<string, number>();
+  private signalQueues = new Map<string, Promise<void>>();
+  private forceOfferPeers = new Set<string>();
+  private trackCleanups = new Map<string, Array<() => void>>();
 
   // Shared peer connection cleanup helper - nullifies handlers before closing
   cleanupPeerConnection = (id: string, keepRetry = false) => {
@@ -175,6 +178,14 @@ export class VideoChat extends React.Component<VideoChatProps> {
         clearTimeout(rTimer);
         this.retryTimers.delete(id);
       }
+    }
+
+    const cleanups = this.trackCleanups.get(id);
+    if (cleanups) {
+      cleanups.forEach((fn) => {
+        try { fn(); } catch { }
+      });
+      this.trackCleanups.delete(id);
     }
 
     // Stop all remote stream tracks
@@ -219,6 +230,11 @@ export class VideoChat extends React.Component<VideoChatProps> {
     this.disconnectTimers.clear();
     this.retryTimers.forEach((t) => clearTimeout(t));
     this.retryTimers.clear();
+    this.signalQueues.clear();
+    this.forceOfferPeers.clear();
+    this.trackCleanups.forEach((fns) => fns.forEach((fn) => { try { fn(); } catch { } }));
+    this.trackCleanups.clear();
+    this.retryTimers.clear();
     // Only tear down our camera/mic and peer connections when leaving the room,
     // NOT when switching between mobile and desktop responsive VideoChat instances.
     if ((window as any).__dipkriLeavingRoom) {
@@ -228,7 +244,7 @@ export class VideoChat extends React.Component<VideoChatProps> {
         window.dipkri.ourStream = undefined;
         try {
           (this.props.socket || this.socket)?.emit("CMD:leaveVideo");
-        } catch {}
+        } catch { }
       }
       Object.keys(window.dipkri.videoPCs).forEach((key) => {
         this.cleanupPeerConnection(key);
@@ -263,19 +279,27 @@ export class VideoChat extends React.Component<VideoChatProps> {
     });
   };
 
-  handleSignal = async (data: any) => {
+  handleSignal = (data: any) => {
     const msg = data?.msg;
     const from = data?.from;
     const selfId = getOrCreateClientId();
     if (!msg || !from || from === selfId) return;
 
+    const prev = this.signalQueues.get(from) || Promise.resolve();
+    const next = prev
+      .then(() => this.processSignal(from, msg, selfId))
+      .catch((err) => {
+        console.warn("VideoChat signal queue error for", from, err);
+      });
+    this.signalQueues.set(from, next);
+    return next;
+  };
+
+  private processSignal = async (from: string, msg: any, selfId: string) => {
     let pc: RTCPeerConnection | undefined = window.dipkri.videoPCs[from];
     if (!pc || pc.connectionState === "closed" || pc.connectionState === "failed") {
       if (pc) {
-        try {
-          pc.close();
-        } catch {}
-        delete window.dipkri.videoPCs[from];
+        this.cleanupPeerConnection(from, true);
       }
       pc = this.createPeerConnection(from);
     }
@@ -306,7 +330,7 @@ export class VideoChat extends React.Component<VideoChatProps> {
               try {
                 pc!.addTrack(track, window.dipkri.ourStream!);
                 added = true;
-              } catch (e) {}
+              } catch (e) { }
             }
           });
           if (added) {
@@ -317,14 +341,16 @@ export class VideoChat extends React.Component<VideoChatProps> {
         const isPolite = selfId > from;
         const isCollision = pc.signalingState !== "stable";
         if (isCollision && !isPolite) {
-          console.log("Glared offer ignored from", from);
           return;
         }
 
         if (isCollision && isPolite) {
           try {
             await pc.setLocalDescription({ type: "rollback" } as any);
-          } catch (e) {}
+          } catch (e) {
+            console.warn("VideoChat rollback failed for", from, e);
+            return;
+          }
         }
 
         await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
@@ -335,7 +361,7 @@ export class VideoChat extends React.Component<VideoChatProps> {
               if (cand && (cand.candidate || cand.candidate === "")) {
                 await pc.addIceCandidate(new RTCIceCandidate(cand));
               }
-            } catch (e) {}
+            } catch (e) { }
           }
           delete (pc as any)._iceQueue;
         }
@@ -356,7 +382,7 @@ export class VideoChat extends React.Component<VideoChatProps> {
                 if (cand && (cand.candidate || cand.candidate === "")) {
                   await pc.addIceCandidate(new RTCIceCandidate(cand));
                 }
-              } catch (e) {}
+              } catch (e) { }
             }
             delete (pc as any)._iceQueue;
           }
@@ -372,8 +398,6 @@ export class VideoChat extends React.Component<VideoChatProps> {
       // Already in the call — a second join would leak the first capture.
       return;
     }
-    // Pre-warm loudspeaker device lookup on user gesture (Join Video tap)
-    warmSpeakerLookup();
 
     let stream: MediaStream | undefined;
     try {
@@ -418,6 +442,7 @@ export class VideoChat extends React.Component<VideoChatProps> {
     }
 
     window.dipkri.ourStream = stream;
+    warmSpeakerLookup();
     (this.props.socket || this.socket)?.emit("CMD:joinVideo");
     this.emitUserMute();
 
@@ -443,17 +468,19 @@ export class VideoChat extends React.Component<VideoChatProps> {
     // Clear cached speaker deviceId so a future rejoin re-enumerates devices
     // (the OS may have changed routing while the call was active).
     resetSpeakerCache();
+    this.retryAttempts.clear();
+    Object.keys(videoPCs).forEach((key) => {
+      this.cleanupPeerConnection(key);
+    });
     if (window.dipkri.remoteStreams) {
       Object.keys(window.dipkri.remoteStreams).forEach((key) => {
+        const s = window.dipkri.remoteStreams![key];
+        s?.getTracks().forEach((t) => t.stop());
         const el = window.dipkri.videoRefs[key];
         if (el) el.srcObject = null;
         delete window.dipkri.remoteStreams![key];
       });
     }
-    this.retryAttempts.clear();
-    Object.keys(videoPCs).forEach((key) => {
-      this.cleanupPeerConnection(key);
-    });
     (this.props.socket || this.socket)?.emit("CMD:leaveVideo");
 
     const selfId = getOrCreateClientId();
@@ -496,6 +523,13 @@ export class VideoChat extends React.Component<VideoChatProps> {
       track.enabled = !track.enabled;
     }
     this.emitUserMute();
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("dipkri-stream-update", {
+          detail: { id: getOrCreateClientId(), stream: ourStream || null },
+        }),
+      );
+    }
     this.forceUpdate();
   };
 
@@ -522,7 +556,7 @@ export class VideoChat extends React.Component<VideoChatProps> {
       ourStream.getTracks().forEach((track) => {
         try {
           pc.addTrack(track, ourStream);
-        } catch (e) {}
+        } catch (e) { }
       });
     }
 
@@ -552,7 +586,7 @@ export class VideoChat extends React.Component<VideoChatProps> {
           if (videoRefs[id].srcObject !== stream) {
             videoRefs[id].srcObject = stream;
           }
-          videoRefs[id].play().catch(() => {});
+          videoRefs[id].play().catch(() => { });
         }
         if (typeof window !== "undefined") {
           window.dispatchEvent(
@@ -567,6 +601,14 @@ export class VideoChat extends React.Component<VideoChatProps> {
       event.track.addEventListener("unmute", notifyTrackChange);
       event.track.addEventListener("mute", notifyTrackChange);
       event.track.addEventListener("ended", notifyTrackChange);
+      const list = this.trackCleanups.get(id) || [];
+      const trackRef = event.track;
+      list.push(() => {
+        trackRef.removeEventListener("unmute", notifyTrackChange);
+        trackRef.removeEventListener("mute", notifyTrackChange);
+        trackRef.removeEventListener("ended", notifyTrackChange);
+      });
+      this.trackCleanups.set(id, list);
 
       notifyTrackChange();
     };
@@ -605,6 +647,7 @@ export class VideoChat extends React.Component<VideoChatProps> {
       const delay = Math.min(2000 * attempt, 15000);
       const t = setTimeout(() => {
         this.retryTimers.delete(id);
+        this.forceOfferPeers.add(id);
         this.updateWebRTC();
       }, delay);
       this.retryTimers.set(id, t);
@@ -625,10 +668,11 @@ export class VideoChat extends React.Component<VideoChatProps> {
             if (typeof pc.restartIce === "function") {
               try {
                 pc.restartIce();
-              } catch {}
+              } catch { }
             } else {
               // Fallback: tear down and recreate the peer connection
               this.cleanupPeerConnection(id, true);
+              this.forceOfferPeers.add(id);
               this.updateWebRTC();
             }
           }
@@ -665,9 +709,9 @@ export class VideoChat extends React.Component<VideoChatProps> {
           params.encodings[0].maxBitrate = 400_000;
           params.encodings[0].maxFramerate = 24;
           await sender.setParameters(params);
-        } catch {}
+        } catch { }
       }
-    } catch {}
+    } catch { }
   };
 
   updateWebRTC = () => {
@@ -695,6 +739,9 @@ export class VideoChat extends React.Component<VideoChatProps> {
       }
       let pc: RTCPeerConnection | undefined = videoPCs[id];
       if (!pc || pc.connectionState === "closed" || pc.connectionState === "failed") {
+        if (pc) {
+          this.cleanupPeerConnection(id, true);
+        }
         pc = this.createPeerConnection(id);
         if (pc) {
           this.applyWebcamBitrateCap(pc);
@@ -707,7 +754,7 @@ export class VideoChat extends React.Component<VideoChatProps> {
             try {
               pc!.addTrack(track, ourStream);
               addedTrack = true;
-            } catch (e) {}
+            } catch (e) { }
           }
         });
         if (addedTrack) {
@@ -716,8 +763,10 @@ export class VideoChat extends React.Component<VideoChatProps> {
       }
       if (!pc) return;
 
-      const isOfferer = selfId < id;
+      const isForcedOffer = this.forceOfferPeers.has(id);
+      const isOfferer = selfId < id || isForcedOffer;
       if (isOfferer && pc.signalingState === "stable" && !pc.currentRemoteDescription) {
+        this.forceOfferPeers.delete(id);
         const sendOffer = async () => {
           try {
             if (pc.signalingState !== "stable") return;
@@ -936,11 +985,11 @@ export class VideoChat extends React.Component<VideoChatProps> {
               {(isSelf
                 ? Boolean(ourStream && this.getVideoWebRTC())
                 : Boolean(
-                    isUserInVideo &&
-                    window.dipkri?.remoteStreams?.[p.id]?.getVideoTracks()?.length &&
-                    window.dipkri.remoteStreams[p.id].getVideoTracks()[0].enabled &&
-                    window.dipkri.remoteStreams[p.id].getVideoTracks()[0].readyState === "live",
-                  )) ? (
+                  isUserInVideo &&
+                  window.dipkri?.remoteStreams?.[p.id]?.getVideoTracks()?.length &&
+                  window.dipkri.remoteStreams[p.id].getVideoTracks()[0].enabled &&
+                  window.dipkri.remoteStreams[p.id].getVideoTracks()[0].readyState === "live",
+                )) ? (
                 <video
                   ref={(el) => {
                     if (el) {
@@ -950,7 +999,7 @@ export class VideoChat extends React.Component<VideoChatProps> {
                         : window.dipkri?.remoteStreams?.[p.id];
                       if (targetStream && el.srcObject !== targetStream) {
                         el.srcObject = targetStream;
-                        el.play().catch(() => {});
+                        el.play().catch(() => { });
                       }
                     }
                   }}
@@ -981,29 +1030,29 @@ export class VideoChat extends React.Component<VideoChatProps> {
                   />
                   {((isSelf && ourStream && !this.getVideoWebRTC()) ||
                     (!isSelf && isUserInVideo)) && (
-                    <div
-                      style={{
-                        position: "absolute",
-                        top: "50%",
-                        left: "50%",
-                        transform: "translate(-50%, -50%)",
-                        background: "rgba(0, 0, 0, 0.7)",
-                        backdropFilter: "blur(8px)",
-                        borderRadius: "9999px",
-                        padding: "5px 12px",
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "6px",
-                        color: "#f87171",
-                        fontSize: "11px",
-                        fontWeight: 600,
-                        border: "1px solid rgba(239, 68, 68, 0.35)",
-                      }}
-                    >
-                      <WPIconVideoOff size={13} />
-                      <span>Camera Off</span>
-                    </div>
-                  )}
+                      <div
+                        style={{
+                          position: "absolute",
+                          top: "50%",
+                          left: "50%",
+                          transform: "translate(-50%, -50%)",
+                          background: "rgba(0, 0, 0, 0.7)",
+                          backdropFilter: "blur(8px)",
+                          borderRadius: "9999px",
+                          padding: "5px 12px",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          color: "#f87171",
+                          fontSize: "11px",
+                          fontWeight: 600,
+                          border: "1px solid rgba(239, 68, 68, 0.35)",
+                        }}
+                      >
+                        <WPIconVideoOff size={13} />
+                        <span>Camera Off</span>
+                      </div>
+                    )}
                 </div>
               )}
             </div>

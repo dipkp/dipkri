@@ -51,7 +51,7 @@ function createVMManager(poolConfig: PoolConfig): VMManager {
   return vmManager;
 }
 
-export function getVMManagerConfig(): PoolConfig[] {
+function getVMManagerConfig(): PoolConfig[] {
   return config.VM_MANAGER_CONFIG.split(",")
     .filter(Boolean)
     .map((c) => {

@@ -4,7 +4,7 @@ import { IconHome, IconRefresh } from "@tabler/icons-react";
 
 export const ErrorModal = ({ error }: { error: string }) => {
   return (
-    <Modal opened onClose={() => {}} title={error} centered>
+    <Modal opened onClose={() => {}} withCloseButton={false} title={error} centered>
       <div
         style={{
           display: "flex",
@@ -25,7 +25,7 @@ export const ErrorModal = ({ error }: { error: string }) => {
         <Button
           size="xl"
           onClick={() => {
-            window.location.href = "/";
+            window.location.href = "/?home=1";
           }}
           leftSection={<IconHome />}
         >

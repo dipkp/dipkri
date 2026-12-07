@@ -1,6 +1,7 @@
 import { default as toWebVTT } from "srt-webvtt";
 import { Player } from "./Player";
 import { getSubPrefs } from "../PlayerSettings/playerSettings";
+import { withStreamKey } from "../../utils/streamAuth";
 
 export class HTML implements Player {
   elId: string;
@@ -260,8 +261,15 @@ export class HTML implements Player {
   };
 
   clearState = () => {
+    this.subtitleLoadGen++;
     this.knownDuration = 0;
     this.streamOffset = 0;
+    if (this.currentSubtitleBlobUrl) {
+      try {
+        URL.revokeObjectURL(this.currentSubtitleBlobUrl);
+      } catch {}
+      this.currentSubtitleBlobUrl = null;
+    }
     const leftVideo = this.getVideoEl();
     if (!leftVideo) {
       return;
@@ -294,8 +302,10 @@ export class HTML implements Player {
   };
 
   private currentSubtitleBlobUrl: string | null = null;
+  private subtitleLoadGen = 0;
 
   loadSubtitles = async (src: string) => {
+    const gen = ++this.subtitleLoadGen;
     const leftVideo = this.getVideoEl();
     if (!leftVideo) {
       return;
@@ -316,9 +326,22 @@ export class HTML implements Player {
       let subtitleSrc = src;
       if (subtitleSrc) {
         try {
+          if (subtitleSrc.includes("/streamSubtitle") || subtitleSrc.includes("/stream?")) {
+            subtitleSrc = await withStreamKey(subtitleSrc);
+          }
           const response = await fetch(subtitleSrc);
+          if (!response.ok || gen !== this.subtitleLoadGen) {
+            return;
+          }
           const buffer = await response.arrayBuffer();
+          if (gen !== this.subtitleLoadGen) return;
           const url = await toWebVTT(new Blob([buffer]));
+          if (gen !== this.subtitleLoadGen) {
+            if (url.startsWith("blob:")) {
+              try { URL.revokeObjectURL(url); } catch {}
+            }
+            return;
+          }
           if (url.startsWith("blob:")) {
             this.currentSubtitleBlobUrl = url;
           }
@@ -338,9 +361,13 @@ export class HTML implements Player {
                 const cues = textTrack.cues;
                 if (!cues) return;
                 for (let i = 0; i < cues.length; i++) {
-                  const cue = cues[i] as VTTCue;
-                  cue.startTime = Math.max(0, cue.startTime + offsetSec);
-                  cue.endTime = Math.max(cue.startTime + 0.1, cue.endTime + offsetSec);
+                  const cue = cues[i] as VTTCue & { origStart?: number; origEnd?: number };
+                  if (typeof cue.origStart !== "number") {
+                    cue.origStart = cue.startTime;
+                    cue.origEnd = cue.endTime;
+                  }
+                  cue.startTime = Math.max(0, cue.origStart + offsetSec);
+                  cue.endTime = Math.max(cue.startTime + 0.1, (cue.origEnd ?? cue.endTime) + offsetSec);
                 }
               };
               track.addEventListener("load", applyOffset, { once: true });
@@ -357,7 +384,8 @@ export class HTML implements Player {
     // When sharing, our timestamp doesn't match the subtitles so adjust them
     // For each cue, subtract the videoTS of the sharer, then add our own
     const leftVideo = this.getVideoEl();
-    const track = leftVideo?.textTracks[0];
+    if (!leftVideo) return;
+    const track = leftVideo.textTracks?.[0];
     let offset = leftVideo.currentTime - sharerTime;
     if (track && track.cues && offset) {
       for (let i = 0; i < track.cues.length; i++) {

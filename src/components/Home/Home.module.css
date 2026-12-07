@@ -144,35 +144,6 @@
   }
 }
 
-/* ==========================================================================
-   PHASE 1: Dedicated Google Sign-In Card
-   ========================================================================== */
-
-.loginCard {
-  background: #121217;
-  border: 1px solid #202026;
-  border-radius: var(--radius-lg, 12px);
-  padding: 28px 24px;
-  box-shadow: none;
-  animation: fadeIn 0.3s ease;
-}
-
-.loginTitle {
-  font-size: 20px;
-  font-weight: 700;
-  color: #f8fafc;
-  margin: 0 0 8px 0;
-  letter-spacing: -0.3px;
-}
-
-.loginSubtitle {
-  font-size: 13.5px;
-  color: #94a3b8;
-  margin: 0 auto 24px auto;
-  line-height: 1.5;
-  max-width: 380px;
-}
-
 /* Official Google Login Button */
 .googleLoginBtn {
   width: 100%;
@@ -208,35 +179,10 @@
   cursor: default;
 }
 
-/* ==========================================================================
-   PHASE 2: The New Room & Join Room Action Page
-   ========================================================================== */
-
-.userBar {
-  background: #121217;
-  border: 1px solid #202026;
-  border-radius: var(--radius-lg, 12px);
-  padding: 10px 14px;
-  margin-bottom: 18px;
-  box-shadow: none;
-  animation: fadeIn 0.3s ease;
-}
-
-.userProfileRow {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
 .userAvatar {
   border: 2px solid rgba(99, 102, 241, 0.5);
   box-shadow: 0 0 10px rgba(99, 102, 241, 0.25);
   flex-shrink: 0;
-}
-
-.userInfo {
-  flex: 1;
-  min-width: 0;
 }
 
 .userName {
@@ -246,34 +192,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.userEmail {
-  font-size: 12px;
-  color: #8696a0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.signOutBtn {
-  padding: 6px 12px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 8px;
-  color: #cbd5e1;
-  font-size: 11.5px;
-  font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.16s ease;
-  flex-shrink: 0;
-}
-
-.signOutBtn:hover {
-  background: rgba(239, 68, 68, 0.15);
-  border-color: rgba(239, 68, 68, 0.35);
-  color: #fca5a5;
 }
 
 /* Actions Grid - Side by Side & Minimalist */
@@ -567,21 +485,10 @@
   width: 100%;
 }
 
-.googleBannerContent {
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
 .googleBannerTitle {
   font-size: 14px;
   font-weight: 700;
   color: #f8fafc;
-}
-
-.googleBannerDesc {
-  font-size: 12px;
-  color: #94a3b8;
-  margin-top: 2px;
 }
 
 .googleBannerBtn {
@@ -767,10 +674,6 @@
     margin-bottom: 18px;
   }
 
-  .loginCard {
-    padding: 22px 16px;
-  }
-
   .actionCard {
     padding: 16px 14px;
   }
@@ -923,10 +826,6 @@
   line-height: 1;
 }
 
-.studioBrandSub {
-  display: none;
-}
-
 .profilePillContainer {
   position: relative;
 }
@@ -1044,12 +943,6 @@
   margin-bottom: 8px;
 }
 
-.statusGrid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-}
-
 .statusOptBtn {
   display: flex;
   align-items: center;
@@ -1142,16 +1035,6 @@
 }
 .livePulseDot { position: relative; width: 8px; height: 8px; border-radius: 50%; background: #34d399; }
 @keyframes pingAnim { 75%, 100% { transform: scale(2); opacity: 0; } }
-
-.heroVibeTag {
-  padding: 4px 10px;
-  border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #d4d4d8;
-  font-size: 12px;
-  font-weight: 500;
-}
 
 .heroTimerGroup {
   display: inline-flex;
@@ -1394,36 +1277,6 @@
 .visibilityToggle:hover { background: rgba(255, 255, 255, 0.08); }
 .visibilityDot { width: 7px; height: 7px; border-radius: 50%; }
 
-.vibeGrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.vibeTile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 66px;
-  padding: 12px 6px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  color: #a1a1aa;
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.16s ease;
-}
-.vibeTile:hover { background: rgba(255, 255, 255, 0.06); color: #f4f4f5; }
-.vibeTile:active { transform: scale(0.97); }
-.vibeTileActive {
-  background: rgba(99, 102, 241, 0.2);
-  border-color: rgba(129, 140, 248, 0.5);
-  color: #ffffff;
-  font-weight: 600;
-}
-.vibeEmoji { font-size: 16px; line-height: 1; }
-.vibeName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-
 .createRoomWhiteCta {
   width: 100%;
   min-height: 46px;
@@ -1502,34 +1355,6 @@
 .smartActionJoin { background: #6366f1; border: 1px solid #818cf8; color: #ffffff; }
 .smartActionJoin:hover { background: #818cf8; }
 
-.recentRoomsBlock {
-  padding-top: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.recentHeaderRow { display: flex; align-items: center; justify-content: space-between; }
-.recentLabel { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.16em; color: #71717a; }
-.recentHint { font-size: 10px; color: #71717a; }
-.recentChipsRow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.recentChip {
-  min-height: 32px;
-  padding: 5px 10px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  color: #a5b4fc;
-  font-family: 'JetBrains Mono', ui-monospace, monospace;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-.recentChip:hover { background: rgba(255, 255, 255, 0.08); border-color: rgba(129, 140, 248, 0.4); }
-.recentChip:active { transform: scale(0.95); }
-.recentEmpty { font-size: 12px; color: #52525b; }
-
 .obsidianToast {
   position: fixed;
   bottom: calc(24px + env(safe-area-inset-bottom, 0px));
@@ -1559,7 +1384,6 @@
 }
 
 @media (max-width: 720px) {
-  .studioBrandSub { display: none; }
   .profileStatusLabel { display: none; }
   .heroSpotlight { padding: 18px; }
   .heroRoomCode { font-size: 28px; }

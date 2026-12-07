@@ -2,7 +2,7 @@ import firebase from "firebase/compat/app";
 import "firebase/compat/auth";
 import { isNativeAndroidShell } from "./utils";
 
-export interface GoogleAuthResult {
+interface GoogleAuthResult {
   user: firebase.User | null;
   error?: string;
 }
@@ -11,18 +11,26 @@ interface NativeGoogleBridge {
   startNativeGoogleSignIn?: () => void;
 }
 
+interface NativeGoogleChannel {
+  postMessage?: (message: string) => void;
+}
+
 declare global {
   interface Window {
     dipkriAndroid?: NativeGoogleBridge & { isNative?: boolean };
+    dipkriAndroidChannel?: NativeGoogleChannel;
     onNativeGoogleToken?: (idToken: string) => void;
     onNativeGoogleError?: (message: string) => void;
   }
 }
 
 /** True when the APK shell exposes its native sign-in hook. */
-export function hasNativeGoogleSignIn(): boolean {
+function hasNativeGoogleSignIn(): boolean {
   const win = window as any;
-  return Boolean(win?.dipkriAndroid?.startNativeGoogleSignIn);
+  return Boolean(
+    typeof win?.dipkriAndroidChannel?.postMessage === "function" ||
+      win?.dipkriAndroid?.startNativeGoogleSignIn,
+  );
 }
 
 let activeNativeSignIn: Promise<firebase.User> | null = null;
@@ -38,53 +46,71 @@ async function signInWithNativeShell(): Promise<firebase.User> {
   }
 
   activeNativeSignIn = (async () => {
-    const startFn = window.dipkriAndroid?.startNativeGoogleSignIn;
-    if (typeof startFn !== "function") {
-      throw new Error("Native Google Sign-In bridge is unavailable in this Android build.");
-    }
-
-    const idToken = await new Promise<string>((resolve, reject) => {
-      let settled = false;
-
-      const cleanup = () => {
-        delete window.onNativeGoogleToken;
-        delete window.onNativeGoogleError;
-      };
-
-      window.onNativeGoogleToken = (token: string) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        if (!token) {
-          reject(new Error("Google Sign-In returned no ID token."));
-          return;
-        }
-        resolve(token);
-      };
-
-      window.onNativeGoogleError = (message: string) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        reject(new Error(message || "Google Sign-In failed."));
-      };
-
-      try {
-        window.dipkriAndroid!.startNativeGoogleSignIn!();
-      } catch (err: any) {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        reject(new Error(err?.message || "Google Sign-In could not start."));
+    try {
+      const channelPost = window.dipkriAndroidChannel?.postMessage;
+      const startFn = window.dipkriAndroid?.startNativeGoogleSignIn;
+      if (typeof channelPost !== "function" && typeof startFn !== "function") {
+        throw new Error("Native Google Sign-In bridge is unavailable in this Android build.");
       }
-    });
 
-    const credential = firebase.auth.GoogleAuthProvider.credential(idToken);
-    const userCredential = await firebase.auth().signInWithCredential(credential);
-    if (!userCredential.user) {
-      throw new Error("Firebase authentication succeeded without a user record.");
+      const idToken = await new Promise<string>((resolve, reject) => {
+        let settled = false;
+        const timeoutId = window.setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error("Google Sign-In timed out."));
+        }, 90000);
+
+        const cleanup = () => {
+          window.clearTimeout(timeoutId);
+          delete window.onNativeGoogleToken;
+          delete window.onNativeGoogleError;
+        };
+
+        window.onNativeGoogleToken = (token: string) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (!token) {
+            reject(new Error("Google Sign-In returned no ID token."));
+            return;
+          }
+          resolve(token);
+        };
+
+        window.onNativeGoogleError = (message: string) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error(message || "Google Sign-In failed."));
+        };
+
+        try {
+          if (typeof window.dipkriAndroidChannel?.postMessage === "function") {
+            window.dipkriAndroidChannel.postMessage(
+              JSON.stringify({ action: "startNativeGoogleSignIn" }),
+            );
+          } else {
+            window.dipkriAndroid!.startNativeGoogleSignIn!();
+          }
+        } catch (err: any) {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error(err?.message || "Google Sign-In could not start."));
+        }
+      });
+
+      const credential = firebase.auth.GoogleAuthProvider.credential(idToken);
+      const userCredential = await firebase.auth().signInWithCredential(credential);
+      if (!userCredential.user) {
+        throw new Error("Firebase authentication succeeded without a user record.");
+      }
+      return userCredential.user;
+    } finally {
+      activeNativeSignIn = null;
     }
-    return userCredential.user;
   })();
 
   try {
@@ -153,7 +179,6 @@ export async function performGoogleSignIn(): Promise<firebase.User | null> {
   } catch (popupErr: any) {
     // If popup is blocked by browser, try redirect fallback
     if (popupErr?.code === "auth/popup-blocked" || popupErr?.code === "auth/cancelled-popup-request") {
-      console.log("Popup blocked; attempting signInWithRedirect...");
       await firebase.auth().signInWithRedirect(provider);
       return null;
     }

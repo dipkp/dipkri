@@ -149,32 +149,41 @@ export class ClientTranscoder {
       );
     }
 
-    const mediaSource = new MediaSource();
-    this.mediaSource = mediaSource;
-    this.objectUrl = URL.createObjectURL(mediaSource);
-    const opened = new Promise<void>((resolve) =>
-      mediaSource.addEventListener("sourceopen", () => resolve(), {
-        once: true,
-      }),
-    );
-    video.src = this.objectUrl;
-    await opened;
-    if (Number.isFinite(this.duration) && this.duration > 0) {
-      // Lets the seek bar show the full length even though we only convert on demand
-      mediaSource.duration = this.duration;
+    try {
+      const mediaSource = new MediaSource();
+      this.mediaSource = mediaSource;
+      this.objectUrl = URL.createObjectURL(mediaSource);
+      const opened = new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => reject(new Error("MediaSource open timeout")), 10000);
+        mediaSource.addEventListener("sourceopen", () => {
+          window.clearTimeout(timer);
+          resolve();
+        }, {
+          once: true,
+        });
+      });
+      video.src = this.objectUrl;
+      await opened;
+      if (Number.isFinite(this.duration) && this.duration > 0) {
+        // Lets the seek bar show the full length even though we only convert on demand
+        mediaSource.duration = this.duration;
+      }
+      const startTime = Math.min(
+        Math.max(this.opts.startTime ?? 0, 0),
+        this.duration > 0 ? this.duration : Infinity,
+      );
+      if (startTime > 0) {
+        // Before data arrives this just sets the start position, it doesn't trigger a seek
+        video.currentTime = startTime;
+      }
+      video.addEventListener("seeking", this.onSeeking);
+      video.addEventListener("waiting", this.onWaiting);
+      await this.begin(startTime);
+      this.started = true;
+    } catch (err) {
+      await this.stop();
+      throw err;
     }
-    const startTime = Math.min(
-      Math.max(this.opts.startTime ?? 0, 0),
-      this.duration > 0 ? this.duration : Infinity,
-    );
-    if (startTime > 0) {
-      // Before data arrives this just sets the start position, it doesn't trigger a seek
-      video.currentTime = startTime;
-    }
-    video.addEventListener("seeking", this.onSeeking);
-    video.addEventListener("waiting", this.onWaiting);
-    await this.begin(startTime);
-    this.started = true;
   }
 
   /** Stops conversion and releases resources. Safe to call multiple times. */
@@ -308,7 +317,8 @@ export class ClientTranscoder {
   }
 
   private prepareSourceBuffer(mime: string, startTime: number) {
-    const mediaSource = this.mediaSource!;
+    const mediaSource = this.mediaSource;
+    if (!mediaSource || mediaSource.readyState !== "open") return;
     if (!this.sourceBuffer) {
       this.sourceBuffer = mediaSource.addSourceBuffer(mime);
       this.sourceBufferMime = mime;
@@ -515,11 +525,11 @@ export class ClientTranscoder {
     ) {
       return {};
     }
-    const tooTall = track.displayHeight > MAX_TRANSCODE_HEIGHT;
-    const height = tooTall ? MAX_TRANSCODE_HEIGHT : track.displayHeight;
-    const width = Math.round(
-      (track.displayWidth * height) / track.displayHeight,
-    );
+    const safeHeight = track.displayHeight > 0 ? track.displayHeight : 720;
+    const safeWidth = track.displayWidth > 0 ? track.displayWidth : 1280;
+    const tooTall = safeHeight > MAX_TRANSCODE_HEIGHT;
+    const height = tooTall ? MAX_TRANSCODE_HEIGHT : safeHeight;
+    const width = Math.round((safeWidth * height) / safeHeight);
     for (const { codec, probe } of VIDEO_CANDIDATES) {
       if (
         MediaSource.isTypeSupported(`video/mp4; codecs="${probe}"`) &&

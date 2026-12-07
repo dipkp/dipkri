@@ -102,7 +102,7 @@
   right: 0;
   width: 20px;
   height: 20px;
-  border-radius: 50%;
+  border-radius: 12px;
   background: #ef4444;
   border: 2px solid var(--bg-primary, #090a0f);
   display: flex;
@@ -120,7 +120,7 @@
   left: -2px;
   width: 20px;
   height: 20px;
-  border-radius: 50%;
+  border-radius: 12px;
   background: #f59e0b;
   border: 2px solid var(--bg-primary, #090a0f);
   display: flex;
@@ -192,7 +192,7 @@
   width: clamp(20px, 27%, 30px);
   height: clamp(20px, 27%, 30px);
   flex-shrink: 0;
-  border-radius: 50%;
+  border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.25);
   background: rgba(255, 255, 255, 0.15);
   color: #ffffff;
@@ -233,7 +233,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border-radius: 50%;
+  border-radius: 12px;
   background: rgba(15, 17, 24, 0.92);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -264,7 +264,8 @@
 }
 
 /* Landscape Mode on Smartphones / Short Screens */
-@media (orientation: landscape) and (max-height: 520px), (max-height: 520px) {
+@media (orientation: landscape) and (max-height: 520px),
+(max-height: 520px) {
   .floatingContainer {
     flex-direction: row-reverse;
     align-items: center;
@@ -281,4 +282,3 @@
     height: clamp(64px, 16vh, 110px) !important;
   }
 }
-
