@@ -814,13 +814,27 @@ app.post("/createRoom", async (req, res) => {
   }
 
   const newRoom = new Room(io, name);
+  const initialPassword =
+    typeof req.body?.password === "string" ? req.body.password.trim().slice(0, 100) : "";
+  const hashedInitialPassword = initialPassword
+    ? newRoom.setInitialPassword(initialPassword)
+    : null;
+  if (req.body?.isChatDisabled === true) {
+    newRoom.isChatDisabled = true;
+  }
   if (postgres) {
     const now = new Date();
-    const roomObj = {
+    const roomObj: Record<string, unknown> = {
       roomId: newRoom.roomId,
       lastUpdateTime: now,
       creationTime: now,
     };
+    if (hashedInitialPassword) {
+      roomObj.password = hashedInitialPassword;
+    }
+    if (req.body?.isChatDisabled === true) {
+      roomObj.isChatDisabled = true;
+    }
     try {
       await insertObject(postgres, "room", roomObj);
     } catch (e) {

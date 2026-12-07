@@ -68,6 +68,8 @@ export const Home = () => {
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [isPrivateRoom, setIsPrivateRoom] = useState(true);
+  const [roomPassword, setRoomPassword] = useState("");
+  const [showRoomPassword, setShowRoomPassword] = useState(false);
   const [toast, setToast] = useState<{ message: string; variant: "indigo" | "success" | "danger" } | null>(null);
   const [sessionSeconds, setSessionSeconds] = useState<number>(0);
 
@@ -266,7 +268,9 @@ export const Home = () => {
     setIsCreating(true);
     setError("");
     try {
-      await createRoom(context.user, false, "", isPrivateRoom);
+      await createRoom(context.user, false, "", isPrivateRoom, {
+        password: roomPassword.trim() || undefined,
+      });
     } catch (e: any) {
       console.error("Failed to create room:", e);
       setError(
@@ -731,6 +735,53 @@ export const Home = () => {
                     <span>{isPrivateRoom ? "Private" : "Public"}</span>
                   </button>
                 </div>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+                <input
+                  type={showRoomPassword ? "text" : "password"}
+                  placeholder="Room password (optional)"
+                  value={roomPassword}
+                  onChange={(e) => setRoomPassword(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !isCreating) {
+                      handleStartInstantRoom();
+                    }
+                  }}
+                  maxLength={100}
+                  autoComplete="new-password"
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    height: 38,
+                    padding: "0 12px",
+                    borderRadius: 10,
+                    background: "#09090b",
+                    border: "1px solid #202026",
+                    color: "#fafafa",
+                    fontSize: 13,
+                    outline: "none",
+                  }}
+                />
+                {roomPassword && (
+                  <button
+                    type="button"
+                    onClick={() => setShowRoomPassword((v) => !v)}
+                    style={{
+                      height: 38,
+                      padding: "0 10px",
+                      borderRadius: 10,
+                      background: "#18181b",
+                      border: "1px solid #27272a",
+                      color: "#a1a1aa",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {showRoomPassword ? "Hide" : "Show"}
+                  </button>
+                )}
               </div>
 
               <button

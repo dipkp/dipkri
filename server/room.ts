@@ -112,6 +112,17 @@ export class Room {
     return `scrypt$${salt}$${derived}`;
   };
 
+  public setInitialPassword = (password: string): string | null => {
+    const trimmed = password.trim();
+    if (!trimmed) {
+      this.inMemoryPasswordHash = null;
+      return null;
+    }
+    const hashed = Room.hashPassword(trimmed);
+    this.inMemoryPasswordHash = hashed;
+    return hashed;
+  };
+
   private static verifyPassword = (candidate: string, stored: string): boolean => {
     if (stored.startsWith("scrypt$")) {
       const parts = stored.split("$");
@@ -318,7 +329,12 @@ export class Room {
         const password = typeof socket.handshake.query?.password === "string"
           ? socket.handshake.query.password
           : "";
-        if (roomPassword && !Room.verifyPassword(password, roomPassword)) {
+        const rawHostToken = typeof socket.handshake.auth?.hostToken === "string"
+          ? socket.handshake.auth.hostToken
+          : "";
+        const verifiedHostEarly = rawHostToken ? verifyHostToken(rawHostToken) : null;
+        const isHostReconnecting = Boolean(verifiedHostEarly && verifiedHostEarly.roomId === this.roomId);
+        if (roomPassword && !isHostReconnecting && !Room.verifyPassword(password, roomPassword)) {
           next(new Error("password"));
           return;
         }

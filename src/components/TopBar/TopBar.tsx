@@ -23,6 +23,7 @@ export async function createRoom(
   openNewTab: boolean | undefined,
   video: string = "",
   isPrivate: boolean = false,
+  options?: { password?: string; isChatDisabled?: boolean },
 ) {
   const uid = user?.uid;
   const token = await user?.getIdToken();
@@ -38,6 +39,8 @@ export async function createRoom(
         token,
         video,
         isPrivate,
+        password: options?.password || undefined,
+        isChatDisabled: options?.isChatDisabled || undefined,
       }),
     });
 
