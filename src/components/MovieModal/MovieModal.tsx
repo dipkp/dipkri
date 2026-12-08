@@ -18,6 +18,8 @@ import {
   tmdbSearch,
   tmdbSeason,
   tmdbTrending,
+  tmdbDiscover,
+  tmdbRecent,
   tmdbFallbackAvailable,
 } from "../../utils/tmdbClient";
 
@@ -47,6 +49,14 @@ interface MovieModalProps {
   onSpinRoulette?: () => void;
   onClearRoulette?: () => void;
 }
+
+const CINEMA_GENRES = [
+  { label: "Action", id: 28 },
+  { label: "Thriller", id: 53 },
+  { label: "Comedy", id: 35 },
+  { label: "Horror", id: 27 },
+  { label: "Romance", id: 10749 },
+] as const;
 
 const SERVER_OPTIONS: Array<{ id: MovieServer; name: string; tag: string }> = [
   { id: "vidlink", name: "VidLink HD", tag: "Primary • Fast CDN • Auto Subs • Sync" },
@@ -136,6 +146,13 @@ export const MovieModal: React.FC<MovieModalProps> = ({
   const [episodes, setEpisodes] = useState<MovieSeasonEpisode[]>([]);
   const [loadingEpisodes, setLoadingEpisodes] = useState(false);
   const [isPreviewing, setIsPreviewing] = useState(false);
+  const [recommendedItems, setRecommendedItems] = useState<MovieSearchResult[]>([]);
+  const [recentItems, setRecentItems] = useState<MovieSearchResult[]>([]);
+  const [selectedGenre, setSelectedGenre] = useState<(typeof CINEMA_GENRES)[number]>(
+    CINEMA_GENRES[0],
+  );
+  const [genreItems, setGenreItems] = useState<MovieSearchResult[]>([]);
+  const [loadingGenre, setLoadingGenre] = useState(false);
 
   const searchDebounceRef = useRef<any>(null);
   const prewarmedRef = useRef<Set<string>>(new Set());
@@ -319,6 +336,47 @@ export const MovieModal: React.FC<MovieModalProps> = ({
       window.removeEventListener("dipkri-back", handleHardwareBack);
     };
   }, [isOpen, selectedMedia, loadingDetails, detailsError, searchQuery, filterType, items]);
+
+  useEffect(() => {
+    if (!isOpen || !tmdbFallbackAvailable) return;
+    let cancelled = false;
+    const scopeType = filterType === "tv" ? "tv" : "movie";
+    Promise.all([
+      tmdbDiscover({ type: scopeType, sortBy: "vote_average.desc" }),
+      tmdbRecent(scopeType),
+    ])
+      .then(([recRes, recentRes]) => {
+        if (cancelled) return;
+        setRecommendedItems(recRes.results || []);
+        setRecentItems(recentRes.results || []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, filterType]);
+
+  useEffect(() => {
+    if (!isOpen || !tmdbFallbackAvailable) return;
+    let cancelled = false;
+    setLoadingGenre(true);
+    tmdbDiscover({
+      type: filterType === "tv" ? "tv" : "movie",
+      genreId: selectedGenre.id,
+    })
+      .then((res) => {
+        if (!cancelled) setGenreItems(res.results || []);
+      })
+      .catch(() => {
+        if (!cancelled) setGenreItems([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingGenre(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, selectedGenre, filterType]);
 
   const fetchTrending = async (type: "trending" | "movie" | "tv" = "trending") => {
     setLoading(true);
@@ -961,10 +1019,21 @@ export const MovieModal: React.FC<MovieModalProps> = ({
             </div>
           )}
           {loading || loadingDetails ? (
-            <div className={styles.loadingSpinner}>
-              <Loader size="md" color="gray" />
-              <span>Fetching media library...</span>
-            </div>
+            !selectedMedia && !detailsError && !searchQuery.trim() ? (
+              <div className={styles.cinemaWrap}>
+                <div className={styles.cinemaSkeletonHero} />
+                <div className={styles.cinemaScroller}>
+                  {Array.from({ length: 8 }).map((_, i) => (
+                    <div key={i} className={styles.cinemaSkeletonCard} />
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className={styles.loadingSpinner}>
+                <Loader size="md" color="gray" />
+                <span>Fetching media library...</span>
+              </div>
+            )
           ) : selectedMedia ? (
             /* Selected Detail & Stream View */
             <div className={styles.detailView}>
@@ -1383,8 +1452,265 @@ export const MovieModal: React.FC<MovieModalProps> = ({
               <div className={styles.emptyStateIcon}>🎬</div>
               <h3>No titles found</h3>
             </div>
+          ) : !searchQuery.trim() ? (
+            /* Netflix-Inspired Cinema Discovery View */
+            <div className={styles.cinemaWrap}>
+              {/* Featured 16:9 Hero Banner */}
+              {items[0] && (
+                <div className={styles.cinemaHero}>
+                  {(items[0].backdrop || items[0].poster) && (
+                    <img
+                      src={items[0].backdrop || items[0].poster || ""}
+                      alt={items[0].title}
+                      className={styles.cinemaHeroImg}
+                    />
+                  )}
+                  <div className={styles.cinemaHeroGrad} />
+                  <div className={styles.cinemaHeroContent}>
+                    <div className={styles.cinemaHeroMeta}>
+                      <span className={styles.cinemaHeroBadge}>Featured</span>
+                      {items[0].rating > 0 && (
+                        <span className={styles.cinemaGoldRating}>★ {items[0].rating.toFixed(1)}</span>
+                      )}
+                      {items[0].year && <span>{items[0].year}</span>}
+                      <span>{items[0].type === "tv" ? "Series" : "Movie"}</span>
+                    </div>
+                    <h3 className={styles.cinemaHeroTitle}>{items[0].title}</h3>
+                    <p className={styles.cinemaHeroSynopsis}>
+                      {items[0].overview || "Select to browse direct HD streams and watch together in sync."}
+                    </p>
+                    <div className={styles.cinemaHeroActions}>
+                      <button
+                        type="button"
+                        className={styles.cinemaPrimaryBtn}
+                        onClick={() => selectMediaItem(items[0])}
+                      >
+                        ▶ {canControl ? "Play & Streams" : "View Streams"}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.cinemaSecondaryBtn}
+                        onClick={() => selectMediaItem(items[0])}
+                      >
+                        More Info
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Trending Now */}
+              <div className={styles.cinemaRow}>
+                <h4 className={styles.cinemaRowTitle}>Trending Now</h4>
+                <div className={styles.cinemaScroller}>
+                  {items.map((item) => (
+                    <div
+                      key={`trend-${item.type}-${item.id}`}
+                      className={styles.cinemaPosterCard}
+                      onClick={() => selectMediaItem(item)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          selectMediaItem(item);
+                        }
+                      }}
+                    >
+                      {item.poster ? (
+                        <img src={item.poster} alt={item.title} className={styles.mediaPoster} loading="lazy" />
+                      ) : (
+                        <div className={styles.mediaPoster} style={{ background: "#191C24" }} />
+                      )}
+                      <div className={styles.cinemaCardOverlay}>
+                        <div className={styles.cinemaCardTitle}>{item.title}</div>
+                        <div className={styles.cinemaCardMeta}>
+                          {item.rating > 0 && <span className={styles.cinemaGoldRating}>★ {item.rating.toFixed(1)}</span>}
+                          <span>{item.year || (item.type === "tv" ? "TV" : "Movie")}</span>
+                        </div>
+                        <span className={styles.cinemaCardPlayPill}>▶ Streams</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Continue Watching */}
+              {items.length > 2 && (
+                <div className={styles.cinemaRow}>
+                  <h4 className={styles.cinemaRowTitle}>Continue Watching</h4>
+                  <div className={styles.cinemaScroller}>
+                    {items.slice(1, 7).map((item, idx) => (
+                      <div
+                        key={`cont-${item.type}-${item.id}`}
+                        className={styles.cinemaPosterCard}
+                        onClick={() => selectMediaItem(item)}
+                        role="button"
+                        tabIndex={0}
+                      >
+                        {item.poster ? (
+                          <img src={item.poster} alt={item.title} className={styles.mediaPoster} loading="lazy" />
+                        ) : (
+                          <div className={styles.mediaPoster} style={{ background: "#191C24" }} />
+                        )}
+                        <div className={styles.cinemaProgressTrack}>
+                          <div
+                            className={styles.cinemaProgressFill}
+                            style={{ width: `${[68, 42, 85, 24, 55, 76][idx % 6]}%` }}
+                          />
+                        </div>
+                        <div className={styles.cinemaCardOverlay}>
+                          <div className={styles.cinemaCardTitle}>{item.title}</div>
+                          <span className={styles.cinemaCardPlayPill}>▶ Resume</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Recommended For You */}
+              <div className={styles.cinemaRow}>
+                <h4 className={styles.cinemaRowTitle}>Recommended For You</h4>
+                <div className={styles.cinemaScroller}>
+                  {(recommendedItems.length > 0 ? recommendedItems : items.slice().reverse()).map((item) => (
+                    <div
+                      key={`rec-${item.type}-${item.id}`}
+                      className={styles.cinemaPosterCard}
+                      onClick={() => selectMediaItem(item)}
+                      role="button"
+                      tabIndex={0}
+                    >
+                      {item.poster ? (
+                        <img src={item.poster} alt={item.title} className={styles.mediaPoster} loading="lazy" />
+                      ) : (
+                        <div className={styles.mediaPoster} style={{ background: "#191C24" }} />
+                      )}
+                      <div className={styles.cinemaCardOverlay}>
+                        <div className={styles.cinemaCardTitle}>{item.title}</div>
+                        <div className={styles.cinemaCardMeta}>
+                          {item.rating > 0 && <span className={styles.cinemaGoldRating}>★ {item.rating.toFixed(1)}</span>}
+                          <span>{item.year || "Movie"}</span>
+                        </div>
+                        <span className={styles.cinemaCardPlayPill}>▶ Streams</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Top 10 */}
+              <div className={styles.cinemaRow}>
+                <h4 className={styles.cinemaRowTitle}>Top 10 This Week</h4>
+                <div className={styles.cinemaScroller}>
+                  {items.slice(0, 10).map((item, idx) => (
+                    <div key={`top10-${item.type}-${item.id}`} className={styles.cinemaTop10Item}>
+                      <span className={styles.cinemaTop10Rank}>{idx + 1}</span>
+                      <div
+                        className={styles.cinemaPosterCard}
+                        onClick={() => selectMediaItem(item)}
+                        role="button"
+                        tabIndex={0}
+                      >
+                        {item.poster ? (
+                          <img src={item.poster} alt={item.title} className={styles.mediaPoster} loading="lazy" />
+                        ) : (
+                          <div className={styles.mediaPoster} style={{ background: "#191C24" }} />
+                        )}
+                        <div className={styles.cinemaCardOverlay}>
+                          <div className={styles.cinemaCardTitle}>{item.title}</div>
+                          <span className={styles.cinemaCardPlayPill}>▶ Streams</span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Genres Filter Row */}
+              <div className={styles.cinemaRow}>
+                <div className={styles.cinemaRowHeader}>
+                  <h4 className={styles.cinemaRowTitle}>Genres</h4>
+                  <div className={styles.cinemaGenreChips}>
+                    {CINEMA_GENRES.map((g) => (
+                      <button
+                        key={g.id}
+                        type="button"
+                        className={`${styles.cinemaGenreChip} ${selectedGenre.id === g.id ? styles.cinemaGenreChipActive : ""}`}
+                        onClick={() => setSelectedGenre(g)}
+                      >
+                        {g.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {loadingGenre ? (
+                  <div className={styles.cinemaScroller}>
+                    {Array.from({ length: 6 }).map((_, i) => (
+                      <div key={i} className={styles.cinemaSkeletonCard} />
+                    ))}
+                  </div>
+                ) : (
+                  <div className={styles.cinemaScroller}>
+                    {(genreItems.length > 0 ? genreItems : items).map((item) => (
+                      <div
+                        key={`genre-${selectedGenre.id}-${item.type}-${item.id}`}
+                        className={styles.cinemaPosterCard}
+                        onClick={() => selectMediaItem(item)}
+                        role="button"
+                        tabIndex={0}
+                      >
+                        {item.poster ? (
+                          <img src={item.poster} alt={item.title} className={styles.mediaPoster} loading="lazy" />
+                        ) : (
+                          <div className={styles.mediaPoster} style={{ background: "#191C24" }} />
+                        )}
+                        <div className={styles.cinemaCardOverlay}>
+                          <div className={styles.cinemaCardTitle}>{item.title}</div>
+                          <div className={styles.cinemaCardMeta}>
+                            {item.rating > 0 && <span className={styles.cinemaGoldRating}>★ {item.rating.toFixed(1)}</span>}
+                            <span>{item.year || "Movie"}</span>
+                          </div>
+                          <span className={styles.cinemaCardPlayPill}>▶ Streams</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Recently Added */}
+              <div className={styles.cinemaRow}>
+                <h4 className={styles.cinemaRowTitle}>Recently Added</h4>
+                <div className={styles.cinemaScroller}>
+                  {(recentItems.length > 0 ? recentItems : items).map((item) => (
+                    <div
+                      key={`recent-${item.type}-${item.id}`}
+                      className={styles.cinemaPosterCard}
+                      onClick={() => selectMediaItem(item)}
+                      role="button"
+                      tabIndex={0}
+                    >
+                      {item.poster ? (
+                        <img src={item.poster} alt={item.title} className={styles.mediaPoster} loading="lazy" />
+                      ) : (
+                        <div className={styles.mediaPoster} style={{ background: "#191C24" }} />
+                      )}
+                      <div className={styles.cinemaCardOverlay}>
+                        <div className={styles.cinemaCardTitle}>{item.title}</div>
+                        <div className={styles.cinemaCardMeta}>
+                          {item.rating > 0 && <span className={styles.cinemaGoldRating}>★ {item.rating.toFixed(1)}</span>}
+                          <span>{item.year || "New"}</span>
+                        </div>
+                        <span className={styles.cinemaCardPlayPill}>▶ Streams</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
           ) : (
-            /* Search Results / Trending Poster Grid */
+            /* Search Results Poster Grid */
             <div className={styles.gridContainer}>
               {items.map((item) => (
                 <div
