@@ -7020,7 +7020,7 @@ export class App extends React.Component<AppProps, AppState> {
                     title="BlueMoon Home"
                   >
                     <img
-                      src="/app-logo.svg?v=dipkri4"
+                      src="/app-logo.svg?v=bluemoon1"
                       alt="BlueMoon"
                       width={22}
                       height={22}

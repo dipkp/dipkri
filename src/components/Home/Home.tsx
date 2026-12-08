@@ -398,7 +398,7 @@ export const Home = () => {
           <header className={styles.studioHeaderCard}>
             <a href="/" className={styles.studioBrandLink} title="BlueMoon">
               <img
-                src="/app-logo.svg?v=dipkri4"
+                src="/app-logo.svg?v=bluemoon1"
                 alt="BlueMoon"
                 className={styles.studioBrandMark}
               />
@@ -903,7 +903,7 @@ export const Home = () => {
         <div className={styles.brandArtContainer}>
           <div className={styles.artGlowEffect} />
           <img
-            src="/app-logo.svg?v=dipkri4"
+            src="/app-logo.svg?v=bluemoon1"
             alt="BlueMoon"
             className={styles.brandArtImage}
           />
