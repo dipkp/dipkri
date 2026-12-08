@@ -1709,7 +1709,6 @@ async function saveRooms() {
   let skipCount = 0;
   const start = Date.now();
   const emptyIdleMs = config.EMPTY_ROOM_IDLE_MINUTES * 60 * 1000;
-  const zombieIdleMs = config.ZOMBIE_ROOM_IDLE_MINUTES * 60 * 1000;
   const now = Date.now();
   await Promise.all(
     Array.from(rooms.entries()).map(async ([key, room]) => {
@@ -1738,77 +1737,8 @@ async function saveRooms() {
         }
       }
 
-      if (
-        room.roster.length === 0 &&
-        !room.vBrowser &&
-        Number(room.lastUpdateTime) < now - emptyIdleMs
-      ) {
-        console.log(
-          "freeing room %s from memory on shard %s",
-          key,
-          config.SHARD,
-        );
-        await room.saveRoom();
-        room.destroy();
-        rooms.delete(key);
-        saveCount += 1;
-        // Unregister the namespace to avoid dupes on reload
-        dropNamespace(key);
-        // Clean up Redis keys for this room
-        if (redis) {
-          redis.del(`roomCounts:${key}`).catch(() => { });
-          redis.del(`roomRosters:${key}`).catch(() => { });
-        }
-      } else if (
-        room.roster.length > 0 &&
-        (room.paused || !room.video) &&
-        now - room.lastActivityTime > zombieIdleMs
-      ) {
-        console.log(
-          "[ZOMBIE_ROOM] Closing inactive room %s after %d min idle",
-          key,
-          config.ZOMBIE_ROOM_IDLE_MINUTES,
-        );
-        try {
-          io.of(key).emit("REC:chat", {
-            id: "",
-            system: true,
-            msg: "Room closed due to inactivity.",
-          });
-          io.of(key).emit("errorMessage", "Room closed due to inactivity");
-          io.of(key).emit("REC:roomTerminated", {
-            reason: "Room closed due to inactivity.",
-          });
-          io.of(key).disconnectSockets(true);
-        } catch { }
-        const terminatedVideo = (room as any)?.video;
-        if (room.vBrowser) {
-          try {
-            await room.stopVBrowserInternal();
-          } catch {
-            room.vBrowser = undefined;
-          }
-        }
-        await room.saveRoom();
-        room.destroy();
-        rooms.delete(key);
-        saveCount += 1;
-        dropNamespace(key);
-        if (terminatedVideo) {
-          const stillInUse = Array.from(rooms.values()).some(
-            (r: any) => r?.video && r.video === terminatedVideo,
-          );
-          if (!stillInUse) {
-            try {
-              removeTorrent(terminatedVideo, `zombie room ${key} closed`);
-            } catch { }
-          }
-        }
-        if (redis) {
-          redis.del(`roomCounts:${key}`).catch(() => { });
-          redis.del(`roomRosters:${key}`).catch(() => { });
-        }
-      } else if (room.roster.length) {
+      // Rooms stay open until the room creator explicitly ends the party.
+      if (room.roster.length) {
         if (!room.paused && Boolean(room.video)) {
           room.lastActivityTime = now;
         }

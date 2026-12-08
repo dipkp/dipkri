@@ -5,35 +5,11 @@ import { postgres } from "./utils/postgres.ts";
 let isCleanupRunning = false;
 
 export async function cleanupPostgres() {
+  // Rooms are only closed/deleted when the room creator explicitly ends the party.
   if (!postgres || isCleanupRunning) {
     return;
   }
-  isCleanupRunning = true;
-  console.time("[CLEANUP]");
-  try {
-    const tempResult = await postgres.query(
-      `DELETE FROM room
-       WHERE owner IS NULL
-         AND ("lastUpdateTime" < NOW() - ($1 * INTERVAL '1 hour') OR "lastUpdateTime" IS NULL)`,
-      [config.TEMP_ROOM_EXPIRY_HOURS],
-    );
-    const ownedResult = await postgres.query(
-      `DELETE FROM room
-       WHERE owner IS NOT NULL
-         AND "lastUpdateTime" < NOW() - ($1 * INTERVAL '1 day')`,
-      [config.OWNED_ROOM_EXPIRY_DAYS],
-    );
-    console.log(
-      "[CLEANUP] temp=%d, owned=%d",
-      tempResult.rowCount ?? 0,
-      ownedResult.rowCount ?? 0,
-    );
-  } catch (err: any) {
-    console.warn("[CLEANUP] Postgres cleanup failed:", err?.message ?? err);
-  } finally {
-    isCleanupRunning = false;
-    console.timeEnd("[CLEANUP]");
-  }
+  return;
 }
 
 const isMainModule =
