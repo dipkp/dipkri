@@ -206,7 +206,7 @@ export function hasPathTraversal(pathname: string): boolean {
  */
 
 const DEFAULT_ORIGINS = [
-  "https://bluemoon.duckdns.org",
+  "https://bluemun.duckdns.org",
   "https://dipkri.duckdns.org",
   "http://localhost:5173",
   "http://127.0.0.1:5173",

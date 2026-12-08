@@ -1009,7 +1009,7 @@ app.post("/checkoutSub", async (req, res) => {
     return;
   }
   const allowedReturnHosts = new Set([
-    "bluemoon.duckdns.org",
+    "bluemun.duckdns.org",
     "dipkri.duckdns.org",
     "localhost",
     "127.0.0.1",
@@ -1067,7 +1067,7 @@ app.post("/manageSub", async (req, res) => {
     return;
   }
   const allowedReturnHosts = new Set([
-    "bluemoon.duckdns.org",
+    "bluemun.duckdns.org",
     "dipkri.duckdns.org",
     "localhost",
     "127.0.0.1",

@@ -843,9 +843,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        const val APP_URL = "https://bluemoon.duckdns.org"
-        const val APP_ORIGIN = "https://bluemoon.duckdns.org"
-        const val APP_HOST = "bluemoon.duckdns.org"
+        const val APP_URL = "https://bluemun.duckdns.org"
+        const val APP_ORIGIN = "https://bluemun.duckdns.org"
+        const val APP_HOST = "bluemun.duckdns.org"
         const val APP_HOST_LEGACY = "dipkri.duckdns.org"
     }
 

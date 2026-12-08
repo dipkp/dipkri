@@ -35,7 +35,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="https"
-                    android:host="bluemoon.duckdns.org"
+                    android:host="bluemun.duckdns.org"
                     android:pathPrefix="/watch" />
                 <data
                     android:scheme="https"
@@ -48,7 +48,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="https"
-                    android:host="bluemoon.duckdns.org"
+                    android:host="bluemun.duckdns.org"
                     android:path="/" />
                 <data
                     android:scheme="https"
