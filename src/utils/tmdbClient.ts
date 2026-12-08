@@ -169,3 +169,11 @@ export async function tmdbRecent(
   const d = await tmdbGet(path, { page: "1" });
   return { results: (d.results || []).map((x: any) => mapResult(x, type)) };
 }
+
+export async function tmdbSimilar(
+  id: number,
+  type: "movie" | "tv",
+): Promise<{ results: MovieSearchResult[] }> {
+  const d = await tmdbGet(`/${type}/${id}/recommendations`, { page: "1" });
+  return { results: (d.results || []).map((x: any) => mapResult(x, type)).slice(0, 9) };
+}
