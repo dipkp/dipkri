@@ -35,6 +35,10 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="https"
+                    android:host="bluemoon.duckdns.org"
+                    android:pathPrefix="/watch" />
+                <data
+                    android:scheme="https"
                     android:host="dipkri.duckdns.org"
                     android:pathPrefix="/watch" />
             </intent-filter>
@@ -42,6 +46,10 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="bluemoon.duckdns.org"
+                    android:path="/" />
                 <data
                     android:scheme="https"
                     android:host="dipkri.duckdns.org"

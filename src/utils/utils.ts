@@ -486,7 +486,7 @@ export async function fetchIceServers(): Promise<void> {
 
 
 /** Production backend used by the Android APK shell. */
-const NATIVE_SERVER_HOST = "https://dipkri.duckdns.org";
+const NATIVE_SERVER_HOST = "https://bluemoon.duckdns.org";
 
 /**
  * True inside the Android APK shell. The shell adds its own user-agent token and

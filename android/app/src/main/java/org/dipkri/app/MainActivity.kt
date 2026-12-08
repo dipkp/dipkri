@@ -289,7 +289,7 @@ class MainActivity : AppCompatActivity() {
                     val origin = request.origin
                     val isAppOrigin = origin != null &&
                         origin.scheme.equals("https", ignoreCase = true) &&
-                        origin.host.equals(APP_HOST, ignoreCase = true) &&
+                        isAppHost(origin.host) &&
                         (origin.port == -1 || origin.port == 443)
                     if (!isAppOrigin) {
                         request.deny()
@@ -400,11 +400,11 @@ class MainActivity : AppCompatActivity() {
             WebViewCompat.addWebMessageListener(
                 webView,
                 "dipkriAndroidChannel",
-                setOf("https://$APP_HOST")
+                setOf("https://$APP_HOST", "https://$APP_HOST_LEGACY")
             ) { _, message, sourceOrigin, isMainFrame, _ ->
                 if (!isMainFrame ||
                     !sourceOrigin.scheme.equals("https", ignoreCase = true) ||
-                    !sourceOrigin.host.equals(APP_HOST, ignoreCase = true) ||
+                    !isAppHost(sourceOrigin.host) ||
                     (sourceOrigin.port != -1 && sourceOrigin.port != 443)
                 ) {
                     return@addWebMessageListener
@@ -555,7 +555,7 @@ class MainActivity : AppCompatActivity() {
         if (incomingIntent?.action != Intent.ACTION_VIEW) return null
         val uri = incomingIntent.data ?: return null
         if (!uri.scheme.equals("https", ignoreCase = true)) return null
-        if (!uri.host.equals(APP_HOST, ignoreCase = true)) return null
+        if (!isAppHost(uri.host)) return null
         return uri.toString()
     }
 
@@ -824,8 +824,15 @@ class MainActivity : AppCompatActivity() {
     private fun isAppOrigin(uri: Uri?): Boolean {
         if (uri == null) return false
         return uri.scheme.equals("https", ignoreCase = true) &&
-            uri.host.equals(APP_HOST, ignoreCase = true) &&
+            isAppHost(uri.host) &&
             (uri.port == -1 || uri.port == 443)
+    }
+
+    /** Current and legacy host are both trusted, so old shared links keep working. */
+    private fun isAppHost(host: String?): Boolean {
+        if (host == null) return false
+        return host.equals(APP_HOST, ignoreCase = true) ||
+            host.equals(APP_HOST_LEGACY, ignoreCase = true)
     }
 
     /** Only allow native bridge calls when the WebView is displaying APP_ORIGIN. */
@@ -836,9 +843,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        const val APP_URL = "https://dipkri.duckdns.org"
-        const val APP_ORIGIN = "https://dipkri.duckdns.org"
-        const val APP_HOST = "dipkri.duckdns.org"
+        const val APP_URL = "https://bluemoon.duckdns.org"
+        const val APP_ORIGIN = "https://bluemoon.duckdns.org"
+        const val APP_HOST = "bluemoon.duckdns.org"
+        const val APP_HOST_LEGACY = "dipkri.duckdns.org"
     }
 
     private fun acquireWakeLock() {

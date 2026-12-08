@@ -1009,6 +1009,7 @@ app.post("/checkoutSub", async (req, res) => {
     return;
   }
   const allowedReturnHosts = new Set([
+    "bluemoon.duckdns.org",
     "dipkri.duckdns.org",
     "localhost",
     "127.0.0.1",
@@ -1066,6 +1067,7 @@ app.post("/manageSub", async (req, res) => {
     return;
   }
   const allowedReturnHosts = new Set([
+    "bluemoon.duckdns.org",
     "dipkri.duckdns.org",
     "localhost",
     "127.0.0.1",
@@ -1203,8 +1205,10 @@ app.get("/download/android", async (req, res) => {
       : process.cwd();
   const candidates = [
     path.resolve(process.cwd(), "android/app/build/outputs/apk/debug/app-debug.apk"),
+    path.resolve(process.cwd(), "public/downloads/bluemoon.apk"),
     path.resolve(process.cwd(), "public/downloads/dipkri.apk"),
     path.resolve(baseDir, "android/app/build/outputs/apk/debug/app-debug.apk"),
+    path.resolve(baseDir, "public/downloads/bluemoon.apk"),
     path.resolve(baseDir, "public/downloads/dipkri.apk"),
   ];
 
@@ -1212,13 +1216,13 @@ app.get("/download/android", async (req, res) => {
     try {
       await fs.promises.access(candidate);
       res.setHeader("Content-Type", "application/vnd.android.package-archive");
-      return res.download(candidate, "Dipkri-WatchParty.apk");
+      return res.download(candidate, "BlueMoon.apk");
     } catch { }
   }
 
   res.status(404).send(
     `<!DOCTYPE html><html><body style="font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:40px;text-align:center;">
-    <h2>Dipkri Android APK</h2>
+    <h2>BlueMoon Android APK</h2>
     <p>The Android APK build file is being prepared. Run <code>cd android && ./gradlew assembleDebug</code> to generate the APK.</p>
     </body></html>`
   );

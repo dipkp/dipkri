@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "dipkri"
+rootProject.name = "bluemoon"
 include(":app")
