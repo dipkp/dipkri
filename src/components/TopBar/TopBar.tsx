@@ -302,16 +302,16 @@ export const TopBar = (props: {
         <a
           href="/?home=1"
           className={styles.brandLink}
-          title="dipkri — Back to Home"
+          title="BlueMoon — Back to Home"
         >
           <img
             src="/app-logo.svg?v=dipkri4"
-            alt="dipkri"
+            alt="BlueMoon"
             className={styles.topbarAppLogo}
           />
           <img
-            src="/dipkri-wordmark.svg"
-            alt="dipkri"
+            src="/dipkri-wordmark.svg?v=bluemoon1"
+            alt="BlueMoon"
             className={styles.brandWordmark}
           />
         </a>
@@ -511,7 +511,7 @@ export const TopBar = (props: {
               </span>
             )}
             <span style={{ fontSize: 12, color: "#71717a", textAlign: "center" }}>
-              Opens directly in the dipkri app on mobile
+              Opens directly in the BlueMoon app on mobile
             </span>
           </div>
 
@@ -570,8 +570,8 @@ export const TopBar = (props: {
                 onClick={() => {
                   navigator
                     .share({
-                      title: props.roomTitle || "Join my dipkri Watch Party",
-                      text: `Join my dipkri watch party ${displayRoomCode}`,
+                      title: props.roomTitle || "Join my BlueMoon Watch Party",
+                      text: `Join my BlueMoon watch party ${displayRoomCode}`,
                       url: window.location.href,
                     })
                     .catch(() => { });

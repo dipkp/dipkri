@@ -396,14 +396,14 @@ export const Home = () => {
         <div className={styles.studioContainer}>
           {/* 1. UNIFIED STUDIO HEADER */}
           <header className={styles.studioHeaderCard}>
-            <a href="/" className={styles.studioBrandLink} title="dipkri">
+            <a href="/" className={styles.studioBrandLink} title="BlueMoon">
               <img
                 src="/app-logo.svg?v=dipkri4"
-                alt="dipkri"
+                alt="BlueMoon"
                 className={styles.studioBrandMark}
               />
               <div className={styles.studioBrandText}>
-                <span className={styles.studioBrandWord}>dipkri</span>
+                <span className={styles.studioBrandWord}>BlueMoon</span>
               </div>
             </a>
 
@@ -903,8 +903,8 @@ export const Home = () => {
         <div className={styles.brandArtContainer}>
           <div className={styles.artGlowEffect} />
           <img
-            src="/dipkri-brand.svg"
-            alt="dipkri"
+            src="/app-logo.svg?v=dipkri4"
+            alt="BlueMoon"
             className={styles.brandArtImage}
           />
         </div>
@@ -1059,7 +1059,7 @@ export const Home = () => {
                 </span>
               </div>
               <h3 className={styles.hubTitle}>
-                Get Dipkri for Android & Desktop
+                Get BlueMoon for Android & Desktop
               </h3>
               <p className={styles.hubDesc}>
                 Stream 4K torrents directly from device to device with 0% server lag, hardware transcoding, and instant peer sync. Video files download directly to your device so our central servers carry zero streaming load.

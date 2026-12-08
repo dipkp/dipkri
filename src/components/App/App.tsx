@@ -5922,7 +5922,7 @@ export class App extends React.Component<AppProps, AppState> {
                 }}
               >
                 High-speed torrent streaming runs directly on your device via P2P swarm.
-                Download the Dipkri Android APK or Desktop App for instant zero-buffer 4K playback.
+                Download the BlueMoon Android APK or Desktop App for instant zero-buffer 4K playback.
               </p>
               <button
                 type="button"
@@ -5940,7 +5940,7 @@ export class App extends React.Component<AppProps, AppState> {
                   boxShadow: "0 4px 14px rgba(255, 255, 255, 0.18)",
                 }}
               >
-                Get Dipkri App
+                Get BlueMoon App
               </button>
             </div>
           </div>
@@ -6625,7 +6625,7 @@ export class App extends React.Component<AppProps, AppState> {
                     const r = this.state.recapData!;
                     const mins = Math.floor(r.watchSeconds / 60);
                     const secs = r.watchSeconds % 60;
-                    const summary = `Dipkri Party Recap — ${r.title}\nWatch Time: ${mins}m ${secs}s | Top Emoji: ${r.topEmoji} (${r.reactionCount} reactions) | Hot Moments: ${r.hotMomentsCount} | Participants: ${r.participantsCount}`;
+                    const summary = `BlueMoon Party Recap — ${r.title}\nWatch Time: ${mins}m ${secs}s | Top Emoji: ${r.topEmoji} (${r.reactionCount} reactions) | Hot Moments: ${r.hotMomentsCount} | Participants: ${r.participantsCount}`;
                     navigator.clipboard?.writeText(summary).catch(() => { });
                     this.setState({ recapCopied: true });
                   }}
@@ -7017,14 +7017,16 @@ export class App extends React.Component<AppProps, AppState> {
                   <a
                     href="/"
                     style={{ display: "inline-flex", alignItems: "center", gap: 6, textDecoration: "none", flexShrink: 0 }}
-                    title="Dipkri Home"
+                    title="BlueMoon Home"
                   >
-                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 68 68" width="22" height="22" fill="none">
-                      <path d="M16 10H38C52.5 10 62 20 62 31H10V16C10 12.6863 12.6863 10 16 10Z" fill="#FAFAFA"/>
-                      <rect x="6" y="32.5" width="56" height="3.2" rx="1.6" fill="#F43F5E"/>
-                      <path d="M10 37H62C62 48 52.5 58 38 58H16C12.6863 58 10 55.3137 10 52V37Z" fill="#52525B"/>
-                    </svg>
-                    <span className={styles.mobileBrandText}>dipkri</span>
+                    <img
+                      src="/app-logo.svg?v=dipkri4"
+                      alt="BlueMoon"
+                      width={22}
+                      height={22}
+                      style={{ borderRadius: 5 }}
+                    />
+                    <span className={styles.mobileBrandText}>BlueMoon</span>
                   </a>
                   {this.state.roomId && (
                     <button

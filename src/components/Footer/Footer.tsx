@@ -72,7 +72,7 @@ export const Footer: React.FC = () => {
         }
       `}</style>
       <footer className="dipkri-footer-wrapper" role="contentinfo">
-        <span className="dipkri-footer-brand">dipkri</span>
+        <span className="dipkri-footer-brand">BlueMoon</span>
         <span className="dipkri-footer-dot" aria-hidden="true">
           ·
         </span>

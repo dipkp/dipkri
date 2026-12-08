@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">dipkri</string>
+    <string name="app_name">BlueMoon</string>
     <!--
     Web Client ID for Google Sign-In.
     Source: google-services.json -> oauth_client -> client_type: 3
