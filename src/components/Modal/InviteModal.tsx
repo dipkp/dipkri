@@ -44,7 +44,7 @@ export const InviteModal = ({
       <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
         {/* Option 1: Private Room Code */}
         <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-          <div style={{ fontSize: "13px", fontWeight: 600, color: "#A1A5AE" }}>
+          <div style={{ fontSize: "13px", fontWeight: 600, color: "#94a3b8" }}>
             Option 1: Share 6-Digit Room Code
           </div>
           <div

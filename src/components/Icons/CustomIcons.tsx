@@ -271,7 +271,7 @@ export const WPIconCaptions = React.forwardRef<SVGSVGElement, WPIconProps>(
           {/* First 'C' centered symmetrically around x=9.1 */}
           <path
             d="M10.8 9.8a2.3 2.3 0 1 0 0 4.4"
-            stroke="#08090D"
+            stroke="#09090B"
             strokeWidth="2"
             strokeLinecap="round"
             fill="none"
@@ -279,7 +279,7 @@ export const WPIconCaptions = React.forwardRef<SVGSVGElement, WPIconProps>(
           {/* Second 'C' centered symmetrically around x=14.9 */}
           <path
             d="M16.6 9.8a2.3 2.3 0 1 0 0 4.4"
-            stroke="#08090D"
+            stroke="#09090B"
             strokeWidth="2"
             strokeLinecap="round"
             fill="none"
@@ -509,8 +509,8 @@ export const WPIconChat = React.forwardRef<SVGSVGElement, WPIconProps>(
             fill="currentColor"
             stroke="none"
           />
-          <rect x="8" y="8.8" width="8" height="1.7" rx="0.85" fill="#08090D" stroke="none" />
-          <rect x="8" y="12" width="5.2" height="1.7" rx="0.85" fill="#08090D" stroke="none" />
+          <rect x="8" y="8.8" width="8" height="1.7" rx="0.85" fill="#09090B" stroke="none" />
+          <rect x="8" y="12" width="5.2" height="1.7" rx="0.85" fill="#09090B" stroke="none" />
         </>
       ) : (
         <>
@@ -1106,7 +1106,7 @@ export const DipkriLogo = React.forwardRef<
         verticalAlign: "middle",
         overflow: "visible",
         flexShrink: 0,
-        filter: "none)",
+        filter: "drop-shadow(0 2px 8px rgba(245, 158, 11, 0.45))",
         ...style,
       }}
     >

@@ -46,7 +46,7 @@ export const FileShareModal = (props: {
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
             <div>
               <div style={{ fontSize: "13px", fontWeight: 700, color: "#f0f0f5" }}>Hardware Transcode</div>
-              <div style={{ fontSize: "11.5px", color: "#A1A5AE" }}>
+              <div style={{ fontSize: "11.5px", color: "#94a3b8" }}>
                 {canConvert
                   ? "Auto-converts MKV/AVI via local GPU/CPU"
                   : "Browser WebCodecs not supported"}
@@ -62,7 +62,7 @@ export const FileShareModal = (props: {
         </div>
 
         <div style={{ textAlign: "center", padding: "8px 0" }}>
-          <p style={{ color: "#A1A5AE", fontSize: "14px", lineHeight: "1.6", margin: "0 0 8px 0" }}>
+          <p style={{ color: "#94a3b8", fontSize: "14px", lineHeight: "1.6", margin: "0 0 8px 0" }}>
             Select any video or audio file on your device to stream synchronously with everyone in the room.
           </p>
           <p style={{ color: "#64748b", fontSize: "12px", lineHeight: "1.5", margin: "0 0 20px 0" }}>

@@ -540,7 +540,7 @@ export class SubtitleModal extends React.Component<SubtitleModalProps> {
           {this.state.secondarySubtitle && (
             <div className={styles.activeBanner} style={{ borderColor: "#d4d4d8" }}>
               <div className={styles.activeInfo}>
-                <span className={styles.activeDot} style={{ background: "#242832" }} />
+                <span className={styles.activeDot} style={{ background: "#27272a" }} />
                 <span className={styles.activeTitle} title={this.state.secondarySubtitle}>
                   Secondary: {cleanMovieTitle(this.state.secondarySubtitle) || this.state.secondarySubtitle}
                 </span>

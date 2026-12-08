@@ -18,9 +18,6 @@ import {
   tmdbSearch,
   tmdbSeason,
   tmdbTrending,
-  tmdbDiscover,
-  tmdbRecent,
-  tmdbSimilar,
   tmdbFallbackAvailable,
 } from "../../utils/tmdbClient";
 
@@ -50,29 +47,6 @@ interface MovieModalProps {
   onSpinRoulette?: () => void;
   onClearRoulette?: () => void;
 }
-
-const MOVIE_GENRES = [
-  { label: "Action", id: 28 },
-  { label: "Thriller", id: 53 },
-  { label: "Comedy", id: 35 },
-  { label: "Horror", id: 27 },
-  { label: "Romance", id: 10749 },
-  { label: "Sci-Fi", id: 878 },
-  { label: "Drama", id: 18 },
-  { label: "Crime", id: 80 },
-  { label: "Animation", id: 16 },
-] as const;
-
-const TV_GENRES = [
-  { label: "Crime & Thriller", id: 80 },
-  { label: "Sci-Fi & Fantasy", id: 10765 },
-  { label: "Drama", id: 18 },
-  { label: "Comedy", id: 35 },
-  { label: "Action & Adventure", id: 10759 },
-  { label: "Mystery", id: 9648 },
-  { label: "Animation", id: 16 },
-  { label: "Documentary", id: 99 },
-] as const;
 
 const SERVER_OPTIONS: Array<{ id: MovieServer; name: string; tag: string }> = [
   { id: "vidlink", name: "VidLink HD", tag: "Primary • Fast CDN • Auto Subs • Sync" },
@@ -135,37 +109,9 @@ export const MovieModal: React.FC<MovieModalProps> = ({
   onOpenVBrowser,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
-  const [filterType, setFilterType] = useState<"trending" | "movie" | "tv">("movie");
+  const [filterType, setFilterType] = useState<"trending" | "movie" | "tv">("trending");
   const [items, setItems] = useState<MovieSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
-
-  // Netflix Browse UI states
-  const [viewMode, setViewMode] = useState<"rows" | "grid">("rows");
-  const [gridSort, setGridSort] = useState<"suggested" | "year" | "az">("suggested");
-  const [genresMenuOpen, setGenresMenuOpen] = useState(false);
-  const [activeGenre, setActiveGenre] = useState<{ label: string; id: number } | null>(null);
-  const [heroMuted, setHeroMuted] = useState(true);
-  const [navScrolled, setNavScrolled] = useState(false);
-  const [myListIds, setMyListIds] = useState<string[]>(() => {
-    try {
-      const raw = localStorage.getItem("dipkri-my-list");
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [likedIds, setLikedIds] = useState<string[]>(() => {
-    try {
-      const raw = localStorage.getItem("dipkri-liked-list");
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [genreRails, setGenreRails] = useState<Record<number, MovieSearchResult[]>>({});
-  const [similarItems, setSimilarItems] = useState<MovieSearchResult[]>([]);
-  const [rowPages, setRowPages] = useState<Record<string, number>>({});
-  const railRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   // Detail View State
   const [selectedMedia, setSelectedMedia] = useState<MovieDetails | null>(null);
@@ -190,44 +136,6 @@ export const MovieModal: React.FC<MovieModalProps> = ({
   const [episodes, setEpisodes] = useState<MovieSeasonEpisode[]>([]);
   const [loadingEpisodes, setLoadingEpisodes] = useState(false);
   const [isPreviewing, setIsPreviewing] = useState(false);
-  const [recommendedItems, setRecommendedItems] = useState<MovieSearchResult[]>([]);
-  const [recentItems, setRecentItems] = useState<MovieSearchResult[]>([]);
-  const [genreItems, setGenreItems] = useState<MovieSearchResult[]>([]);
-  const [loadingGenre, setLoadingGenre] = useState(false);
-
-  const toggleMyList = (item: MovieSearchResult) => {
-    const key = `${item.type}-${item.id}`;
-    setMyListIds((prev) => {
-      const next = prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key];
-      try {
-        localStorage.setItem("dipkri-my-list", JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-  };
-
-  const toggleLiked = (item: MovieSearchResult) => {
-    const key = `${item.type}-${item.id}`;
-    setLikedIds((prev) => {
-      const next = prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key];
-      try {
-        localStorage.setItem("dipkri-liked-list", JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-  };
-
-  const scrollRail = (railKey: string, dir: -1 | 1) => {
-    const el = railRefs.current[railKey];
-    if (!el) return;
-    const step = Math.max(320, el.clientWidth * 0.78);
-    el.scrollBy({ left: dir * step, behavior: "smooth" });
-    setRowPages((prev) => {
-      const cur = prev[railKey] || 0;
-      const next = Math.max(0, Math.min(3, cur + dir));
-      return { ...prev, [railKey]: next };
-    });
-  };
 
   const searchDebounceRef = useRef<any>(null);
   const prewarmedRef = useRef<Set<string>>(new Set());
@@ -411,74 +319,6 @@ export const MovieModal: React.FC<MovieModalProps> = ({
       window.removeEventListener("dipkri-back", handleHardwareBack);
     };
   }, [isOpen, selectedMedia, loadingDetails, detailsError, searchQuery, filterType, items]);
-
-  useEffect(() => {
-    if (!isOpen || !tmdbFallbackAvailable) return;
-    let cancelled = false;
-    const scopeType: "movie" | "tv" = filterType === "tv" ? "tv" : "movie";
-    const railGenres = (scopeType === "tv" ? TV_GENRES : MOVIE_GENRES).slice(0, 5);
-    Promise.all([
-      tmdbDiscover({ type: scopeType, sortBy: "vote_average.desc" }),
-      tmdbRecent(scopeType),
-      ...railGenres.map((g) =>
-        tmdbDiscover({ type: scopeType, genreId: g.id }).then((r) => ({ id: g.id, results: r.results || [] })),
-      ),
-    ])
-      .then(([recRes, recentRes, ...genreResults]) => {
-        if (cancelled) return;
-        setRecommendedItems(recRes.results || []);
-        setRecentItems(recentRes.results || []);
-        const map: Record<number, MovieSearchResult[]> = {};
-        for (const gr of genreResults) {
-          map[gr.id] = gr.results;
-        }
-        setGenreRails(map);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, filterType]);
-
-  useEffect(() => {
-    if (!isOpen || !tmdbFallbackAvailable || !activeGenre) return;
-    let cancelled = false;
-    setLoadingGenre(true);
-    tmdbDiscover({
-      type: filterType === "tv" ? "tv" : "movie",
-      genreId: activeGenre.id,
-    })
-      .then((res) => {
-        if (!cancelled) setGenreItems(res.results || []);
-      })
-      .catch(() => {
-        if (!cancelled) setGenreItems([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingGenre(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, activeGenre, filterType]);
-
-  useEffect(() => {
-    if (!selectedMedia || !tmdbFallbackAvailable) {
-      setSimilarItems([]);
-      return;
-    }
-    let cancelled = false;
-    tmdbSimilar(selectedMedia.id, selectedMedia.type)
-      .then((res) => {
-        if (!cancelled) setSimilarItems(res.results || []);
-      })
-      .catch(() => {
-        if (!cancelled) setSimilarItems([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedMedia?.id, selectedMedia?.type]);
 
   const fetchTrending = async (type: "trending" | "movie" | "tv" = "trending") => {
     setLoading(true);
@@ -985,175 +825,96 @@ export const MovieModal: React.FC<MovieModalProps> = ({
   return (
     <div className={styles.modalOverlay} onClick={onClose}>
       <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
-        {/* Sticky Netflix-Style Top Navbar */}
-        <div className={`${styles.nfNavbar} ${navScrolled ? styles.nfNavbarScrolled : ""}`}>
-          <div className={styles.nfNavLeft}>
-            {Boolean(selectedMedia || detailsError || searchQuery.trim() || navHistoryRef.current.length > 0) && (
+        {/* Header */}
+        <div className={styles.modalHeader}>
+          <div className={styles.headerTitleGroup}>
+            {(Boolean(selectedMedia || detailsError || searchQuery.trim() || filterType !== "trending" || navHistoryRef.current.length > 0)) ? (
               <button
                 type="button"
-                className={styles.nfIconCircleBtn}
+                className={styles.closeButton}
                 onClick={goBackStep}
                 title="Back"
+                style={{ marginRight: 4 }}
               >
                 ←
               </button>
+            ) : (
+              <div className={styles.headerLogoIcon}>🎬</div>
             )}
-            <span className={styles.nfBrandWordmark}>DIPKRI</span>
-            {!selectedMedia && (
-              <div className={styles.nfNavTabs}>
-                <button
-                  type="button"
-                  className={`${styles.nfNavTab} ${filterType !== "tv" ? styles.nfNavTabActive : ""}`}
-                  onClick={() => {
-                    setActiveGenre(null);
-                    setGenresMenuOpen(false);
-                    handleFilterChange("movie");
-                  }}
-                >
-                  Movies
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.nfNavTab} ${filterType === "tv" ? styles.nfNavTabActive : ""}`}
-                  onClick={() => {
-                    setActiveGenre(null);
-                    setGenresMenuOpen(false);
-                    handleFilterChange("tv");
-                  }}
-                >
-                  Web Series
-                </button>
-              </div>
-            )}
+            <div>
+              <h2 className={styles.modalTitle}>Movies & Web Series</h2>
+              <p className={styles.modalSubtitle}>
+              </p>
+            </div>
           </div>
-
-          <div className={styles.nfNavRight}>
-            {!selectedMedia && (
-              <div className={styles.nfSearchWrap}>
-                <span className={styles.nfSearchIcon}>🔍</span>
-                <input
-                  type="text"
-                  className={styles.nfSearchInput}
-                  placeholder={filterType === "tv" ? "Search web series..." : "Search movies..."}
-                  value={searchQuery}
-                  onChange={(e) => handleSearchChange(e.target.value)}
-                  autoFocus={
-                    typeof window !== "undefined" &&
-                    window.innerWidth > 900 &&
-                    !document.body.classList.contains("native-android")
-                  }
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    className={styles.nfSearchClear}
-                    onClick={() => handleSearchChange("")}
-                  >
-                    ✕
-                  </button>
-                )}
-              </div>
-            )}
-            <button
-              type="button"
-              className={styles.nfIconCircleBtn}
-              onClick={onClose}
-              title="Close"
-            >
-              ✕
-            </button>
-          </div>
+          <button
+            type="button"
+            className={styles.closeButton}
+            onClick={onClose}
+            title="Close"
+          >
+            ✕
+          </button>
         </div>
 
-        {/* Exact Netflix Sub-Header (Movies / Web Series + Genres Dropdown + Rows/Grid Toggle) */}
+        {/* Search & Tabs (Visible when no item selected) */}
         {!selectedMedia && (
-          <div className={styles.nfSubHeader}>
-            <div className={styles.nfSubHeaderLeft}>
-              <h2 className={styles.nfPageHeading}>
-                {filterType === "tv" ? "Web Series" : "Movies"}
-                {activeGenre ? ` • ${activeGenre.label}` : ""}
-              </h2>
-              <div style={{ position: "relative" }}>
+          <div className={styles.searchBarWrapper}>
+            <div className={styles.searchInputRow}>
+              <span className={styles.searchIcon}>🔍</span>
+              <input
+                type="text"
+                className={styles.searchInput}
+                placeholder="Search any movie, TV series, anime by title..."
+                value={searchQuery}
+                onChange={(e) => handleSearchChange(e.target.value)}
+                // In the APK the sheet is full screen: auto-focusing the search box
+                // pops the keyboard over the catalogue the moment it opens.
+                autoFocus={
+                  typeof window !== "undefined" &&
+                  window.innerWidth > 900 &&
+                  !document.body.classList.contains("native-android")
+                }
+              />
+              {searchQuery && (
                 <button
                   type="button"
-                  className={styles.nfGenresBtn}
-                  onClick={() => setGenresMenuOpen((v) => !v)}
+                  className={styles.clearSearchBtn}
+                  onClick={() => handleSearchChange("")}
                 >
-                  <span>{activeGenre ? activeGenre.label : "Genres"}</span>
-                  <span style={{ fontSize: 10 }}>▾</span>
+                  ✕
                 </button>
-                {genresMenuOpen && (
-                  <div className={styles.nfGenresDropdown}>
-                    <button
-                      type="button"
-                      className={`${styles.nfGenreMenuItem} ${!activeGenre ? styles.nfGenreMenuItemActive : ""}`}
-                      onClick={() => {
-                        setActiveGenre(null);
-                        setGenresMenuOpen(false);
-                      }}
-                    >
-                      All {filterType === "tv" ? "Series" : "Movies"}
-                    </button>
-                    {(filterType === "tv" ? TV_GENRES : MOVIE_GENRES).map((g) => (
-                      <button
-                        key={g.id}
-                        type="button"
-                        className={`${styles.nfGenreMenuItem} ${activeGenre?.id === g.id ? styles.nfGenreMenuItemActive : ""}`}
-                        onClick={() => {
-                          setActiveGenre(g);
-                          setGenresMenuOpen(false);
-                          setViewMode("grid");
-                        }}
-                      >
-                        {g.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+              )}
             </div>
 
-            <div className={styles.nfSubHeaderRight}>
-              {viewMode === "grid" && (
-                <select
-                  className={styles.nfSortSelect}
-                  value={gridSort}
-                  onChange={(e) => setGridSort(e.target.value as any)}
-                  aria-label="Sort titles"
-                >
-                  <option value="suggested">Suggestions for you</option>
-                  <option value="year">Year Released</option>
-                  <option value="az">A–Z</option>
-                </select>
-              )}
-              <div className={styles.nfViewToggle}>
-                <button
-                  type="button"
-                  className={`${styles.nfViewToggleBtn} ${viewMode === "rows" ? styles.nfViewToggleBtnActive : ""}`}
-                  onClick={() => setViewMode("rows")}
-                  title="Browse Rows View"
-                >
-                  ☰
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.nfViewToggleBtn} ${viewMode === "grid" ? styles.nfViewToggleBtnActive : ""}`}
-                  onClick={() => setViewMode("grid")}
-                  title="Grid View"
-                >
-                  ⊞
-                </button>
-              </div>
+            <div className={styles.filterTabs}>
+              <button
+                type="button"
+                className={`${styles.filterChip} ${filterType === "trending" ? styles.filterChipActive : ""}`}
+                onClick={() => handleFilterChange("trending")}
+              >
+                🔥 Trending Now
+              </button>
+              <button
+                type="button"
+                className={`${styles.filterChip} ${filterType === "movie" ? styles.filterChipActive : ""}`}
+                onClick={() => handleFilterChange("movie")}
+              >
+                🎬 Movies
+              </button>
+              <button
+                type="button"
+                className={`${styles.filterChip} ${filterType === "tv" ? styles.filterChipActive : ""}`}
+                onClick={() => handleFilterChange("tv")}
+              >
+                📺 TV & Web Series
+              </button>
             </div>
           </div>
         )}
 
         {/* Body */}
-        <div
-          ref={modalBodyRef}
-          className={styles.modalBody}
-          onScroll={(e) => setNavScrolled(e.currentTarget.scrollTop > 16)}
-        >
+        <div ref={modalBodyRef} className={styles.modalBody}>
           {(listError || streamNotice) && (
             <div
               role="alert"
@@ -1184,7 +945,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                   }
                 }}
                 style={{
-                  background: "#242832",
+                  background: "#27272a",
                   color: "#ffffff",
                   border: "none",
                   borderRadius: 6,
@@ -1200,132 +961,100 @@ export const MovieModal: React.FC<MovieModalProps> = ({
             </div>
           )}
           {loading || loadingDetails ? (
-            !selectedMedia && !detailsError && !searchQuery.trim() ? (
-              <div className={styles.cinemaWrap}>
-                <div className={styles.cinemaSkeletonHero} />
-                <div className={styles.cinemaScroller}>
-                  {Array.from({ length: 8 }).map((_, i) => (
-                    <div key={i} className={styles.cinemaSkeletonCard} />
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <div className={styles.loadingSpinner}>
-                <Loader size="md" color="gray" />
-                <span>Fetching media library...</span>
-              </div>
-            )
+            <div className={styles.loadingSpinner}>
+              <Loader size="md" color="gray" />
+              <span>Fetching media library...</span>
+            </div>
           ) : selectedMedia ? (
-            /* Exact Netflix Detail Modal (#191C24 Surface) + WatchParty Streams */
-            <div className={styles.nfDetailShell}>
-              <div className={styles.nfDetailHero}>
-                {(selectedMedia.backdrop || selectedMedia.poster) && (
-                  <img
-                    src={selectedMedia.backdrop || selectedMedia.poster || ""}
-                    alt={selectedMedia.title}
-                    className={styles.nfDetailHeroImg}
+            /* Selected Detail & Stream View */
+            <div className={styles.detailView}>
+              <button
+                type="button"
+                className={styles.backBtn}
+                onClick={goBackStep}
+              >
+                ← Back
+              </button>
+
+              <div className={styles.detailHero}>
+                {selectedMedia.backdrop && (
+                  <div
+                    className={styles.detailBackdrop}
+                    style={{ backgroundImage: `url(${selectedMedia.backdrop})` }}
                   />
                 )}
-                <div className={styles.nfDetailHeroGrad} />
-                <button
-                  type="button"
-                  className={styles.nfDetailCloseCircle}
-                  onClick={goBackStep}
-                  title="Back to Browse"
-                >
-                  ✕
-                </button>
-                <div className={styles.nfDetailHeroOverlay}>
-                  <h3 className={styles.nfDetailTitle}>{selectedMedia.title}</h3>
-                  <div className={styles.nfDetailHeroActions}>
-                    <button
-                      type="button"
-                      disabled={!canControl || directStreams.length === 0}
-                      className={styles.cinemaPrimaryBtn}
-                      style={!canControl ? { opacity: 0.45, cursor: "not-allowed" } : undefined}
-                      onClick={() => handlePlaySelectedStream(0)}
-                    >
-                      ▶ {canControl ? "Play" : "Host Only"}
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.nfCircleActionBtn}
-                      onClick={() => toggleMyList(selectedMedia)}
-                      title="Add to My List"
-                    >
-                      {myListIds.includes(`${selectedMedia.type}-${selectedMedia.id}`) ? "✓" : "+"}
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.nfCircleActionBtn}
-                      onClick={() => toggleLiked(selectedMedia)}
-                      title="Like"
-                    >
-                      {likedIds.includes(`${selectedMedia.type}-${selectedMedia.id}`) ? "♥" : "👍"}
-                    </button>
-                  </div>
-                </div>
-              </div>
+                {selectedMedia.poster ? (
+                  <img
+                    src={selectedMedia.poster}
+                    alt={selectedMedia.title}
+                    className={styles.detailPoster}
+                  />
+                ) : (
+                  <div className={styles.detailPoster} style={{ background: "#111" }} />
+                )}
 
-              {/* Two-Column Metadata Split (65% / 35%) */}
-              <div className={styles.nfDetailMetaGrid}>
-                <div className={styles.nfDetailMetaLeft}>
-                  <div className={styles.nfMetaBadgesRow}>
-                    <span className={styles.nfMatchText}>
-                      {Math.min(99, Math.max(78, Math.round((selectedMedia.rating || 7.5) * 10)))}% Match
+                <div className={styles.detailInfo}>
+                  <h3 className={styles.detailTitle}>{selectedMedia.title}</h3>
+                  {selectedMedia.tagline && (
+                    <p className={styles.detailTagline}>"{selectedMedia.tagline}"</p>
+                  )}
+
+                  <div className={styles.metaRow}>
+                    <span
+                      className={`${styles.typeBadge} ${selectedMedia.type === "movie" ? styles.typeMovie : styles.typeTv}`}
+                      style={{ position: "static" }}
+                    >
+                      {selectedMedia.type.toUpperCase()}
                     </span>
-                    {selectedMedia.year && <span>{selectedMedia.year}</span>}
-                    <span className={styles.nfMaturityBox}>
-                      {selectedMedia.type === "tv" ? "TV-MA" : "U/A 16+"}
-                    </span>
-                    <span>
-                      {selectedMedia.runtime
-                        ? `${Math.floor(selectedMedia.runtime / 60)}h ${selectedMedia.runtime % 60}m`
-                        : selectedMedia.numberOfSeasons
-                          ? `${selectedMedia.numberOfSeasons} Seasons`
-                          : "HD"}
-                    </span>
-                    <span className={styles.nfHdPill}>HD</span>
+                    {selectedMedia.year && <span>📅 {selectedMedia.year}</span>}
+                    {selectedMedia.rating > 0 && <span>⭐ {selectedMedia.rating} / 10</span>}
+                    {selectedMedia.runtime ? (
+                      <span>⏱️ {selectedMedia.runtime} min</span>
+                    ) : selectedMedia.numberOfSeasons ? (
+                      <span>📺 {selectedMedia.numberOfSeasons} Seasons</span>
+                    ) : null}
                   </div>
-                  <p className={styles.nfDetailSynopsis}>
+
+                  {selectedMedia.genres && selectedMedia.genres.length > 0 && (
+                    <div className={styles.metaRow}>
+                      {selectedMedia.genres.map((g) => (
+                        <span key={g} className={styles.genreChip}>
+                          {g}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <p className={styles.overviewText}>
                     {selectedMedia.overview || "No overview available for this title."}
                   </p>
                 </div>
-
-                <div className={styles.nfDetailMetaRight}>
-                  {selectedMedia.genres && selectedMedia.genres.length > 0 && (
-                    <div>
-                      <span className={styles.nfMetaLabel}>Genres: </span>
-                      <span className={styles.nfMetaValue}>{selectedMedia.genres.join(", ")}</span>
-                    </div>
-                  )}
-                  <div>
-                    <span className={styles.nfMetaLabel}>This title is: </span>
-                    <span className={styles.nfMetaValue}>
-                      {selectedMedia.type === "tv" ? "Binge-Worthy, Suspenseful" : "Cinematic, Gripping"}
-                    </span>
-                  </div>
-                </div>
               </div>
 
-              {/* Web Series ONLY: Netflix Episodes Section with Season Dropdown */}
+              {/* TV Series: Season selector & Episode list (Select episode first) */}
               {selectedMedia.type === "tv" && (
-                <div className={styles.nfEpisodesSection}>
-                  <div className={styles.nfEpisodesHeader}>
-                    <h4 className={styles.nfSectionHeading}>Episodes</h4>
-                    <select
-                      className={styles.nfSortSelect}
-                      value={selectedSeason}
-                      onChange={(e) => handleSeasonSelect(Number(e.target.value))}
-                      aria-label="Select Season"
-                    >
+                <div style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 14, marginBottom: 8 }}>
+                  <div className={styles.serverSection}>
+                    <h4 className={styles.sectionHeading}>
+                      <span>📺 1. Select Season</span>
+                    </h4>
+                    <div className={styles.seasonSelector}>
                       {(selectedMedia.seasons || []).map((s) => (
-                        <option key={s.id} value={s.seasonNumber}>
-                          {s.name} ({s.episodeCount} Episodes)
-                        </option>
+                        <button
+                          key={s.id}
+                          type="button"
+                          className={`${styles.seasonPill} ${selectedSeason === s.seasonNumber ? styles.seasonPillActive : ""}`}
+                          onClick={() => handleSeasonSelect(s.seasonNumber)}
+                        >
+                          {s.name} ({s.episodeCount} eps)
+                        </button>
                       ))}
-                    </select>
+                    </div>
                   </div>
+
+                  <h4 className={styles.sectionHeading} style={{ marginTop: 4 }}>
+                    <span>📺 2. Select Episode (Active: Season {selectedSeason} • Episode {selectedEpisode})</span>
+                  </h4>
 
                   {loadingEpisodes ? (
                     <div className={styles.loadingSpinner}>
@@ -1333,41 +1062,58 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                       <span>Loading episodes...</span>
                     </div>
                   ) : (
-                    <div className={styles.nfEpisodeStack}>
+                    <div className={styles.episodeGrid}>
                       {episodes.map((ep) => (
                         <div
                           key={ep.id}
-                          className={`${styles.nfEpisodeRow} ${selectedEpisode === ep.episodeNumber ? styles.nfEpisodeRowActive : ""}`}
+                          className={`${styles.episodeCard} ${selectedEpisode === ep.episodeNumber ? styles.streamCardActive : ""}`}
                           onClick={() => handleSelectEpisode(ep.episodeNumber)}
+                          style={{ cursor: "pointer" }}
                         >
-                          <span className={styles.nfEpisodeNum}>{ep.episodeNumber}</span>
-                          <div className={styles.nfEpisodeThumbWrap}>
+                          <div className={styles.episodeLeft}>
                             {ep.still ? (
-                              <img src={ep.still} alt={ep.name} className={styles.nfEpisodeThumb} />
+                              <img
+                                src={ep.still}
+                                alt={ep.name}
+                                className={styles.episodeThumb}
+                              />
                             ) : (
-                              <div className={styles.nfEpisodeThumb} />
+                              <div className={styles.episodeThumb} />
                             )}
+                            <div className={styles.episodeInfo}>
+                              <span className={styles.episodeNumber}>
+                                Season {selectedSeason} • Episode {ep.episodeNumber}
+                                {selectedEpisode === ep.episodeNumber ? " (Selected)" : ""}
+                              </span>
+                              <h5 className={styles.episodeName}>{ep.name}</h5>
+                              <p className={styles.episodeOverview}>
+                                {ep.overview || "No episode synopsis."}
+                              </p>
+                            </div>
+                          </div>
+                          <div className={styles.episodeActions}>
                             <button
                               type="button"
-                              disabled={!canControl}
-                              className={styles.nfEpisodeThumbPlay}
+                              className={styles.episodePlayBtn}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handlePlayEpisode(selectedSeason, ep.episodeNumber);
                               }}
-                              title="Play Episode"
+                              title="Play this episode directly in room"
                             >
-                              ▶
+                              ▶ Play
                             </button>
-                          </div>
-                          <div className={styles.nfEpisodeInfo}>
-                            <div className={styles.nfEpisodeTitleRow}>
-                              <span className={styles.nfEpisodeName}>{ep.name}</span>
-                              <span className={styles.nfEpisodeRuntime}>45m</span>
-                            </div>
-                            <p className={styles.nfEpisodeDesc}>
-                              {ep.overview || "No episode synopsis."}
-                            </p>
+                            <button
+                              type="button"
+                              className={styles.episodeQueueBtn}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleQueueMedia(selectedSeason, ep.episodeNumber);
+                              }}
+                              title="Add to queue"
+                            >
+                              + Queue
+                            </button>
                           </div>
                         </div>
                       ))}
@@ -1537,7 +1283,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                         <p
                           style={{
                             fontSize: 12,
-                            color: "#A1A5AE",
+                            color: "#94a3b8",
                             margin: "6px 0 0",
                           }}
                         >
@@ -1587,7 +1333,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                       </div>
                     </>
                   ) : (
-                    <div style={{ padding: "16px", textAlign: "center", color: "#A1A5AE", fontSize: "13px" }}>
+                    <div style={{ padding: "16px", textAlign: "center", color: "#94a3b8", fontSize: "13px" }}>
                       No direct peer streams currently active for this specific release.
                       <br />
                     </div>
@@ -1595,56 +1341,6 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                 </div>
               )}
 
-              {/* More Like This (3-column Netflix grid) */}
-              {similarItems.length > 0 && (
-                <div className={styles.nfMoreLikeThisSection}>
-                  <h4 className={styles.nfSectionHeading}>More Like This</h4>
-                  <div className={styles.nfMoreLikeGrid}>
-                    {similarItems.slice(0, 6).map((sim) => (
-                      <div
-                        key={`sim-${sim.type}-${sim.id}`}
-                        className={styles.nfMoreLikeCard}
-                        onClick={() => selectMediaItem(sim)}
-                      >
-                        <div className={styles.nfMoreLikeImgWrap}>
-                          {(sim.backdrop || sim.poster) && (
-                            <img
-                              src={sim.backdrop || sim.poster || ""}
-                              alt={sim.title}
-                              className={styles.nfMoreLikeImg}
-                            />
-                          )}
-                        </div>
-                        <div className={styles.nfMoreLikeBody}>
-                          <div className={styles.nfMoreLikeTop}>
-                            <div className={styles.nfMoreLikeMeta}>
-                              <span className={styles.nfMaturityBox}>
-                                {sim.type === "tv" ? "TV-MA" : "U/A 16+"}
-                              </span>
-                              <span>{sim.year}</span>
-                            </div>
-                            <button
-                              type="button"
-                              className={styles.nfCircleActionBtn}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleMyList(sim);
-                              }}
-                              title="Add to My List"
-                            >
-                              {myListIds.includes(`${sim.type}-${sim.id}`) ? "✓" : "+"}
-                            </button>
-                          </div>
-                          <div className={styles.nfMoreLikeTitle}>{sim.title}</div>
-                          <p className={styles.nfMoreLikeDesc}>
-                            {sim.overview || "Stream together in HD."}
-                          </p>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           ) : detailsError ? (
             <div
@@ -1687,373 +1383,10 @@ export const MovieModal: React.FC<MovieModalProps> = ({
               <div className={styles.emptyStateIcon}>🎬</div>
               <h3>No titles found</h3>
             </div>
-          ) : !searchQuery.trim() && viewMode === "rows" && !activeGenre ? (
-            /* Exact Netflix Movies / Web Series Browse Rows */
-            <div className={styles.cinemaWrap}>
-              {/* 16:9 Full-Bleed Billboard Hero */}
-              {items[0] && (
-                <div className={styles.cinemaHero}>
-                  {(items[0].backdrop || items[0].poster) && (
-                    <img
-                      src={items[0].backdrop || items[0].poster || ""}
-                      alt={items[0].title}
-                      className={styles.cinemaHeroImg}
-                    />
-                  )}
-                  <div className={styles.cinemaHeroGrad} />
-                  <div className={styles.cinemaHeroContent}>
-                    <div className={styles.cinemaHeroMeta}>
-                      <span className={styles.cinemaHeroBadge}>
-                        {filterType === "tv" ? "ORIGINAL SERIES" : "FEATURED FILM"}
-                      </span>
-                      {items[0].rating > 0 && (
-                        <span className={styles.cinemaGoldRating}>★ {items[0].rating.toFixed(1)}</span>
-                      )}
-                      {items[0].year && <span>{items[0].year}</span>}
-                    </div>
-                    <h3 className={styles.cinemaHeroTitle}>{items[0].title}</h3>
-                    <p className={styles.cinemaHeroSynopsis}>
-                      {items[0].overview || "Select to browse direct HD streams and watch together in sync."}
-                    </p>
-                    <div className={styles.cinemaHeroActions}>
-                      <button
-                        type="button"
-                        className={styles.cinemaPrimaryBtn}
-                        onClick={() => selectMediaItem(items[0])}
-                      >
-                        ▶ {canControl ? "Play" : "Streams"}
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.cinemaSecondaryBtn}
-                        onClick={() => selectMediaItem(items[0])}
-                      >
-                        ⓘ More Info
-                      </button>
-                    </div>
-                  </div>
-                  {/* Right-edge docked maturity rating + mute/preview button */}
-                  <div className={styles.nfHeroRightDock}>
-                    <button
-                      type="button"
-                      className={styles.nfHeroMuteBtn}
-                      onClick={() => setHeroMuted((m) => !m)}
-                      title={heroMuted ? "Unmute preview" : "Mute preview"}
-                    >
-                      {heroMuted ? "🔇" : "🔊"}
-                    </button>
-                    <div className={styles.nfHeroMaturityPill}>
-                      {filterType === "tv" ? "TV-MA" : "U/A 16+"}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Helper Carousels (overlapping hero bottom slightly) */}
-              <div className={styles.nfRowsOverlapStack}>
-                {/* 1. Continue Watching */}
-                {items.length > 2 && (
-                  <div className={styles.cinemaRow}>
-                    <div className={styles.nfRowTopBar}>
-                      <h4 className={styles.cinemaRowTitle}>
-                        Continue Watching {filterType === "tv" ? "(Series)" : "(Movies)"}
-                      </h4>
-                      <div className={styles.nfPaginationDashes}>
-                        {[0, 1, 2, 3].map((d) => (
-                          <span
-                            key={d}
-                            className={`${styles.nfDash} ${(rowPages["continue"] || 0) === d ? styles.nfDashActive : ""}`}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                    <div className={styles.nfRailShell}>
-                      <button type="button" className={`${styles.nfRailArrow} ${styles.nfRailArrowLeft}`} onClick={() => scrollRail("continue", -1)}>‹</button>
-                      <div ref={(el) => { railRefs.current["continue"] = el; }} className={styles.cinemaScroller}>
-                        {items.slice(1, 8).map((item, idx) => (
-                          <div
-                            key={`cont-${item.type}-${item.id}`}
-                            className={styles.cinemaPosterCard}
-                            onClick={() => selectMediaItem(item)}
-                            role="button"
-                            tabIndex={0}
-                          >
-                            {item.poster ? (
-                              <img src={item.poster} alt={item.title} className={styles.mediaPoster} loading="lazy" />
-                            ) : (
-                              <div className={styles.mediaPoster} style={{ background: "#191C24" }} />
-                            )}
-                            {filterType === "tv" && (
-                              <span className={styles.nfEpProgressTag}>S1:E{(idx % 5) + 1}</span>
-                            )}
-                            <div className={styles.cinemaProgressTrack}>
-                              <div className={styles.cinemaProgressFill} style={{ width: `${[68, 42, 85, 24, 55, 76, 38][idx % 7]}%` }} />
-                            </div>
-                            <div className={styles.cinemaCardOverlay}>
-                              <div className={styles.nfCardIconRow}>
-                                <span className={styles.nfCardPlayCircle}>▶</span>
-                                <button type="button" className={styles.nfCardMiniCircle} onClick={(e) => { e.stopPropagation(); toggleMyList(item); }}>
-                                  {myListIds.includes(`${item.type}-${item.id}`) ? "✓" : "+"}
-                                </button>
-                                <button type="button" className={styles.nfCardMiniCircle} onClick={(e) => { e.stopPropagation(); toggleLiked(item); }}>
-                                  {likedIds.includes(`${item.type}-${item.id}`) ? "♥" : "👍"}
-                                </button>
-                                <span className={styles.nfCardMiniCircle} style={{ marginLeft: "auto" }}>⌄</span>
-                              </div>
-                              <div className={styles.cinemaCardTitle}>{item.title}</div>
-                              <div className={styles.nfCardMetaLine}>
-                                <span className={styles.nfMatchText}>94% Match</span>
-                                <span className={styles.nfMaturityBox}>{item.type === "tv" ? "TV-MA" : "U/A 16+"}</span>
-                                <span className={styles.nfHdPill}>HD</span>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                      <button type="button" className={`${styles.nfRailArrow} ${styles.nfRailArrowRight}`} onClick={() => scrollRail("continue", 1)}>›</button>
-                    </div>
-                  </div>
-                )}
-
-                {/* 2. Trending Movies / Web Series Now */}
-                {[
-                  {
-                    key: "trending",
-                    title: filterType === "tv" ? "Trending Web Series Now" : "Trending Movies Now",
-                    list: items,
-                  },
-                  {
-                    key: "recommended",
-                    title: filterType === "tv" ? "Binge-Worthy Shows" : "Recommended For You",
-                    list: recommendedItems.length > 0 ? recommendedItems : items.slice().reverse(),
-                  },
-                ].map((row) => (
-                  <div key={row.key} className={styles.cinemaRow}>
-                    <div className={styles.nfRowTopBar}>
-                      <h4 className={styles.cinemaRowTitle} onClick={() => setViewMode("grid")} style={{ cursor: "pointer" }}>
-                        {row.title} <span className={styles.nfExploreAll}>Explore All ›</span>
-                      </h4>
-                      <div className={styles.nfPaginationDashes}>
-                        {[0, 1, 2, 3].map((d) => (
-                          <span
-                            key={d}
-                            className={`${styles.nfDash} ${(rowPages[row.key] || 0) === d ? styles.nfDashActive : ""}`}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                    <div className={styles.nfRailShell}>
-                      <button type="button" className={`${styles.nfRailArrow} ${styles.nfRailArrowLeft}`} onClick={() => scrollRail(row.key, -1)}>‹</button>
-                      <div ref={(el) => { railRefs.current[row.key] = el; }} className={styles.cinemaScroller}>
-                        {row.list.map((item) => (
-                          <div
-                            key={`${row.key}-${item.type}-${item.id}`}
-                            className={styles.cinemaPosterCard}
-                            onClick={() => selectMediaItem(item)}
-                            role="button"
-                            tabIndex={0}
-                          >
-                            {item.poster ? (
-                              <img src={item.poster} alt={item.title} className={styles.mediaPoster} loading="lazy" />
-                            ) : (
-                              <div className={styles.mediaPoster} style={{ background: "#191C24" }} />
-                            )}
-                            <div className={styles.cinemaCardOverlay}>
-                              <div className={styles.nfCardIconRow}>
-                                <span className={styles.nfCardPlayCircle}>▶</span>
-                                <button type="button" className={styles.nfCardMiniCircle} onClick={(e) => { e.stopPropagation(); toggleMyList(item); }}>
-                                  {myListIds.includes(`${item.type}-${item.id}`) ? "✓" : "+"}
-                                </button>
-                                <button type="button" className={styles.nfCardMiniCircle} onClick={(e) => { e.stopPropagation(); toggleLiked(item); }}>
-                                  {likedIds.includes(`${item.type}-${item.id}`) ? "♥" : "👍"}
-                                </button>
-                                <span className={styles.nfCardMiniCircle} style={{ marginLeft: "auto" }}>⌄</span>
-                              </div>
-                              <div className={styles.cinemaCardTitle}>{item.title}</div>
-                              <div className={styles.nfCardMetaLine}>
-                                <span className={styles.nfMatchText}>
-                                  {Math.min(99, Math.max(76, Math.round((item.rating || 7.2) * 10)))}% Match
-                                </span>
-                                <span className={styles.nfMaturityBox}>{item.type === "tv" ? "TV-MA" : "U/A 16+"}</span>
-                                <span>{item.type === "tv" ? "Series" : item.year || "2h"}</span>
-                                <span className={styles.nfHdPill}>HD</span>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                      <button type="button" className={`${styles.nfRailArrow} ${styles.nfRailArrowRight}`} onClick={() => scrollRail(row.key, 1)}>›</button>
-                    </div>
-                  </div>
-                ))}
-
-                {/* 3. Top 10 Today */}
-                <div className={styles.cinemaRow}>
-                  <div className={styles.nfRowTopBar}>
-                    <h4 className={styles.cinemaRowTitle}>
-                      {filterType === "tv" ? "Top 10 Web Series Today" : "Top 10 Movies Today"}
-                    </h4>
-                  </div>
-                  <div className={styles.nfRailShell}>
-                    <button type="button" className={`${styles.nfRailArrow} ${styles.nfRailArrowLeft}`} onClick={() => scrollRail("top10", -1)}>‹</button>
-                    <div ref={(el) => { railRefs.current["top10"] = el; }} className={styles.cinemaScroller}>
-                      {items.slice(0, 10).map((item, idx) => (
-                        <div key={`top10-${item.type}-${item.id}`} className={styles.cinemaTop10Item}>
-                          <span className={styles.cinemaTop10Rank}>{idx + 1}</span>
-                          <div
-                            className={styles.cinemaPosterCard}
-                            onClick={() => selectMediaItem(item)}
-                            role="button"
-                            tabIndex={0}
-                          >
-                            {item.poster ? (
-                              <img src={item.poster} alt={item.title} className={styles.mediaPoster} loading="lazy" />
-                            ) : (
-                              <div className={styles.mediaPoster} style={{ background: "#191C24" }} />
-                            )}
-                            <div className={styles.cinemaCardOverlay}>
-                              <div className={styles.nfCardIconRow}>
-                                <span className={styles.nfCardPlayCircle}>▶</span>
-                                <button type="button" className={styles.nfCardMiniCircle} onClick={(e) => { e.stopPropagation(); toggleMyList(item); }}>
-                                  {myListIds.includes(`${item.type}-${item.id}`) ? "✓" : "+"}
-                                </button>
-                                <span className={styles.nfCardMiniCircle} style={{ marginLeft: "auto" }}>⌄</span>
-                              </div>
-                              <div className={styles.cinemaCardTitle}>{item.title}</div>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                    <button type="button" className={`${styles.nfRailArrow} ${styles.nfRailArrowRight}`} onClick={() => scrollRail("top10", 1)}>›</button>
-                  </div>
-                </div>
-
-                {/* 4. Genre Rails (Movies vs Web Series) */}
-                {(filterType === "tv" ? TV_GENRES : MOVIE_GENRES).slice(0, 5).map((g) => {
-                  const list = genreRails[g.id]?.length ? genreRails[g.id] : items;
-                  const railKey = `genre-${g.id}`;
-                  return (
-                    <div key={railKey} className={styles.cinemaRow}>
-                      <div className={styles.nfRowTopBar}>
-                        <h4
-                          className={styles.cinemaRowTitle}
-                          style={{ cursor: "pointer" }}
-                          onClick={() => {
-                            setActiveGenre(g);
-                            setViewMode("grid");
-                          }}
-                        >
-                          {g.label} <span className={styles.nfExploreAll}>Explore All ›</span>
-                        </h4>
-                        <div className={styles.nfPaginationDashes}>
-                          {[0, 1, 2, 3].map((d) => (
-                            <span
-                              key={d}
-                              className={`${styles.nfDash} ${(rowPages[railKey] || 0) === d ? styles.nfDashActive : ""}`}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                      <div className={styles.nfRailShell}>
-                        <button type="button" className={`${styles.nfRailArrow} ${styles.nfRailArrowLeft}`} onClick={() => scrollRail(railKey, -1)}>‹</button>
-                        <div ref={(el) => { railRefs.current[railKey] = el; }} className={styles.cinemaScroller}>
-                          {list.map((item) => (
-                            <div
-                              key={`${railKey}-${item.type}-${item.id}`}
-                              className={styles.cinemaPosterCard}
-                              onClick={() => selectMediaItem(item)}
-                              role="button"
-                              tabIndex={0}
-                            >
-                              {item.poster ? (
-                                <img src={item.poster} alt={item.title} className={styles.mediaPoster} loading="lazy" />
-                              ) : (
-                                <div className={styles.mediaPoster} style={{ background: "#191C24" }} />
-                              )}
-                              <div className={styles.cinemaCardOverlay}>
-                                <div className={styles.nfCardIconRow}>
-                                  <span className={styles.nfCardPlayCircle}>▶</span>
-                                  <button type="button" className={styles.nfCardMiniCircle} onClick={(e) => { e.stopPropagation(); toggleMyList(item); }}>
-                                    {myListIds.includes(`${item.type}-${item.id}`) ? "✓" : "+"}
-                                  </button>
-                                  <span className={styles.nfCardMiniCircle} style={{ marginLeft: "auto" }}>⌄</span>
-                                </div>
-                                <div className={styles.cinemaCardTitle}>{item.title}</div>
-                                <div className={styles.nfCardMetaLine}>
-                                  <span className={styles.nfMaturityBox}>{item.type === "tv" ? "TV-MA" : "U/A 16+"}</span>
-                                  <span>{g.label}</span>
-                                </div>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                        <button type="button" className={`${styles.nfRailArrow} ${styles.nfRailArrowRight}`} onClick={() => scrollRail(railKey, 1)}>›</button>
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {/* 5. Recently Added */}
-                <div className={styles.cinemaRow}>
-                  <div className={styles.nfRowTopBar}>
-                    <h4 className={styles.cinemaRowTitle}>
-                      {filterType === "tv" ? "New Episodes & Recently Added" : "Recently Added Movies"}
-                    </h4>
-                  </div>
-                  <div className={styles.nfRailShell}>
-                    <button type="button" className={`${styles.nfRailArrow} ${styles.nfRailArrowLeft}`} onClick={() => scrollRail("recent", -1)}>‹</button>
-                    <div ref={(el) => { railRefs.current["recent"] = el; }} className={styles.cinemaScroller}>
-                      {(recentItems.length > 0 ? recentItems : items).map((item) => (
-                        <div
-                          key={`recent-${item.type}-${item.id}`}
-                          className={styles.cinemaPosterCard}
-                          onClick={() => selectMediaItem(item)}
-                          role="button"
-                          tabIndex={0}
-                        >
-                          {item.poster ? (
-                            <img src={item.poster} alt={item.title} className={styles.mediaPoster} loading="lazy" />
-                          ) : (
-                            <div className={styles.mediaPoster} style={{ background: "#191C24" }} />
-                          )}
-                          <div className={styles.cinemaCardOverlay}>
-                            <div className={styles.nfCardIconRow}>
-                              <span className={styles.nfCardPlayCircle}>▶</span>
-                              <button type="button" className={styles.nfCardMiniCircle} onClick={(e) => { e.stopPropagation(); toggleMyList(item); }}>
-                                {myListIds.includes(`${item.type}-${item.id}`) ? "✓" : "+"}
-                              </button>
-                              <span className={styles.nfCardMiniCircle} style={{ marginLeft: "auto" }}>⌄</span>
-                            </div>
-                            <div className={styles.cinemaCardTitle}>{item.title}</div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                    <button type="button" className={`${styles.nfRailArrow} ${styles.nfRailArrowRight}`} onClick={() => scrollRail("recent", 1)}>›</button>
-                  </div>
-                </div>
-              </div>
-            </div>
           ) : (
-            /* Search Results / Grid View Poster Grid (with Sort) */
+            /* Search Results / Trending Poster Grid */
             <div className={styles.gridContainer}>
-              {(() => {
-                const base = activeGenre && !searchQuery.trim()
-                  ? (genreItems.length > 0 ? genreItems : items)
-                  : items;
-                const sorted = [...base];
-                if (gridSort === "year") {
-                  sorted.sort((a, b) => Number(b.year || 0) - Number(a.year || 0));
-                } else if (gridSort === "az") {
-                  sorted.sort((a, b) => a.title.localeCompare(b.title));
-                }
-                if (loadingGenre) {
-                  return Array.from({ length: 10 }).map((_, i) => (
-                    <div key={i} className={styles.cinemaSkeletonCard} style={{ width: "100%" }} />
-                  ));
-                }
-                return sorted.map((item) => (
+              {items.map((item) => (
                 <div
                   key={`${item.type}-${item.id}`}
                   className={styles.mediaCard}
@@ -2093,8 +1426,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                     <span className={styles.cardYear}>{item.year || "Release"}</span>
                   </div>
                 </div>
-              ));
-              })()}
+              ))}
             </div>
           )}
           {roulettePool.length > 0 && (
@@ -2102,8 +1434,8 @@ export const MovieModal: React.FC<MovieModalProps> = ({
               style={{
                 marginTop: 12,
                 padding: "10px 12px",
-                background: "#111318",
-                border: "1px solid #292D36",
+                background: "#121217",
+                border: "1px solid #202026",
                 borderRadius: 10,
                 display: "flex",
                 flexDirection: "column",
@@ -2123,7 +1455,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                         onClose();
                       }}
                       style={{
-                        background: "#242832",
+                        background: "#27272a",
                         color: "#FAFAFA",
                         border: "none",
                         borderRadius: 6,
@@ -2141,7 +1473,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                       type="button"
                       onClick={onClearRoulette}
                       style={{
-                        background: "#292D36",
+                        background: "#202026",
                         color: "#A1A1AA",
                         border: "none",
                         borderRadius: 6,
@@ -2160,8 +1492,8 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                   <span
                     key={entry.id}
                     style={{
-                      background: "#08090D",
-                      border: "1px solid #292D36",
+                      background: "#09090B",
+                      border: "1px solid #202026",
                       color: "#FAFAFA",
                       borderRadius: 999,
                       padding: "3px 10px",

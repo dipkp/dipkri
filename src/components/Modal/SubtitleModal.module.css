@@ -3,17 +3,17 @@
 .subtitleModalRoot :global(.mantine-Modal-content) {
   overflow: hidden !important;
   border-radius: 12px !important;
-  background: #111318 !important;
+  background: #121217 !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  border: 1px solid #292D36 !important;
+  border: 1px solid #202026 !important;
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.7) !important;
 }
 
 .subtitleModalRoot :global(.mantine-Modal-header) {
-  background: #111318 !important;
+  background: #121217 !important;
   padding: 12px 16px 8px 16px !important;
-  border-bottom: 1px solid #292D36 !important;
+  border-bottom: 1px solid #202026 !important;
 }
 
 .subtitleModalRoot :global(.mantine-Modal-title) {
@@ -52,8 +52,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  background: #08090D;
-  border: 1px solid #292D36;
+  background: #09090B;
+  border: 1px solid #202026;
   border-radius: 8px;
   padding: 6px 10px;
   flex-shrink: 0;
@@ -214,9 +214,9 @@
 
 .filterChipActive {
   background: rgba(255, 255, 255, 0.14) !important;
-  border-color: #292D36 !important;
+  border-color: #3f3f46 !important;
   color: #ffffff !important;
-  box-shadow: none;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.14) !important;
 }
 
 .chipCount {
@@ -296,7 +296,7 @@
   align-items: center;
   gap: 5px;
   font-size: 10px;
-  color: #A1A5AE;
+  color: #94a3b8;
 }
 
 .langBadge {
@@ -314,7 +314,7 @@
 
 .formatBadge {
   background: rgba(255, 255, 255, 0.06);
-  color: #A1A5AE;
+  color: #94a3b8;
   border: 1px solid rgba(255, 255, 255, 0.1);
   padding: 1px 4px;
   border-radius: 3px;

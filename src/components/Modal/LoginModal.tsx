@@ -340,7 +340,7 @@ export class LoginModal extends React.Component<{
                 fullWidth
                 size="md"
                 style={{
-                  background: "#242832",
+                  background: "#27272a",
                   borderRadius: "12px",
                   fontWeight: 600,
                   marginTop: "4px",
@@ -407,7 +407,7 @@ export class LoginModal extends React.Component<{
                 fullWidth
                 size="md"
                 style={{
-                  background: "#242832",
+                  background: "#27272a",
                   borderRadius: "12px",
                   fontWeight: 600,
                   marginTop: "4px",
@@ -445,7 +445,7 @@ export class LoginModal extends React.Component<{
                 fullWidth
                 size="md"
                 style={{
-                  background: "#242832",
+                  background: "#27272a",
                   borderRadius: "12px",
                   fontWeight: 600,
                   marginTop: "4px",

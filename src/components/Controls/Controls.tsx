@@ -1122,8 +1122,8 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
             right: gestureHud.type === "volume" ? 22 : undefined,
             transform: "translateY(-50%)",
             zIndex: 58,
-            background: "#111318",
-            border: "1px solid #292D36",
+            background: "#121217",
+            border: "1px solid #202026",
             borderRadius: 9999,
             padding: "10px 8px",
             display: "flex",
@@ -1141,7 +1141,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
               width: 4,
               height: 84,
               borderRadius: 9999,
-              background: "#292D36",
+              background: "#202026",
               position: "relative",
               overflow: "hidden",
             }}
@@ -1153,7 +1153,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
                 left: 0,
                 right: 0,
                 height: `${Math.round(gestureHud.value * 100)}%`,
-                background: "#242832",
+                background: "#27272a",
                 borderRadius: 9999,
               }}
             />
@@ -1175,8 +1175,8 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
             bottom: 78,
             right: "max(16px, env(safe-area-inset-right, 0px))",
             zIndex: 62,
-            background: "#111318",
-            border: "1px solid #292D36",
+            background: "#121217",
+            border: "1px solid #202026",
             borderRadius: 12,
             padding: "12px 14px",
             maxWidth: 260,
@@ -1208,7 +1208,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
               onClick={() => props.roomPlaylistPlay(0)}
               style={{
                 flex: 1,
-                background: "#242832",
+                background: "#27272a",
                 color: "#FAFAFA",
                 border: "none",
                 borderRadius: 6,
@@ -1225,9 +1225,9 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
               type="button"
               onClick={() => setUpNextDismissedUrl(nextPlaylistItem.url)}
               style={{
-                background: "#08090D",
+                background: "#09090B",
                 color: "#A1A1AA",
-                border: "1px solid #292D36",
+                border: "1px solid #202026",
                 borderRadius: 6,
                 padding: "6px 10px",
                 fontSize: 12,
@@ -1794,7 +1794,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
                       width: 3,
                       height: 10,
                       borderRadius: 2,
-                      background: "#242832",
+                      background: "#27272a",
                       zIndex: 3,
                       cursor: disabled ? "default" : "pointer",
                       transform: "translateX(-50%)",
@@ -1995,8 +1995,8 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
                       position: "absolute",
                       bottom: "120%",
                       right: 0,
-                      background: "#111318",
-                      border: "1px solid #292D36",
+                      background: "#121217",
+                      border: "1px solid #202026",
                       borderRadius: 10,
                       padding: 6,
                       display: "flex",
@@ -2013,7 +2013,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
                         props.onStartIntermission?.(120);
                       }}
                       style={{
-                        background: "#292D36",
+                        background: "#202026",
                         color: "#FAFAFA",
                         border: "none",
                         borderRadius: 6,
@@ -2033,7 +2033,7 @@ const shouldShowChatOverlay = Boolean(props.chat) && !isChatDrawerOpen && (
                         props.onStartIntermission?.(300);
                       }}
                       style={{
-                        background: "#292D36",
+                        background: "#202026",
                         color: "#FAFAFA",
                         border: "none",
                         borderRadius: 6,

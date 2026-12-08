@@ -12,8 +12,8 @@
   min-height: calc(46px + env(safe-area-inset-top, 0px));
   max-height: calc(46px + env(safe-area-inset-top, 0px));
   padding: env(safe-area-inset-top, 0px) max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
-  background: #08090D;
-  border-bottom: 1px solid #292D36;
+  background: #09090B;
+  border-bottom: 1px solid #202026;
   width: 100%;
   box-sizing: border-box;
 }
@@ -67,7 +67,7 @@
   font-size: 19px;
   font-weight: 800;
   letter-spacing: -0.6px;
-  background: linear-gradient(135deg, #ffffff 0%, #cbd5e1 50%, #A1A5AE 100%);
+  background: linear-gradient(135deg, #ffffff 0%, #cbd5e1 50%, #94a3b8 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   user-select: none;
@@ -77,8 +77,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: #111318;
-  border: 1px solid #292D36;
+  background: #121217;
+  border: 1px solid #202026;
   border-radius: 6px;
   padding: 3px 8px;
   color: #a1a1aa;
@@ -123,8 +123,8 @@
 .modeSwitchGroup {
   display: inline-flex;
   align-items: center;
-  background: #111318;
-  border: 1px solid #242832;
+  background: #121217;
+  border: 1px solid #27272A;
   border-radius: 9999px;
   padding: 2px;
   gap: 2px;
@@ -154,7 +154,7 @@
 }
 
 .modeSwitchBtnActive {
-  background: #242832;
+  background: #27272A;
   color: #FAFAFA;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
@@ -171,7 +171,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #242832;
+  background: #27272a;
   flex-shrink: 0;
 }
 
@@ -188,8 +188,8 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background: #111318;
-  border: 1px solid #292D36;
+  background: #121217;
+  border: 1px solid #202026;
   border-radius: 6px;
   padding: 3px 9px;
   font-family: 'Plus Jakarta Sans', sans-serif;
@@ -253,7 +253,7 @@
   gap: 5px;
   padding: 5px 11px;
   border-radius: 6px;
-  background: #242832;
+  background: #27272a;
   border: none;
   color: #ffffff;
   font-family: 'Plus Jakarta Sans', sans-serif;
@@ -279,7 +279,7 @@
   gap: 5px;
   padding: 5px 12px;
   border-radius: 6px;
-  background: #242832;
+  background: #27272a;
   border: none;
   color: #ffffff;
   font-family: 'Plus Jakarta Sans', sans-serif;
@@ -302,8 +302,8 @@
   gap: 5px;
   padding: 5px 11px;
   border-radius: 6px;
-  background: #111318;
-  border: 1px solid #292D36;
+  background: #121217;
+  border: 1px solid #202026;
   color: #a1a1aa;
   font-family: 'Plus Jakarta Sans', sans-serif;
   font-size: 12px;
@@ -371,7 +371,7 @@
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  border: 1.5px solid #292D36;
+  border: 1.5px solid #202026;
   cursor: pointer;
   box-shadow: none;
   transition: border-color 0.2s ease, transform 0.2s ease;
@@ -383,7 +383,7 @@
 
 .userAvatarRing:hover {
   transform: scale(1.05);
-  border-color: #292D36;
+  border-color: #3f3f46;
   box-shadow: none;
 }
 

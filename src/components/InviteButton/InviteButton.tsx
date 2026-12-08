@@ -31,7 +31,7 @@ export const InviteButton: React.FC<InviteButtonProps> = ({
           leftSection={<WPIconInvite size={18} />}
           style={{
             background:
-              "#242832, rgba(6, 182, 212, 0.9))",
+              "#27272a, rgba(6, 182, 212, 0.9))",
             color: "#ffffff",
             borderRadius: "12px",
             border: "1px solid rgba(255, 255, 255, 0.2)",
@@ -49,7 +49,7 @@ export const InviteButton: React.FC<InviteButtonProps> = ({
           className={className}
           style={{
             background:
-              "#242832, rgba(6, 182, 212, 0.85))",
+              "#27272a, rgba(6, 182, 212, 0.85))",
             color: "#ffffff",
             borderRadius: "10px",
             border: "1px solid rgba(255, 255, 255, 0.2)",

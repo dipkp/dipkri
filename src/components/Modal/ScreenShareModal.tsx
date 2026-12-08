@@ -38,7 +38,7 @@ export const ScreenShareModal = ({
     >
       <div className={styles.modalWrapper}>
         <div style={{ textAlign: "center", padding: "12px 6px" }}>
-          <p style={{ color: "#A1A5AE", fontSize: "14px", lineHeight: "1.6", margin: "0 0 20px 0" }}>
+          <p style={{ color: "#94a3b8", fontSize: "14px", lineHeight: "1.6", margin: "0 0 20px 0" }}>
             Share your entire screen, application window, or browser tab with full audio synchronization for everyone in the room.
           </p>
           <Button

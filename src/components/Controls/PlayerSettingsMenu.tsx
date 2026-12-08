@@ -869,7 +869,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
 
                   </span>
 
-                  <span style={{ fontSize: 11, color: "var(--text-muted, #A1A5AE)", marginTop: 1 }}>
+                  <span style={{ fontSize: 11, color: "var(--text-muted, #94a3b8)", marginTop: 1 }}>
 
                     {s.tag}
 
@@ -2577,7 +2577,7 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
 
           ) : (
 
-            <div style={{ padding: "24px 16px", color: "#A1A5AE", textAlign: "center", fontSize: "14px" }}>
+            <div style={{ padding: "24px 16px", color: "#94a3b8", textAlign: "center", fontSize: "14px" }}>
 
               Default Audio (Stream 1)
 
@@ -2950,9 +2950,9 @@ export const PlayerSettingsMenu: React.FC<PlayerSettingsMenuProps> = ({
                 borderRadius: "999px",
                 fontSize: "11px",
                 fontWeight: 600,
-                background: smartDucking ? "#d4d4d8" : "#292D36",
+                background: smartDucking ? "#d4d4d8" : "#202026",
                 color: smartDucking ? "#FAFAFA" : "#A1A1AA",
-                border: "1px solid #292D36",
+                border: "1px solid #202026",
               }}
             >
               {smartDucking ? "ON" : "OFF"}

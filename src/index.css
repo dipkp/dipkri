@@ -3,43 +3,32 @@
    ========================================================================== */
 
 :root {
-  /* Surface & Background Tokens (85% Matte Dark Surfaces) */
-  --bg-primary: #08090D;
-  --bg-secondary: #111318;
-  --bg-surface: #111318;
-  --bg-card: #191C24;
-  --bg-elevated: #191C24;
-  --bg-hover: #242832;
-  --bg-glass: rgba(17, 19, 24, 0.88);
-  --bg-glass-hover: #242832;
-  --bg-glass-active: #242832;
+  /* Surface & Background Tokens - Matte Obsidian (#09090B) */
+  --bg-primary: #09090B;
+  --bg-secondary: #0e0e12;
+  --bg-surface: #121217;
+  --bg-card: rgba(18, 18, 23, 0.7);
+  --bg-glass: rgba(18, 18, 23, 0.85);
+  --bg-glass-hover: rgba(26, 26, 34, 0.85);
+  --bg-glass-active: rgba(32, 32, 42, 0.9);
 
-  /* Border Tokens */
-  --border-subtle: #292D36;
-  --border-glass: #292D36;
-  --border-glass-hover: #3B404D;
-  --border-glass-active: #1D4ED8;
+  /* Border Tokens - Flat dark charcoals */
+  --border-subtle: #202026;
+  --border-glass: #202026;
+  --border-glass-hover: #2e2e38;
+  --border-glass-active: #52525b;
 
-  /* Accent & Brand Colors (10% Dark Bluish — Strictly No Glow) */
-  --accent-primary: #1D4ED8;
-  --accent-hover: #2563EB;
-  --accent-secondary: #3B82F6;
-  --accent-gradient: #1D4ED8;
+  /* Accent & Brand Colors - Minimalist Monochrome */
+  --accent-primary: #27272a;
+  --accent-secondary: #a1a1aa;
+  --accent-gradient: #27272a;
 
-  /* Supporting Semantic Colors */
-  --color-success: #22C55E;
-  --color-warning: #F59E0B;
-  --color-error: #EF4444;
-  --color-gold: #D6B56D;
-  --color-info: #3B82F6;
-
-  /* Typography Fonts & Colors (5% White & Grey) */
-  --font-display: 'Bebas Neue', 'Inter', sans-serif;
+  /* Typography Fonts & Colors */
+  --font-display: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-soft: 'DM Sans', 'Inter', sans-serif;
-  --text-primary: #F5F5F5;
-  --text-secondary: #A1A5AE;
-  --text-muted: #686E79;
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
 
   /* Corner Radii */
   --radius-sm: 4px;
@@ -48,10 +37,10 @@
   --radius-xl: 16px;
   --radius-full: 9999px;
 
-  /* Strict No-Glow Rule */
+  /* Shadows - Minimalist, no vibrant text-shadows, dropshadows, or glowing outlines */
   --shadow-glow: none;
   --shadow-glow-cyan: none;
-  --shadow-glass: none;
+  --shadow-glass: 0 4px 20px rgba(0, 0, 0, 0.5);
 
   /* Transitions */
   --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
@@ -210,7 +199,7 @@ a:hover {
 /* Firefox */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #242832 transparent;
+  scrollbar-color: #27272a transparent;
 }
 
 /* WebKit (Chrome, Safari, Edge) */
@@ -224,13 +213,13 @@ a:hover {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #242832;
+  background: #27272a;
   border-radius: 9999px;
   transition: background var(--transition-fast);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #292D36;
+  background: #3f3f46;
 }
 
 /* ==========================================================================
@@ -378,9 +367,9 @@ a:hover {
 .mantine-Textarea-input:focus-within,
 .mantine-Input-input:focus-within,
 .mantine-PasswordInput-input:focus-within {
-  border-color: #1D4ED8 !important;
-  box-shadow: none !important;
-  background-color: #191C24 !important;
+  border-color: #52525b !important;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14) !important;
+  background-color: #121217 !important;
 }
 
 /* Media Search / Link ComboBox: Desktop & Mobile Responsive Styling */
@@ -411,8 +400,8 @@ a:hover {
   height: 28px;
   padding: 0 9px;
   border-radius: 7px;
-  border: 1px solid #292D36;
-  background: #111318;
+  border: 1px solid #202026;
+  background: #121217;
   color: #f4f4f5;
   font-size: 11.5px;
   font-weight: 700;
@@ -428,9 +417,9 @@ a:hover {
   height: 28px;
   padding: 0 10px;
   border-radius: 7px;
-  border: 1px solid #1D4ED8;
-  background: #1D4ED8;
-  color: #F5F5F5;
+  border: 1px solid #3f3f46;
+  background: #27272a;
+  color: #ffffff;
   font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
@@ -518,16 +507,16 @@ a:hover {
   }
 
   .dipkri-combobox-mobile-btn-queue {
-    background: #111318;
+    background: #121217;
     color: #f4f4f5;
-    border: 1px solid #292D36;
+    border: 1px solid #202026;
     box-shadow: none;
   }
 
   .dipkri-combobox-mobile-btn-play {
-    background: #1D4ED8;
-    color: #F5F5F5;
-    border: 1px solid #1D4ED8;
+    background: #27272a;
+    color: #ffffff;
+    border: 1px solid #3f3f46;
     box-shadow: none;
   }
 }

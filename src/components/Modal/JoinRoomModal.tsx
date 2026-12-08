@@ -50,7 +50,7 @@ export const JoinRoomModal = ({
       title="Join Room with Code"
     >
       <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-        <p style={{ color: "#A1A5AE", fontSize: "14px", margin: 0 }}>
+        <p style={{ color: "#94a3b8", fontSize: "14px", margin: 0 }}>
           Enter the 6-digit room code or link shared by a friend to join their watch party.
         </p>
         <TextInput
