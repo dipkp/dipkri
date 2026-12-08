@@ -398,7 +398,7 @@ export const Home = () => {
           <header className={styles.studioHeaderCard}>
             <a href="/" className={styles.studioBrandLink} title="dipkri">
               <img
-                src="/app-logo.png"
+                src="/app-logo.svg?v=dipkri4"
                 alt="dipkri"
                 className={styles.studioBrandMark}
               />

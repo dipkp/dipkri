@@ -305,7 +305,7 @@ export const TopBar = (props: {
           title="dipkri — Back to Home"
         >
           <img
-            src="/app-logo.png"
+            src="/app-logo.svg?v=dipkri4"
             alt="dipkri"
             className={styles.topbarAppLogo}
           />

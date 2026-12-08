@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="moonGrad" x1="120" y1="112" x2="340" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE" />
+      <stop offset="48%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#1D4ED8" />
+    </linearGradient>
+
+    <linearGradient id="ribbonBack" x1="92" y1="200" x2="420" y2="328" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E3A8A" />
+      <stop offset="100%" stop-color="#2563EB" />
+    </linearGradient>
+
+    <linearGradient id="ribbonFront" x1="92" y1="320" x2="420" y2="208" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB" />
+      <stop offset="55%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#BAE6FD" />
+    </linearGradient>
+  </defs>
+
+  
+  <rect x="8" y="8" width="496" height="496" rx="112" fill="#08090D" stroke="#1E293B" stroke-width="2" />
+
+  
+  <path d="M 420 264 C 420 336 320 320 256 264 C 192 208 92 192 92 264" stroke="url(#ribbonBack)" stroke-width="24" stroke-linecap="round" />
+
+  
+  <path d="M 354 154.5 A 144 144 0 1 0 354 357.5 A 118 118 0 1 1 354 154.5 Z" fill="#08090D" stroke="#08090D" stroke-width="14" stroke-linejoin="round" />
+  <path d="M 354 154.5 A 144 144 0 1 0 354 357.5 A 118 118 0 1 1 354 154.5 Z" fill="url(#moonGrad)" />
+
+  
+  <path d="M 92 264 C 92 336 192 320 256 264 C 320 208 420 192 420 264" stroke="#08090D" stroke-width="38" stroke-linecap="round" />
+  <path d="M 92 264 C 82 336 192 320 256 264 C 320 208 420 192 420 264" stroke="url(#ribbonFront)" stroke-width="24" stroke-linecap="round" />
+
+  
+  <path d="M 354 240 Q 354 264 378 264 Q 354 264 354 288 Q 354 264 330 264 Q 354 264 354 240 Z" fill="#E0F2FE" />
+</svg>
