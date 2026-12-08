@@ -112,6 +112,10 @@ export const MovieModal: React.FC<MovieModalProps> = ({
   const [filterType, setFilterType] = useState<"trending" | "movie" | "tv">("trending");
   const [items, setItems] = useState<MovieSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(true);
+  const pageRef = useRef(1);
+  const loadingMoreRef = useRef(false);
 
   // Detail View State
   const [selectedMedia, setSelectedMedia] = useState<MovieDetails | null>(null);
@@ -323,13 +327,17 @@ export const MovieModal: React.FC<MovieModalProps> = ({
   const fetchTrending = async (type: "trending" | "movie" | "tv" = "trending") => {
     setLoading(true);
     setListError("");
+    pageRef.current = 1;
+    setHasMore(true);
     const scope: "all" | "movie" | "tv" = type === "trending" ? "all" : type;
 
     try {
-      const res = await fetch(`${serverPath}/api/movies/trending?type=${scope}`);
+      const res = await fetch(`${serverPath}/api/movies/trending?type=${scope}&page=1`);
       if (res.ok) {
         const data = await res.json();
-        setItems(data.results || []);
+        const nextItems = data.results || [];
+        setItems(nextItems);
+        setHasMore(nextItems.length > 0);
         setLoading(false);
         return;
       }
@@ -341,17 +349,86 @@ export const MovieModal: React.FC<MovieModalProps> = ({
     try {
       if (!tmdbFallbackAvailable) {
         setItems([]);
+        setHasMore(false);
         setListError("Couldn't load movies right now. Check your connection and retry.");
         return;
       }
-      const data = await tmdbTrending(scope);
-      setItems(data.results || []);
+      const data = await tmdbTrending(scope, 1);
+      const nextItems = data.results || [];
+      setItems(nextItems);
+      setHasMore(nextItems.length > 0 && (data.totalPages ? 1 < data.totalPages : true));
     } catch (e) {
       console.error("Failed to load trending:", e);
       setItems([]);
+      setHasMore(false);
       setListError("Couldn't load movies right now. Check your connection and retry.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadNextPage = async () => {
+    if (loading || loadingMoreRef.current || !hasMore || selectedMedia || detailsError) return;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    const nextPage = pageRef.current + 1;
+    const scope: "all" | "movie" | "tv" = filterType === "trending" ? "all" : filterType;
+    const q = searchQuery.trim();
+
+    try {
+      let incoming: MovieSearchResult[] = [];
+      let canContinue = true;
+
+      if (q) {
+        if (tmdbFallbackAvailable) {
+          const data = await tmdbSearch(q, scope, nextPage);
+          incoming = data.results || [];
+          canContinue = incoming.length > 0 && (!data.totalPages || nextPage < data.totalPages);
+        } else {
+          const res = await fetch(
+            `${serverPath}/api/movies/search?q=${encodeURIComponent(q)}&type=${scope}&page=${nextPage}`,
+          );
+          if (res.ok) {
+            const data = await res.json();
+            incoming = data.results || [];
+            canContinue = incoming.length > 0;
+          } else {
+            canContinue = false;
+          }
+        }
+      } else {
+        if (tmdbFallbackAvailable) {
+          const data = await tmdbTrending(scope, nextPage);
+          incoming = data.results || [];
+          canContinue = incoming.length > 0 && (!data.totalPages || nextPage < data.totalPages);
+        } else {
+          const res = await fetch(
+            `${serverPath}/api/movies/trending?type=${scope}&page=${nextPage}`,
+          );
+          if (res.ok) {
+            const data = await res.json();
+            incoming = data.results || [];
+            canContinue = incoming.length > 0;
+          } else {
+            canContinue = false;
+          }
+        }
+      }
+
+      if (incoming.length > 0) {
+        pageRef.current = nextPage;
+        setItems((prev) => {
+          const seen = new Set(prev.map((p) => `${p.type}-${p.id}`));
+          const uniqueNew = incoming.filter((p) => !seen.has(`${p.type}-${p.id}`));
+          return uniqueNew.length > 0 ? [...prev, ...uniqueNew] : prev;
+        });
+      }
+      setHasMore(canContinue);
+    } catch {
+      setHasMore(false);
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
     }
   };
 
@@ -379,6 +456,8 @@ export const MovieModal: React.FC<MovieModalProps> = ({
   const executeSearch = async (query: string, type: "all" | "movie" | "tv") => {
     setLoading(true);
     setListError("");
+    pageRef.current = 1;
+    setHasMore(true);
     try {
       const variants = buildSearchVariants(query);
       let anyRequestSucceeded = false;
@@ -914,7 +993,16 @@ export const MovieModal: React.FC<MovieModalProps> = ({
         )}
 
         {/* Body */}
-        <div ref={modalBodyRef} className={styles.modalBody}>
+        <div
+          ref={modalBodyRef}
+          className={styles.modalBody}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            if (el.scrollHeight - el.scrollTop - el.clientHeight < 320) {
+              void loadNextPage();
+            }
+          }}
+        >
           {(listError || streamNotice) && (
             <div
               role="alert"
@@ -1384,6 +1472,7 @@ export const MovieModal: React.FC<MovieModalProps> = ({
               <h3>No titles found</h3>
             </div>
           ) : (
+            <>
             /* Search Results / Trending Poster Grid */
             <div className={styles.gridContainer}>
               {items.map((item) => (
@@ -1428,6 +1517,33 @@ export const MovieModal: React.FC<MovieModalProps> = ({
                 </div>
               ))}
             </div>
+            {loadingMore && (
+              <div className={styles.loadingSpinner} style={{ padding: "16px 0" }}>
+                <Loader size="sm" color="gray" />
+                <span>Loading more titles...</span>
+              </div>
+            )}
+            {!loadingMore && hasMore && (
+              <div style={{ display: "flex", justifyContent: "center", padding: "14px 0" }}>
+                <button
+                  type="button"
+                  onClick={() => void loadNextPage()}
+                  style={{
+                    background: "#18181b",
+                    border: "1px solid #27272a",
+                    color: "#e4e4e7",
+                    borderRadius: 8,
+                    padding: "8px 18px",
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  Load More
+                </button>
+              </div>
+            )}
+          </>
           )}
           {roulettePool.length > 0 && (
             <div

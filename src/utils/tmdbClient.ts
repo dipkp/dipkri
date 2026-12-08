@@ -106,38 +106,48 @@ export async function tmdbSeason(
 
 export async function tmdbTrending(
   scope: "all" | "movie" | "tv",
-): Promise<{ results: MovieSearchResult[] }> {
+  page: number = 1,
+): Promise<{ results: MovieSearchResult[]; totalPages?: number }> {
+  const pageStr = String(Math.max(1, page));
   if (scope === "all") {
     const [movies, shows] = await Promise.all([
-      tmdbGet("/trending/movie/week"),
-      tmdbGet("/trending/tv/week"),
+      tmdbGet("/trending/movie/week", { page: pageStr }),
+      tmdbGet("/trending/tv/week", { page: pageStr }),
     ]);
     const merged = [
       ...(movies.results || []).map((x: any) => mapResult(x, "movie")),
       ...(shows.results || []).map((x: any) => mapResult(x, "tv")),
-    ]
-      .sort(byPopularity)
-      .slice(0, 20);
-    return { results: merged };
+    ].sort(byPopularity);
+    const totalPages = Math.max(movies.total_pages || 1, shows.total_pages || 1);
+    return { results: merged, totalPages };
   }
 
-  const d = await tmdbGet(`/trending/${scope}/week`);
-  return { results: (d.results || []).map((x: any) => mapResult(x, scope)) };
+  const d = await tmdbGet(`/trending/${scope}/week`, { page: pageStr });
+  return {
+    results: (d.results || []).map((x: any) => mapResult(x, scope)),
+    totalPages: d.total_pages || 1,
+  };
 }
 
 export async function tmdbSearch(
   query: string,
   type: "all" | "movie" | "tv",
-): Promise<{ results: MovieSearchResult[] }> {
+  page: number = 1,
+): Promise<{ results: MovieSearchResult[]; totalPages?: number }> {
+  const pageStr = String(Math.max(1, page));
   if (type === "all") {
-    const d = await tmdbGet("/search/multi", { query, include_adult: "false" });
+    const d = await tmdbGet("/search/multi", { query, include_adult: "false", page: pageStr });
     return {
       results: (d.results || [])
         .filter((x: any) => x.media_type === "movie" || x.media_type === "tv")
         .map((x: any) => mapResult(x, x.media_type)),
+      totalPages: d.total_pages || 1,
     };
   }
 
-  const d = await tmdbGet(`/search/${type}`, { query, include_adult: "false" });
-  return { results: (d.results || []).map((x: any) => mapResult(x, type)) };
+  const d = await tmdbGet(`/search/${type}`, { query, include_adult: "false", page: pageStr });
+  return {
+    results: (d.results || []).map((x: any) => mapResult(x, type)),
+    totalPages: d.total_pages || 1,
+  };
 }
