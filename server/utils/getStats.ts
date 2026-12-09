@@ -1,9 +1,15 @@
-import type { AssignedVM } from "../vm/base.ts";
 import { postgres } from "./postgres.ts";
 import os from "node:os";
 import { getRedisCountDay, getRedisCountDayDistinct, redis } from "./redis.ts";
-import config from "../config.ts";
 import { apps } from "../ecosystem.config.js";
+
+interface ShardMetric {
+  uptime: number;
+  mem: number;
+  roomCount: number;
+  users: number;
+  vbWaiting: number;
+}
 
 export async function getStats() {
   const now = Date.now();
@@ -44,7 +50,6 @@ export async function getStats() {
     password: string;
     video: string;
     videoTS: number;
-    vBrowser: AssignedVM;
     creator: string;
     lock: string;
   }>(
@@ -57,13 +62,6 @@ export async function getStats() {
   );
   const currentRoomData = await Promise.all(
     (result?.rows ?? []).map(async (dbRoom) => {
-      const vBrowser = dbRoom.vBrowser;
-      if (vBrowser) {
-        currentVBrowser += 1;
-      }
-      if (vBrowser?.large) {
-        currentVBrowserLarge += 1;
-      }
       const rosterLength = Number(
         await redis?.get(`roomCounts:${dbRoom.roomId}`),
       );
@@ -89,8 +87,8 @@ export async function getStats() {
         roomTitle: dbRoom.roomTitle || undefined,
         roomDescription: dbRoom.roomDescription || undefined,
         mediaPath: dbRoom.mediaPath || undefined,
-        vBrowser,
-        vBrowserElapsed: vBrowser?.assignTime && now - vBrowser?.assignTime,
+        vBrowser: undefined,
+        vBrowserElapsed: 0,
         lock: dbRoom.lock || undefined,
         creator: dbRoom.creator || undefined,
         rosterLength,
@@ -223,20 +221,17 @@ export async function getStats() {
     ),
   );
 
-  // Fetch VM stats from vmworker
-  const resp = await fetch(
-    "http://localhost:" + config.VMWORKER_PORT + "/stats",
-  );
-  const vmManagerStats = await resp.json();
+  // Fetch VM stats from vmworker (disabled when vmWorker removed)
+  const vmManagerStats: Record<string, any> = {};
 
   return {
     ...shardMetrics,
     currentRoomSizes,
     counts: {
       currentUsers,
-      currentVideoChat,
-      currentVBrowser,
-      currentVBrowserLarge,
+      currentVideoChat: 0,
+      currentVBrowser: 0,
+      currentVBrowserLarge: 0,
       currentHttp,
       currentScreenShare,
       currentFileShare,
@@ -245,54 +240,54 @@ export async function getStats() {
       postgresUsage,
       numPermaRooms,
       numAllRooms,
-      numSubs,
-      discordBotWatch,
+      numSubs: 0,
+      discordBotWatch: 0,
       createRoomErrors,
       createRoomPreloads,
       deleteAccounts,
       chatMessages,
-      addReactions,
+      addReactions: 0,
       proxyReqs,
       urlStarts,
       streamStarts,
       playlistAdds,
       screenShareStarts,
       fileShareStarts,
-      mediasoupStarts,
+      mediasoupStarts: 0,
       subUploads,
       subDownloadsOS,
       subSearchesOS,
       youtubeSearch,
-      videoChatStarts,
+      videoChatStarts: 0,
       connectStarts,
       connectStartsDistinct,
-      hetznerApiRemaining,
-      vBrowserStarts,
-      vBrowserLaunches,
-      vBrowserFails,
-      vBrowserStagingFails,
-      vBrowserReimages,
-      vBrowserCleanups,
-      vBrowserStopManual,
-      vBrowserStopEmpty,
-      vBrowserStopTimeout,
-      vBrowserClientIDsCard,
-      vBrowserUIDsCard,
+      hetznerApiRemaining: 0,
+      vBrowserStarts: 0,
+      vBrowserLaunches: 0,
+      vBrowserFails: 0,
+      vBrowserStagingFails: 0,
+      vBrowserReimages: 0,
+      vBrowserCleanups: 0,
+      vBrowserStopManual: 0,
+      vBrowserStopEmpty: 0,
+      vBrowserStopTimeout: 0,
+      vBrowserClientIDsCard: 0,
+      vBrowserUIDsCard: 0,
     },
     // Stats object from vmWorker (render as JSON)
     vmManagerStats,
     // Array of room data (render as JSON)
     currentRoomData,
     // Arrays of last values (render as one column table)
-    vBrowserStartMS,
-    vBrowserStageRetries,
-    vBrowserStageFails,
-    vBrowserSessionMS,
+    vBrowserStartMS: [],
+    vBrowserStageRetries: [],
+    vBrowserStageFails: [],
+    vBrowserSessionMS: [],
     // Maps of vbrowser users
-    vBrowserClientIDs,
-    vBrowserClientIDMinutes,
-    vBrowserUIDs,
-    vBrowserUIDMinutes,
+    vBrowserClientIDs: {},
+    vBrowserClientIDMinutes: {},
+    vBrowserUIDs: {},
+    vBrowserUIDMinutes: {},
   };
 }
 

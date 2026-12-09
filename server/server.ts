@@ -16,6 +16,7 @@ import {
   isBlockedHost,
   hasPathTraversal,
   validateSafeExternalUrl,
+  mediaRateLimiter,
 } from "./security.ts";
 import { destroyTorrentClient, removeTorrent } from "./torrent.ts";
 import { cleanupPostgres } from "./cleanup.ts";
@@ -26,23 +27,14 @@ import { Server } from "socket.io";
 import { searchYoutube, youtubePlaylist } from "./utils/youtube.ts";
 import { Room } from "./room.ts";
 import { redis, redisCount } from "./utils/redis.ts";
-import {
-  getCustomerByUid,
-  createSelfServicePortal,
-  getIsSubscriberByUid,
-  stripe,
-} from "./utils/stripe.ts";
 import { deleteUser, validateUserToken, verifyIdTokenOnly } from "./utils/firebase.ts";
 import path from "node:path";
 import { getStartOfDay } from "./utils/time.ts";
-import { getSessionLimitSeconds } from "./vm/utils.ts";
 import { postgres, insertObject, upsertObject } from "./utils/postgres.ts";
 import axios, { isAxiosError } from "axios";
 import crypto from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { resolveShard } from "./utils/resolveShard.ts";
 import { makeRoomName, makeUserName } from "./utils/moniker.ts";
-import { getStats } from "./utils/getStats.ts";
 import {
   handleTorrentData,
   handleTorrentProgress,
@@ -65,7 +57,6 @@ if (process.env.NODE_ENV === "development") {
   );
 }
 
-const releaseInterval = 5 * 60 * 1000;
 const app = express();
 let server = null as https.Server | http.Server | null;
 if (config.SSL_KEY_FILE && config.SSL_CRT_FILE) {
@@ -104,14 +95,8 @@ io.engine.use(async (req: any, res: Response, next: () => void) => {
   }
   // Attempt to ensure the room being connected to is loaded in memory
   // If it doesn't exist, we may fail later with "invalid namespace"
-  const shard = resolveShard(roomId);
   const key = "/" + roomId;
   if (rooms.has(key)) {
-    return next();
-  }
-  // Check to make sure this shard should load this room
-  const isCorrectShard = !config.SHARD || shard === Number(config.SHARD);
-  if (!isCorrectShard || rooms.size >= MAX_ROOMS) {
     return next();
   }
   // Get the room data from postgres (never let a DB hiccup hang the handshake)
@@ -124,9 +109,9 @@ io.engine.use(async (req: any, res: Response, next: () => void) => {
       )
     )?.rows?.[0];
   } catch (e: any) {
-    console.warn("[WARNING]: room preload query failed: %s", e?.message ?? e);
+    console.error("[server] room preload query failed:", e?.message ?? e);
   }
-  // Only recover rooms that actually exist in Postgres (prevents bypassing /createRoom & MAX_ROOMS)
+  // Only recover rooms that actually exist in Postgres
   if (!rooms.has(key) && persistedRoom) {
     const data = persistedRoom.data
       ? JSON.stringify(persistedRoom.data)
@@ -134,11 +119,7 @@ io.engine.use(async (req: any, res: Response, next: () => void) => {
     const room = new Room(io, key, data);
     room.onTerminate = () => terminateRoomInstance(key);
     rooms.set(key, room);
-    console.log(
-      "loading/recovering room %s into memory on shard %s",
-      roomId,
-      config.SHARD,
-    );
+    console.log("loading/recovering room %s into memory", roomId);
   }
   next();
 });
@@ -151,45 +132,36 @@ const runSafely = (fn: () => unknown, label: string) => {
   Promise.resolve()
     .then(fn)
     .catch((e: any) =>
-      console.warn(`[WARNING]: ${label} failed: %s`, e?.message ?? e),
+      console.error(`[server] ${label} failed:`, e?.message ?? e),
     );
 };
-setInterval(() => runSafely(minuteMetrics, "minuteMetrics"), 60 * 1000);
-setInterval(() => runSafely(release, "release"), releaseInterval);
+setInterval(() => runSafely(saveRooms, "saveRooms"), config.SAVE_ROOMS_INTERVAL_MS);
 const scheduleSaveRooms = () => {
   setTimeout(async () => {
     try {
       await saveRooms();
     } catch (e: any) {
-      console.warn("[WARNING]: saveRooms failed: %s", e?.message ?? e);
+      console.error("[server] saveRooms failed:", e?.message ?? e);
     } finally {
       scheduleSaveRooms();
     }
   }, config.SAVE_ROOMS_INTERVAL_MS);
 };
 scheduleSaveRooms();
+
 if (!config.SHARD || Number(config.SHARD) === 1) {
   const schedulePostgresCleanup = () => {
     setTimeout(async () => {
       try {
         await cleanupPostgres();
       } catch (e: any) {
-        console.warn("[WARNING]: cleanupPostgres failed: %s", e?.message ?? e);
+        console.error("[server] cleanupPostgres failed:", e?.message ?? e);
       } finally {
         schedulePostgresCleanup();
       }
     }, 5 * 60 * 1000);
   };
   void cleanupPostgres().finally(schedulePostgresCleanup);
-}
-if (process.env.NODE_ENV === "development") {
-  try {
-    import("./vmWorker.ts");
-    // import('./syncSubs.ts');
-    // import('./timeSeries.ts');
-  } catch (e) {
-    console.error(e);
-  }
 }
 
 app.set("trust proxy", "loopback"); // real client IP comes from our own nginx
@@ -732,37 +704,6 @@ app.get("/searchSubtitles", async (req, res) => {
   }
 });
 
-app.get("/stats", async (req, res) => {
-  if (req.query.key && req.query.key === config.STATS_KEY) {
-    const stats = await getStats();
-    res.json(stats);
-  } else {
-    res.status(403).json({ error: "Access Denied" });
-  }
-});
-
-app.get("/health/:metric", async (req, res) => {
-  const vmManagerStats = (
-    await axios.get("http://localhost:" + config.VMWORKER_PORT + "/stats")
-  ).data;
-  const result = vmManagerStats[req.params.metric]?.availableVBrowsers?.length;
-  res.status(result ? 200 : 500).json(result);
-});
-
-app.get("/timeSeries", async (req, res) => {
-  if (req.query.key && req.query.key === config.STATS_KEY && redis) {
-    try {
-      const timeSeriesData = await redis.lrange("timeSeries", 0, -1);
-      const timeSeries = timeSeriesData.map((entry) => JSON.parse(entry));
-      res.json(timeSeries);
-    } catch {
-      res.json([]);
-    }
-  } else {
-    res.status(403).json({ error: "Access Denied" });
-  }
-});
-
 app.get("/youtube", async (req, res) => {
   if (typeof req.query.q === "string") {
     try {
@@ -966,124 +907,6 @@ app.post("/terminateRoom", async (req, res) => {
   res.json({ success: true, terminated: cleanId });
 });
 
-app.post("/checkoutSub", async (req, res) => {
-  const decoded = await validateUserToken(
-    String(req.body?.uid),
-    String(req.body?.token),
-  );
-  if (!decoded) {
-    res.status(400).json({ error: "invalid user token" });
-    return;
-  }
-  // Don't let a user subscribe twice
-  if (postgres) {
-    const { rows } = await postgres.query(
-      "SELECT 1 FROM subscriber WHERE uid = $1 AND status = 'active'",
-      [decoded.uid],
-    );
-    if (rows.length) {
-      res.status(400).json({ error: "already subscribed" });
-      return;
-    }
-  }
-  // Reuse the existing customer for this user, or create one tagged with their UID
-  // so we can find it later even if their email changes
-  const customer =
-    (await getCustomerByUid(decoded.uid)) ??
-    (await stripe.customers.create({
-      email: decoded.email,
-      metadata: { firebaseUid: decoded.uid },
-    }));
-
-  // Validate return_url against allowlist to prevent open redirect
-  const returnUrl = req.body.return_url;
-  if (!returnUrl) {
-    res.status(400).json({ error: "return_url is required" });
-    return;
-  }
-  let returnUrlObj: URL;
-  try {
-    returnUrlObj = new URL(returnUrl);
-  } catch {
-    res.status(400).json({ error: "Invalid return_url format" });
-    return;
-  }
-  const allowedReturnHosts = new Set([
-    "bluemun.duckdns.org",
-    "dipkri.duckdns.org",
-    "localhost",
-    "127.0.0.1",
-  ]);
-  if (!allowedReturnHosts.has(returnUrlObj.hostname)) {
-    res.status(400).json({ error: "return_url hostname not allowed" });
-    return;
-  }
-
-  const session = await stripe.checkout.sessions.create({
-    mode: "subscription",
-    client_reference_id: decoded.uid,
-    customer: customer.id,
-    line_items: [
-      {
-        price:
-          config.NODE_ENV === "development"
-            ? config.STRIPE_PRICE_ID_DEV || ""
-            : config.STRIPE_PRICE_ID_PROD || "",
-        quantity: 1,
-      },
-    ],
-    success_url: returnUrl,
-    cancel_url: returnUrl,
-  });
-  res.json({ url: session.url });
-});
-
-app.post("/manageSub", async (req, res) => {
-  const decoded = await validateUserToken(
-    String(req.body?.uid),
-    String(req.body?.token),
-  );
-  if (!decoded) {
-    res.status(400).json({ error: "invalid user token" });
-    return;
-  }
-  const customer = await getCustomerByUid(decoded.uid);
-  if (!customer) {
-    res.status(400).json({ error: "customer not found" });
-    return;
-  }
-
-  // Validate return_url against allowlist to prevent open redirect
-  const returnUrl = req.body?.return_url;
-  if (!returnUrl) {
-    res.status(400).json({ error: "return_url is required" });
-    return;
-  }
-  let returnUrlObj: URL;
-  try {
-    returnUrlObj = new URL(returnUrl);
-  } catch {
-    res.status(400).json({ error: "Invalid return_url format" });
-    return;
-  }
-  const allowedReturnHosts = new Set([
-    "bluemun.duckdns.org",
-    "dipkri.duckdns.org",
-    "localhost",
-    "127.0.0.1",
-  ]);
-  if (!allowedReturnHosts.has(returnUrlObj.hostname)) {
-    res.status(400).json({ error: "return_url hostname not allowed" });
-    return;
-  }
-
-  const session = await createSelfServicePortal(
-    customer.id,
-    returnUrl,
-  );
-  res.json(session);
-});
-
 app.delete("/deleteAccount", async (req, res) => {
   const bearer = req.headers.authorization?.startsWith("Bearer ")
     ? req.headers.authorization.slice(7).trim()
@@ -1123,9 +946,8 @@ app.get("/metadata", async (req, res) => {
     String(req.query?.uid || ""),
     bearer || String(req.query?.token || ""),
   );
-  let isSubscriber = await getIsSubscriberByUid(decoded?.uid);
-  // Has the user ever been a subscriber?
-  // const customer = await getCustomerByUid(decoded.uid);
+  // Stripe subscriptions removed; every user is treated as having access.
+  const isSubscriber = true;
   const isFreePoolFull = false;
   const beta =
     decoded?.email != null &&
@@ -1139,7 +961,7 @@ app.get("/metadata", async (req, res) => {
       { uid: decoded?.uid, lastActiveTime: new Date() },
       { uid: true },
     ).catch((e: any) =>
-      console.warn("[WARNING]: active_user upsert failed: %s", e?.message ?? e),
+      console.warn("[server] active_user upsert failed:", e?.message ?? e),
     );
   }
   res.json({
@@ -1150,30 +972,14 @@ app.get("/metadata", async (req, res) => {
   });
 });
 
-// Identity for the stream itself. Off until a Firebase admin key exists, so
-// nothing changes for viewers in the meantime.
-// Adding the admin key must not lock out guests on its own: enforcement is a
-// deliberate flip (SEC_STREAM_AUTH=on) after the guest story is decided.
-const STREAM_AUTH_CONFIGURED = Boolean(config.FIREBASE_ADMIN_SDK_CONFIG);
-const STREAM_AUTH_ON =
-  process.env.SEC_STREAM_AUTH === "on" ||
-  (Boolean(config.ADMIN_USER_EMAILS) && process.env.SEC_STREAM_AUTH !== "off");
-
-function isEmailAdmin(email?: string): boolean {
-  if (!email) return false;
-  const adminList = (config.ADMIN_USER_EMAILS || "")
-    .split(",")
-    .map((s: string) => s.trim().toLowerCase())
-    .filter(Boolean);
-  if (adminList.length === 0) return false;
-  return adminList.includes(email.trim().toLowerCase());
-}
-
 app.post("/api/user-role", async (req, res) => {
   const token = String(req.body?.token || "");
   const decoded = await verifyIdTokenOnly(token);
   const email = decoded?.email;
-  const isAdmin = isEmailAdmin(email);
+  // Admin check: email must be in ADMIN_USER_EMAILS env var
+  const isAdmin = email
+    ? (config.ADMIN_USER_EMAILS || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean).includes(email.trim().toLowerCase())
+    : false;
   res.json({ isAdmin, email: email || null });
 });
 
@@ -1255,52 +1061,15 @@ app.get("/download/desktop", async (req, res) => {
   );
 });
 
-app.post("/streamKey", async (req, res) => {
-  const isLocalhost = isDirectLocalSidecar(req);
-  const token = String(req.body?.token || "");
-  const decoded = await verifyIdTokenOnly(token);
-  const userEmail = decoded?.email;
-  const userIsAdmin = isEmailAdmin(userEmail);
-
-  // If user is admin or request is from local sidecar on 127.0.0.1
-  if (userIsAdmin || isLocalhost) {
-    const uid = decoded?.uid || "admin";
-    res.json({ key: mintStreamKey(uid), required: true, configured: true, isAdmin: true, allowed: true });
-    return;
-  }
-
-  if (!STREAM_AUTH_ON) {
-    res.json({ key: "", required: false, configured: true, allowed: true });
-    return;
-  }
-
-  // If ADMIN_USER_EMAILS is configured and user is NOT an admin, restrict server torrent streaming
-  if (config.ADMIN_USER_EMAILS) {
-    res.status(403).json({
-      error: "Web torrent streaming is restricted to admin personal use. Please use Dipkri Android or Desktop app for direct P2P streaming.",
-      key: "",
-      required: true,
-      configured: true,
-      allowed: false,
-      isAdmin: false,
-    });
-    return;
-  }
-
-  if (!STREAM_AUTH_CONFIGURED) {
-    res.json({ key: "", required: false, configured: false, allowed: true });
-    return;
-  }
-  if (!decoded) {
-    res.status(401).json({ error: "sign in required" });
-    return;
-  }
-  res.json({ key: mintStreamKey(decoded.uid), required: true, configured: true, allowed: true });
+app.post("/streamKey", async (_req, res) => {
+  // Streaming is open to all room participants on a single-node free VPS.
+  // Per-IP rate limiting is enforced by mediaRateLimiter on the media routes.
+  res.json({ key: "", required: false, configured: true, allowed: true });
 });
 
 app.use(
   ["/data", "/stream", "/progress", "/streamAudio", "/streamInfo", "/streamSubtitle"],
-  streamKeyGuard(STREAM_AUTH_ON),
+  mediaRateLimiter(config.MEDIA_RATE_LIMIT_WINDOW_MS, config.MEDIA_RATE_LIMIT_MAX),
 );
 
 app.get("/data", handleTorrentData);
@@ -1321,13 +1090,13 @@ app.get("/resolveRoom/:vanity", async (req, res) => {
   res.json(result?.rows[0] ?? null);
 });
 
-app.get("/roomData/:roomId", (_req, res) => {
-  res.status(410).json({ error: "Endpoint removed" });
+app.get("/resolveShard/:roomId", (_req, res) => {
+  // Single-node deployment: no sharding
+  res.send("");
 });
 
-app.get("/resolveShard/:roomId", async (req, res) => {
-  const shardNum = resolveShard(req.params.roomId);
-  res.send(String(config.SHARD ? shardNum : ""));
+app.get("/roomData/:roomId", (_req, res) => {
+  res.status(410).json({ error: "Endpoint removed" });
 });
 
 app.get("/linkAccount", async (req, res) => {
@@ -1511,8 +1280,8 @@ app.get("/proxy/*splat", async (req, res) => {
       res.status(404);
       res.end();
     }
-  } catch (e) {
-    console.log("proxy failed: %s", req.url);
+  } catch (err: any) {
+    console.error("[server] /proxy failed:", err?.message ?? err);
     if (!res.headersSent) {
       res.status(502).end();
     }
@@ -1716,31 +1485,6 @@ async function saveRooms() {
   const now = Date.now();
   await Promise.all(
     Array.from(rooms.entries()).map(async ([key, room]) => {
-      if (
-        room.roster.length === 0 &&
-        room.vBrowser &&
-        Number(room.lastUpdateTime) < now - emptyIdleMs
-      ) {
-        try {
-          await room.stopVBrowserInternal();
-        } catch (e: any) {
-          console.warn("stopVBrowserInternal failed in saveRooms for %s:", key, e?.message ?? e);
-        }
-        if (room.vBrowser) {
-          room.vBrowserReleaseAttempts += 1;
-          if (room.vBrowserReleaseAttempts >= 3) {
-            console.warn(
-              "[VBROWSER] Force-clearing stuck vBrowser lock in empty room %s after %d failed attempts",
-              key,
-              room.vBrowserReleaseAttempts,
-            );
-            room.vBrowser = undefined;
-            room.vBrowserQueue = undefined;
-            room.vBrowserReleaseAttempts = 0;
-          }
-        }
-      }
-
       // Rooms stay open until the room creator explicitly ends the party.
       if (room.roster.length) {
         if (!room.paused && Boolean(room.video)) {
@@ -1764,124 +1508,6 @@ async function saveRooms() {
     saveCount,
     end - start,
     skipCount,
-  );
-}
-
-async function release() {
-  // Reset VMs in rooms that are:
-  // older than the session limit
-  // assigned to a room with no users
-  const roomArr = Array.from(rooms.values());
-  console.log("[RELEASE] %s rooms in batch", roomArr.length);
-  for (let room of roomArr) {
-    if (room.vBrowser && room.vBrowser.assignTime) {
-      const maxTime = getSessionLimitSeconds(room.vBrowser.large) * 1000;
-      const elapsed = Date.now() - room.vBrowser.assignTime;
-      const ttl = maxTime - elapsed;
-      const isTimedOut = ttl && ttl < releaseInterval;
-      const isAlmostTimedOut = ttl && ttl < releaseInterval * 2;
-      const isRoomEmpty = room.roster.length === 0;
-      const isRoomIdle =
-        Date.now() - Number(room.lastUpdateTime) > 5 * 60 * 1000;
-      if (isTimedOut || (isRoomEmpty && isRoomIdle)) {
-        console.log("[RELEASE] VM in room:", room.roomId);
-        try {
-          await room.stopVBrowserInternal();
-        } catch (e: any) {
-          console.warn("[RELEASE] stopVBrowserInternal failed for %s:", room.roomId, e?.message ?? e);
-        }
-        if (room.vBrowser) {
-          room.vBrowserReleaseAttempts += 1;
-          if (room.vBrowserReleaseAttempts >= 3) {
-            console.warn(
-              "[RELEASE] Force-clearing stuck vBrowser lock for %s after %d attempts",
-              room.roomId,
-              room.vBrowserReleaseAttempts,
-            );
-            room.vBrowser = undefined;
-            room.vBrowserQueue = undefined;
-            room.vBrowserReleaseAttempts = 0;
-          }
-        }
-        if (isTimedOut) {
-          room.addChatMessage(null, {
-            id: "",
-            system: true,
-            cmd: "vBrowserTimeout",
-            msg: "",
-          });
-          redisCount("vBrowserTerminateTimeout");
-        } else if (isRoomEmpty) {
-          redisCount("vBrowserTerminateEmpty");
-        }
-      } else if (isAlmostTimedOut) {
-        room.addChatMessage(null, {
-          id: "",
-          system: true,
-          cmd: "vBrowserAlmostTimeout",
-          msg: "",
-        });
-      }
-    }
-    // We want to spread out the jobs over about half the release interval
-    // This gives other jobs some CPU time
-    const waitTime = releaseInterval / 2 / roomArr.length;
-    await new Promise((resolve) => setTimeout(resolve, waitTime));
-  }
-}
-
-async function minuteMetrics() {
-  const roomArr = Array.from(rooms.values());
-  let vbWaiting = 0;
-  for (let room of roomArr) {
-    if (room.vBrowser && room.vBrowser.id) {
-      // Update the heartbeat
-      await postgres?.query(
-        `UPDATE vbrowser SET "heartbeatTime" = NOW() WHERE "roomId" = $1 and vmid = $2`,
-        [room.roomId, room.vBrowser.id],
-      );
-
-      const expireTime = getStartOfDay() / 1000 + 86400;
-      if (room.vBrowser?.creatorClientID) {
-        await redis?.zincrby(
-          "vBrowserClientIDMinutes",
-          1,
-          room.vBrowser.creatorClientID,
-        );
-        await redis?.expireat("vBrowserClientIDMinutes", expireTime);
-      }
-      if (room.vBrowser?.creatorUID) {
-        await redis?.zincrby(
-          "vBrowserUIDMinutes",
-          1,
-          room.vBrowser?.creatorUID,
-        );
-        await redis?.expireat("vBrowserUIDMinutes", expireTime);
-      }
-    }
-    const users = room.roster.length;
-    if (users) {
-      await redis?.setex(`roomCounts:${room.roomId}`, 120, users);
-      await redis?.setex(
-        `roomRosters:${room.roomId}`,
-        120,
-        JSON.stringify(room.getRosterForStats()),
-      );
-    }
-    vbWaiting += room.vBrowserQueue ? 1 : 0;
-  }
-  // Report shard metrics
-  const obj: ShardMetric = {
-    uptime: process.uptime(),
-    mem: process.memoryUsage().rss,
-    roomCount: rooms.size,
-    users: io.engine.clientsCount,
-    vbWaiting,
-  };
-  await redis?.setex(
-    `shardMetrics:${config.SHARD ?? 0}`,
-    120,
-    JSON.stringify(obj),
   );
 }
 

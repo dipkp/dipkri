@@ -305,6 +305,51 @@ export function isMagnet(value: unknown): boolean {
   return typeof value === "string" && MAGNET_RE.test(value.trim());
 }
 
+/** Per-IP in-memory rate limiter for media streaming endpoints.
+ *  Prevents a single client from exhausting ffmpeg/torrent capacity on a
+ *  single-node free VPS without requiring auth walls. */
+export function mediaRateLimiter(
+  windowMs: number,
+  max: number,
+) {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+
+  return function limit(req: Request, res: Response, next: NextFunction): void {
+    const ip = req.ip || req.socket?.remoteAddress || "unknown";
+    const now = Date.now();
+    const entry = hits.get(ip);
+
+    if (!entry || now >= entry.resetAt) {
+      hits.set(ip, { count: 1, resetAt: now + windowMs });
+      res.setHeader("X-RateLimit-Limit", String(max));
+      res.setHeader("X-RateLimit-Remaining", String(max - 1));
+      res.setHeader("X-RateLimit-Reset", String(now + windowMs));
+      // Prune expired entries if map grows too large
+      if (hits.size > 5000) {
+        for (const [k, v] of hits.entries()) {
+          if (now >= v.resetAt) hits.delete(k);
+        }
+      }
+      return next();
+    }
+
+    if (entry.count >= max) {
+      res.setHeader("X-RateLimit-Limit", String(max));
+      res.setHeader("X-RateLimit-Remaining", "0");
+      res.setHeader("X-RateLimit-Reset", String(entry.resetAt));
+      res.status(429).json({ error: "Too many media requests, please slow down." });
+      return;
+    }
+
+    entry.count += 1;
+    const remaining = Math.max(0, max - entry.count);
+    res.setHeader("X-RateLimit-Limit", String(max));
+    res.setHeader("X-RateLimit-Remaining", String(remaining));
+    res.setHeader("X-RateLimit-Reset", String(entry.resetAt));
+    next();
+  };
+}
+
 /** Never leak stack traces to clients. */
 export function apiErrorHandler(
   err: any,

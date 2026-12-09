@@ -96,7 +96,9 @@ export function resolveMediaUrl(rawUrl: string): string {
         }
       }
     }
-  } catch {}
+  } catch (err: any) {
+    console.warn("[regex] resolveMediaUrl parse failed:", err?.message ?? err);
+  }
 
   return trimmed;
 }

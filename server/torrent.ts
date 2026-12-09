@@ -61,6 +61,36 @@ function canSpawnFfmpeg(): boolean {
   return activeStreamProcs.size < config.MAX_CONCURRENT_FFMPEG;
 }
 
+// Per-client stream tracker: key = `${clientIp}:${infoHash}:${endpoint}` (endpoint = "stream" or "audio")
+// Allows killing stale FFmpeg from same client seeking on same torrent
+const clientStreamMap = new Map<string, ReturnType<typeof spawn>>();
+
+function killClientStream(clientIp: string, infoHash: string, endpoint: string): void {
+  const key = `${clientIp}:${infoHash}:${endpoint}`;
+  const proc = clientStreamMap.get(key);
+  if (proc) {
+    killFfmpegGracefully(proc);
+    clientStreamMap.delete(key);
+  }
+}
+
+function registerClientStream(clientIp: string, infoHash: string, endpoint: string, proc: ReturnType<typeof spawn>): void {
+  const key = `${clientIp}:${infoHash}:${endpoint}`;
+  const existing = clientStreamMap.get(key);
+  if (existing) {
+    killFfmpegGracefully(existing);
+  }
+  clientStreamMap.set(key, proc);
+}
+
+function unregisterClientStream(clientIp: string, infoHash: string, endpoint: string, proc: ReturnType<typeof spawn>): void {
+  const key = `${clientIp}:${infoHash}:${endpoint}`;
+  const current = clientStreamMap.get(key);
+  if (current === proc) {
+    clientStreamMap.delete(key);
+  }
+}
+
 function killFfmpegGracefully(proc: any): void {
   if (!proc) return;
   try {
@@ -1083,7 +1113,13 @@ export async function handleTorrentStream(req: any, res: any) {
     return res.status(400).send("Missing torrent parameter");
   }
 
+  const infoHash = extractInfoHash(magnetUri) || magnetUri;
+  const clientIp = req.ip || req.socket?.remoteAddress || "unknown";
+
   try {
+    // Per-client stream replacement: kill any stale FFmpeg from same client on same torrent
+    killClientStream(clientIp, infoHash, "stream");
+
     const torrent = await getOrAddTorrent(magnetUri);
     const targetFile = resolveTargetVideoFile(torrent, req);
 
@@ -1129,7 +1165,8 @@ export async function handleTorrentStream(req: any, res: any) {
 
       res.writeHead(200, {
         "Content-Type": "video/mp4",
-        "Cache-Control": "no-cache",
+        "Cache-Control": "no-store",
+        "X-Accel-Buffering": "no",
         "Accept-Ranges": "none",
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Headers": "*",
@@ -1186,6 +1223,8 @@ export async function handleTorrentStream(req: any, res: any) {
       (ff as any).startTime = Date.now();
       (ff as any).__infoHash = torrentRef?.infoHash ? String(torrentRef.infoHash).toLowerCase() : "";
       activeStreamProcs.add(ff);
+      // Register for per-client stream replacement
+      registerClientStream(clientIp, infoHash, "stream", ff);
       if (torrentRef) {
         (torrentRef as any).__activeStreams = ((torrentRef as any).__activeStreams || 0) + 1;
         touchTorrent(torrentRef);
@@ -1208,7 +1247,8 @@ export async function handleTorrentStream(req: any, res: any) {
           }
         });
         inStream.pipe(ff.stdin);
-        inStream.on("error", () => {
+        inStream.on("error", (err: Error) => {
+          console.error("[server] /stream remux input error:", err?.message ?? err);
           try { ff.stdin?.end(); } catch { }
         });
       }
@@ -1218,6 +1258,7 @@ export async function handleTorrentStream(req: any, res: any) {
         if (cleaned) return;
         cleaned = true;
         activeStreamProcs.delete(ff);
+        unregisterClientStream(clientIp, infoHash, "stream", ff);
         if (torrentRef) {
           (torrentRef as any).__activeStreams = Math.max(0, ((torrentRef as any).__activeStreams || 1) - 1);
           touchTorrent(torrentRef);
@@ -1291,6 +1332,8 @@ export async function handleTorrentStream(req: any, res: any) {
           "Accept-Ranges": "bytes",
           "Content-Length": chunkSize,
           "Content-Type": contentType,
+          "Cache-Control": "no-store",
+          "X-Accel-Buffering": "no",
           "Access-Control-Allow-Origin": "*",
           "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
         });
@@ -1302,6 +1345,8 @@ export async function handleTorrentStream(req: any, res: any) {
         "Accept-Ranges": "bytes",
         "Content-Length": chunkSize,
         "Content-Type": contentType,
+        "Cache-Control": "no-store",
+        "X-Accel-Buffering": "no",
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
       });
@@ -1320,8 +1365,8 @@ export async function handleTorrentStream(req: any, res: any) {
         }
       });
 
-      stream.on("error", () => {
-        // Handle read stream errors or socket aborts cleanly without crashing
+      stream.on("error", (err) => {
+        console.error("[server] /stream read error:", err?.message ?? err);
         if (!res.headersSent) {
           res.status(500).end();
         } else {
@@ -1348,13 +1393,11 @@ export async function handleTorrentStream(req: any, res: any) {
       stream.pipe(res);
     } else {
       if (req.method === "HEAD") {
-        if (!canSpawnFfmpeg()) {
-        return res.status(503).send("Server transcode capacity busy — retry in a moment.");
-      }
-
-      res.writeHead(200, {
+        res.writeHead(200, {
           "Content-Length": fileSize,
           "Content-Type": contentType,
+          "Cache-Control": "no-store",
+          "X-Accel-Buffering": "no",
           "Accept-Ranges": "bytes",
           "Access-Control-Allow-Origin": "*",
           "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
@@ -1362,13 +1405,11 @@ export async function handleTorrentStream(req: any, res: any) {
         return res.end();
       }
 
-      if (!canSpawnFfmpeg()) {
-        return res.status(503).send("Server transcode capacity busy — retry in a moment.");
-      }
-
       res.writeHead(200, {
         "Content-Length": fileSize,
         "Content-Type": contentType,
+        "Cache-Control": "no-store",
+        "X-Accel-Buffering": "no",
         "Accept-Ranges": "bytes",
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
@@ -1389,7 +1430,8 @@ export async function handleTorrentStream(req: any, res: any) {
         }
       });
 
-      stream.on("error", () => {
+      stream.on("error", (err) => {
+        console.error("[server] /stream read error:", err?.message ?? err);
         if (!res.headersSent) {
           res.status(500).end();
         } else {
@@ -1647,13 +1689,18 @@ export async function handleTorrentAudio(req: any, res: any) {
     return res.status(400).send("Missing torrent parameter");
   }
 
+  const infoHash = extractInfoHash(magnetUri) || magnetUri;
+  const clientIp = req.ip || req.socket?.remoteAddress || "unknown";
+
+  // Per-client stream replacement: kill any stale FFmpeg from same client on same torrent
+  killClientStream(clientIp, infoHash, "audio");
+
   const track = parseInt(req.query?.track || "0", 10);
   const ss = parseFloat(req.query?.ss || "0");
   const fileIndex = extractFileIndexFromRequest(req);
   const season = extractSeasonFromRequest(req);
   const episode = extractEpisodeFromRequest(req);
   const sEpKey = season != null && episode != null ? `_s${season}e${episode}` : "";
-  const infoHash = extractInfoHash(magnetUri) || magnetUri;
   const cacheKey = `${infoHash}${sEpKey}_file_${fileIndex != null ? fileIndex : "default"}_track_${track}`;
 
   const cached = audioTranscodeMap.get(cacheKey);
@@ -1679,6 +1726,8 @@ export async function handleTorrentAudio(req: any, res: any) {
           "Accept-Ranges": "bytes",
           "Content-Length": chunkSize,
           "Content-Type": "audio/mpeg",
+          "Cache-Control": "no-store",
+          "X-Accel-Buffering": "no",
         });
         const stream = fs.createReadStream(cached.filePath, { start, end });
         stream.pipe(res);
@@ -1695,6 +1744,8 @@ export async function handleTorrentAudio(req: any, res: any) {
           "Content-Length": chunkSize,
           "Content-Type": "audio/mpeg",
           "Accept-Ranges": "bytes",
+          "Cache-Control": "no-store",
+          "X-Accel-Buffering": "no",
         });
         const stream = fs.createReadStream(cached.filePath, { start, end });
         stream.pipe(res);
@@ -1762,6 +1813,8 @@ export async function handleTorrentAudio(req: any, res: any) {
     (ff as any).startTime = Date.now();
     (ff as any).__infoHash = String(infoHash || "").toLowerCase();
     activeStreamProcs.add(ff);
+    // Register for per-client stream replacement
+    registerClientStream(clientIp, infoHash, "audio", ff);
 
     let ffStderr = "";
     ff.stderr?.on("data", (chunk: any) => {
@@ -1831,6 +1884,7 @@ export async function handleTorrentAudio(req: any, res: any) {
       if (cleaned) return;
       cleaned = true;
       activeStreamProcs.delete(ff);
+      unregisterClientStream(clientIp, infoHash, "audio", ff);
       try { ff.stdout.unpipe(res); } catch { }
       if (fileStream) {
         try { ff.stdout.unpipe(fileStream); } catch { }

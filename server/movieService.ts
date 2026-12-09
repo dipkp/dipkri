@@ -389,11 +389,15 @@ function parseSizeToGB(sizeStr: string): number {
         const quality = qualityMatch ? qualityMatch[1].toUpperCase() : "HD";
 
         // Detect video codec / rip type
+        // Strongly prefer x264/AVC: it is universally playable by browsers with
+        // zero-cost container remuxing (-c:v copy). HEVC/x265 and AVI require
+        // heavy CPU transcoding on a free single-node VPS, so penalize them.
         let codec = "";
-        if (/x265|hevc/i.test(combined)) codec = "HEVC";
-        else if (/x264|h264|avc/i.test(combined)) codec = "x264";
+        if (/x264|h264|avc/i.test(combined)) codec = "x264";
+        else if (/x265|hevc/i.test(combined)) codec = "HEVC";
 
-        // Clean release title for display
+        // Heavily penalize AVI/Xvid/Divx containers which cannot be remuxed cheaply.
+        const isAviFile = /\.(avi)\b|\b(xvid|divx)\b/i.test(`${combined} ${s.behaviorHints?.filename || ""}`);
         const titleLines = titleStr.split("\n").map((l: string) => l.trim()).filter(Boolean);
         const episodeFile = s.behaviorHints?.filename || (titleLines.length > 1 && !titleLines[1].includes("👤") ? titleLines[1] : "");
         const cleanTitle = (type === "tv" && episodeFile) ? episodeFile : (titleLines[0] || "Stream");
@@ -419,8 +423,6 @@ function parseSizeToGB(sizeStr: string): number {
 
         const episodeBadge = type === "tv" && season && episode ? `📺 S${season}:E${episode} • ` : "";
         const label = `${episodeBadge}${quality}${codec ? ` ${codec}` : ""}${size ? ` • ${size}` : ""}${seeders > 0 ? ` (${seeders} seeders)` : ""}`;
-
-        const isAviFile = /\.(avi)\b|\b(xvid|divx)\b/i.test(`${combined} ${s.behaviorHints?.filename || ""}`);
 
         return {
           id: idx,

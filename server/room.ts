@@ -5,9 +5,7 @@ import { Server, Socket } from "socket.io";
 import { verifyHostToken, validateSafeExternalUrl } from "./security.ts";
 import { getUser, validateUserToken } from "./utils/firebase.ts";
 import { redis, redisCount, redisCountDistinct } from "./utils/redis.ts";
-import { getIsSubscriberByUid } from "./utils/stripe.ts";
-import { type AssignedVM } from "./vm/base.ts";
-import { getStartOfDay } from "./utils/time.ts";
+import { type QueryResult } from "pg";
 import { postgres, updateObject, upsertObject } from "./utils/postgres.ts";
 import {
   fetchYoutubeVideo,
@@ -16,23 +14,8 @@ import {
 } from "./utils/youtube.ts";
 //@ts-expect-error
 import twitch from "twitch-m3u8";
-import { type QueryResult } from "pg";
-import { Docker } from "./vm/docker.ts";
 import { resolveMediaUrl } from "./utils/regex.ts";
 import { getOrAddTorrent, getPlayableEpisodeFiles, removeTorrent } from "./torrent.ts";
-
-// Stateless pool instance to use for VMs if full management isn't needed
-let stateless: Docker | undefined = undefined;
-if (!config.VM_MANAGER_CONFIG) {
-  stateless = new Docker({
-    provider: "Docker",
-    isLarge: false,
-    region: "US",
-    limitSize: 0,
-    minSize: 0,
-    hostname: config.DOCKER_VM_HOST,
-  });
-}
 
 // Extend the interface
 declare module "socket.io" {
@@ -55,9 +38,7 @@ export class Room {
   private chat: ChatMessage[] = [];
   private nameMap: StringDict = {};
   private pictureMap: StringDict = {};
-  public vBrowser: AssignedVM | undefined = undefined;
   public lastActivityTime: number = Date.now();
-  public vBrowserReleaseAttempts = 0;
   public isDirty = false;
   private lastEmittedTsMapJson = "";
   public creator: string | undefined = undefined; // email of the user who created the room (just used for stats)
@@ -88,7 +69,6 @@ export class Room {
   private bannedUids = new Set<string>();
   private bannedIps = new Set<string>();
   private hostTransferTimer?: NodeJS.Timeout;
-  private startingVBrowser = false;
   private rateLimitMap = new Map<string, { count: number; resetAt: number }>();
   private lastControlRejectMsgAt = new Map<string, number>();
   public onTerminate?: () => Promise<void>;
@@ -516,10 +496,8 @@ export class Room {
               rosterEntry.uid = decoded.uid;
             }
           }
-          const isSubscriber = await getIsSubscriberByUid(decoded?.uid);
-          if (isSubscriber) {
-            socket.isSub = true;
-          }
+          // Stripe subscriptions removed; every user is treated as having access.
+          socket.isSub = true;
           // Signing in can reveal that this socket is the room creator, so the
           // role (and therefore the playback gates) must be recomputed.
           this.sendRoles();
@@ -1034,25 +1012,6 @@ export class Room {
         this.setUserMute(socket, data),
       );
       socket.on("CMD:leaveScreenShare", () => this.leaveScreenSharing(socket));
-      socket.on("CMD:startVBrowser", (data: unknown) => {
-        if (!this.canControlPlayback(socket)) {
-          this.rejectPlaybackControl(socket);
-          return;
-        }
-        this.touchActivity();
-        this.startVBrowser(socket, data).catch((e: any) =>
-          console.warn("startVBrowser failed:", e?.message ?? e),
-        );
-      });
-      socket.on("CMD:stopVBrowser", () => {
-        if (!this.canControlPlayback(socket)) {
-          this.rejectPlaybackControl(socket);
-          return;
-        }
-        this.stopVBrowser().catch((e: any) =>
-          console.warn("stopVBrowser failed:", e?.message ?? e),
-        );
-      });
       socket.on("CMD:changeController", (data: unknown) => {
         if (!this.canControlPlayback(socket)) {
           this.rejectPlaybackControl(socket);
@@ -1234,7 +1193,6 @@ export class Room {
       chat: this.chat,
       nameMap: abbrNameMap,
       pictureMap: abbrPictureMap,
-      vBrowser: this.vBrowser,
       lock: this.lock,
       creator: this.creator,
       creatorUid: this.creatorUid,
@@ -1264,9 +1222,6 @@ export class Room {
     }
     if (roomObj.pictureMap) {
       this.pictureMap = roomObj.pictureMap;
-    }
-    if (roomObj.vBrowser) {
-      this.vBrowser = roomObj.vBrowser;
     }
     if (roomObj.lock) {
       this.lock = roomObj.lock;
@@ -1385,8 +1340,8 @@ export class Room {
       subtitle: this.subtitle,
       playbackRate: this.playbackRate,
       paused: this.paused,
-      isVBrowserLarge: Boolean(this.vBrowser && this.vBrowser.large),
-      controller: this.vBrowser?.controllerClient ?? "",
+      isVBrowserLarge: false,
+      controller: "",
       loop: this.loop,
       mediaVersion: this.mediaVersion,
       hostClientId: this.hostClientId,
@@ -1394,45 +1349,11 @@ export class Room {
   };
 
   public stopVBrowserInternal = async () => {
-    const assignTime = this.vBrowser && this.vBrowser.assignTime;
-    const id = this.vBrowser?.id;
-    const provider = this.vBrowser?.provider;
-    const isLarge = this.vBrowser?.large ?? false;
-    const region = this.vBrowser?.region ?? "";
-    const uid = this.vBrowser?.creatorUID ?? "";
-    this.vBrowser = undefined;
-    this.vBrowserReleaseAttempts = 0;
+    // VBrowser cloud infrastructure removed for single-node free VPS deployment.
+    // This no-ops but keeps the method signature for compatibility.
     this.cmdHost(null, "", undefined, true);
-    // Force a save because this might change in unattended rooms
     this.lastUpdateTime = new Date();
     this.saveRoom();
-    if (redis && assignTime) {
-      try {
-        await redis.lpush("vBrowserSessionMS", Date.now() - assignTime);
-        await redis.ltrim("vBrowserSessionMS", 0, 19);
-      } catch { }
-    }
-
-    if (id) {
-      try {
-        if (stateless) {
-          await stateless.terminateVM(id);
-        } else {
-          await axios.post(
-            "http://localhost:" + config.VMWORKER_PORT + "/releaseVM",
-            {
-              provider,
-              isLarge,
-              region,
-              id,
-              roomId: this.roomId,
-            },
-          );
-        }
-      } catch (e) {
-        console.warn(e);
-      }
-    }
   };
 
   private cmdHost = (socket: Socket | null, data: string, initialTS?: number, skipPlaylistNext = false) => {
@@ -1510,13 +1431,6 @@ export class Room {
   };
 
   private startHosting = async (socket: Socket, data: string) => {
-    if (this.vBrowser) {
-      socket.emit(
-        "errorMessage",
-        `Can't update the video while vbrowser is running`,
-      );
-      return;
-    }
     data = resolveMediaUrl(data);
     if (
       this.video &&
@@ -1587,12 +1501,8 @@ export class Room {
           streams.find((str: any) => str.quality.includes("(source)")) ||
           streams[0];
         const parsed = new URL(target?.url);
-        const newUrl = new URL(config.TWITCH_PROXY_PATH);
-        newUrl.pathname = "/proxy" + parsed.pathname;
-        newUrl.searchParams.set("host", parsed.host);
-        newUrl.searchParams.set("displayName", data);
-        newUrl.search = newUrl.searchParams.toString();
-        data = newUrl.toString();
+        // Twitch proxy removed; fall back to direct streaming
+        data = target?.url || "";
       } catch (e) {
         console.warn(e);
       }
@@ -2105,8 +2015,8 @@ export class Room {
     if (data?.mediasoup) {
       // TODO validate the user has permissions to ask for a mediasoup
       // TODO set up the room on the remote server rather than letting the remote server create
-      mediasoupSuffix =
-        "@" + config.MEDIASOUP_SERVER + "/" + crypto.randomUUID();
+      // Mediasoup server removed for single-node free VPS deployment
+      mediasoupSuffix = "";
       redisCount("mediasoupStarts");
     }
     if (data && data.file) {
@@ -2132,176 +2042,11 @@ export class Room {
     this.io.of(this.roomId).emit("roster", this.getRosterForApp());
   };
 
-  private startVBrowser = async (socket: Socket, raw: unknown) => {
-    if (this.startingVBrowser || this.vBrowser || this.vBrowserQueue) {
-      socket.emit("errorMessage", "A virtual browser is already starting or running.");
-      return;
-    }
-    this.startingVBrowser = true;
-    try {
-      const data = raw as {
-        options?: { size: string; region: string; provider: string };
-      };
-      if (!data) {
-        socket.emit("errorMessage", "Invalid vBrowser input");
-        return;
-      }
-      await this.startVBrowserInner(socket, data);
-    } finally {
-      this.startingVBrowser = false;
-    }
-  };
-
-  private startVBrowserInner = async (
-    socket: Socket,
-    data: { options?: { size: string; region: string; provider: string } },
-  ) => {
-    const { clientId, uid, isSub } = socket;
-    // these checks are skipped if firebase not provided
-    if (config.FIREBASE_ADMIN_SDK_CONFIG) {
-      const user = await getUser(uid);
-      // Validate verified email if not a third-party auth provider
-      if (
-        user?.providerData?.[0]?.providerId === "password" &&
-        !user?.emailVerified
-      ) {
-        socket.emit(
-          "errorMessage",
-          "A verified email is required to start a VBrowser.",
-        );
-        return;
-      }
-
-      // Log the vbrowser creation by uid and clientid
-      if (redis) {
-        try {
-          const expireTime = getStartOfDay() / 1000 + 86400;
-          if (clientId) {
-            await redis.zincrby("vBrowserClientIDs", 1, clientId);
-            await redis.expireat("vBrowserClientIDs", expireTime);
-            await redis.zincrby("vBrowserClientIDMinutes", 1, clientId);
-            await redis.expireat("vBrowserClientIDMinutes", expireTime);
-          }
-          if (uid) {
-            await redis.zincrby("vBrowserUIDs", 1, uid);
-            await redis.expireat("vBrowserUIDs", expireTime);
-            await redis.zincrby("vBrowserUIDMinutes", 1, uid);
-            await redis.expireat("vBrowserUIDMinutes", expireTime);
-          }
-        } catch (redisErr: any) {
-          console.warn("[redis] vbrowser stats skipped:", redisErr?.message ?? redisErr);
-        }
-      }
-      // check if the user already has a VM already in postgres
-      if (postgres) {
-        const { rows } = await postgres.query(
-          "SELECT count(1) from vbrowser WHERE uid = $1",
-          [uid],
-        );
-        if (rows[0].count >= 2) {
-          socket.emit(
-            "errorMessage",
-            "There is already an active vBrowser for this user.",
-          );
-          return;
-        }
-      }
-    }
-    let isLarge = false;
-    let region = "";
-    // Check if user is subscriber or firebase not configured, if so allow sub options
-    if (isSub || !config.FIREBASE_ADMIN_SDK_CONFIG) {
-      isLarge = data.options?.size === "large";
-      if (data.options?.region) {
-        region = data.options?.region;
-      }
-    }
-
-    redisCount("vBrowserStarts");
-    this.cmdHost(socket, "vbrowser://");
-    // Put the room in the vbrowser queue
-    this.vBrowserQueue = {
-      roomId: this.roomId,
-      queueTime: new Date(),
-      isLarge,
-      region,
-      uid,
-      clientId,
-    };
-    // Check if a vbrowser is available
-    while (this.vBrowserQueue) {
-      const { queueTime, isLarge, region, uid, roomId, clientId } =
-        this.vBrowserQueue;
-      let assignment: AssignedVM | undefined = undefined;
-      try {
-        if (stateless) {
-          const pass = crypto.randomUUID();
-          const id = await stateless.startVM(pass);
-          assignment = {
-            ...(await stateless.getVM(id)),
-            pass,
-            assignTime: Date.now(),
-          };
-        } else {
-          const { data } = await axios.post<AssignedVM>(
-            "http://localhost:" + config.VMWORKER_PORT + "/assignVM",
-            {
-              isLarge,
-              region,
-              uid,
-              roomId,
-            },
-            {
-              headers: config.VMWORKER_SECRET
-                ? { "x-vmworker-secret": config.VMWORKER_SECRET }
-                : undefined,
-            },
-          );
-          assignment = data;
-        }
-      } catch (e) {
-        console.warn(e);
-      }
-      if (assignment) {
-        this.vBrowser = assignment;
-        this.vBrowser.controllerClient = clientId;
-        this.vBrowser.creatorUID = uid;
-        this.vBrowser.creatorClientID = clientId;
-        const assignEnd = Date.now();
-        const assignElapsed = assignEnd - Number(queueTime);
-        await redis?.lpush("vBrowserStartMS", assignElapsed);
-        await redis?.ltrim("vBrowserStartMS", 0, 19);
-        console.log(
-          "[ASSIGN] %s to %s in %s",
-          assignment.provider + ":" + assignment.id,
-          roomId,
-          assignElapsed + "ms",
-        );
-        this.cmdHost(
-          null,
-          "vbrowser://" + this.vBrowser.pass + "@" + this.vBrowser.host,
-        );
-      }
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
-  };
-
-  private stopVBrowser = async () => {
-    if (!this.vBrowser && this.video !== "vbrowser://") {
-      return;
-    }
-    await this.stopVBrowserInternal();
-    redisCount("vBrowserTerminateManual");
-  };
-
   private changeController = (data: string) => {
     if (data && data.length > 100) {
       return;
     }
-    if (this.vBrowser) {
-      this.vBrowser.controllerClient = data;
-      this.io.of(this.roomId).emit("REC:changeController", data);
-    }
+    this.io.of(this.roomId).emit("REC:changeController", data);
   };
 
   private addSubtitles = async (data: string) => {
@@ -2696,7 +2441,9 @@ export class Room {
       setTimeout(() => {
         try {
           userToBeKickedSocket.disconnect(true);
-        } catch {}
+        } catch (err: any) {
+          console.error("[room] kick disconnect failed:", err?.message ?? err);
+        }
       }, 100);
     }
     delete this.socketIdMap[targetId];
