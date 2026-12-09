@@ -3,7 +3,7 @@
     "providers": {
       "emailPassword": true,
       "googleSignIn": {
-        "oAuthBrandDisplayName": "Dipkri WatchParty",
+        "oAuthBrandDisplayName": "BlueMoon",
         "supportEmail": "dipkp2909@gmail.com",
         "authorizedRedirectUris": [
           "https://dipkri-watchparty.firebaseapp.com/__/auth/handler",
